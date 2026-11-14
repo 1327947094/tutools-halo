@@ -29,6 +29,8 @@ halo-device = { path = "crates/halo-device" }
 halo-services = { path = "crates/halo-services" }
 halo-players = { path = "crates/halo-players" }
 halo-win = { path = "crates/halo-win" }
+# 封面管线（F07）：只解 jpeg/png，EXIF 方向自己解析；https 抓取用 WinHTTP（不引 TLS crate）。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 lto = "thin"
