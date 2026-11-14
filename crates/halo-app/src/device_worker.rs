@@ -19,8 +19,10 @@ use halo_core::error::HaloError;
 use halo_core::protocol::commands::LightingState;
 use halo_core::protocol::constants::{SoundMode, TextColor, TextLayout, UiPreset};
 use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
+use halo_core::protocol::text::custom_text_character_limit;
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
+use halo_device::text_channel::{route, TextChannel};
 use halo_win::hid::DeviceInfo;
 use parking_lot::Mutex;
 
@@ -508,7 +510,7 @@ impl DevicePool {
     ///
     /// 三个契约点：① 未连接时**不消费**槽（连上后自然补发最新行）；
     /// ② 写成功才 `confirm`，失败走 0.5 s 退避且**不重发同一份残留**；
-    /// ③ 失败只记歌词 lane 的冷却，不自动切到原生通道（原版语义）。
+    /// ③ 通道由布局决定（上下切换→歌词 lane，其余→原生文字），失败不会在两条通道间来回切。
     fn send_due_lyric(&mut self, slot: &LyricSlot, sync_enabled: bool) -> bool {
         if !self.manager.is_connected() {
             return false;
@@ -517,17 +519,24 @@ impl DevicePool {
         let Some(pending) = slot.take_due(now_ms, sync_enabled) else {
             return false;
         };
-        match self.manager.send_lyric_text(
-            &pending.command.text,
-            pending.command.layout,
-            pending.command.color,
-        ) {
+        let text = lyric_line_text(&pending.command.text, pending.command.layout);
+        let result = match lyric_channel(pending.command.layout) {
+            TextChannel::LyricLane => {
+                self.manager
+                    .send_lyric_text(&text, pending.command.layout, pending.command.color)
+            }
+            TextChannel::Native => {
+                self.manager
+                    .send_custom_text(&text, pending.command.layout, pending.command.color)
+            }
+        };
+        match result {
             Ok(()) => {
                 slot.confirm(&pending);
-                if self.snapshot.lyric_text.as_deref() == Some(pending.command.text.as_str()) {
+                if self.snapshot.lyric_text.as_deref() == Some(text.as_str()) {
                     return false;
                 }
-                self.snapshot.lyric_text = Some(pending.command.text.clone());
+                self.snapshot.lyric_text = Some(text);
                 self.snapshot.last_error = None;
                 true
             }
@@ -676,6 +685,25 @@ fn device_entries(devices: &[DeviceInfo]) -> Vec<DeviceEntry> {
             product_id: device.product_id,
         })
         .collect()
+}
+
+/// 歌词行该走哪条文本通道：只有「上下切换」用歌词 lane，其余布局走原生自定义文字。
+///
+/// 与 halo-device 的 route() 同一条规则。之前不分流，静态布局的歌词每行都会被
+/// UnsupportedTextLayout 拒绝（既不上屏又刷日志）。
+fn lyric_channel(layout: TextLayout) -> TextChannel {
+    route(layout).unwrap_or(TextChannel::Native)
+}
+
+/// 原生通道有字符上限（静态 16 / 滚动 32），歌词行超出时按字符截断而不是报错。
+fn lyric_line_text(text: &str, layout: TextLayout) -> String {
+    if lyric_channel(layout) == TextChannel::LyricLane {
+        text.to_string()
+    } else {
+        text.chars()
+            .take(custom_text_character_limit(layout))
+            .collect()
+    }
 }
 
 /// 把领域错误翻成卡片上能读的一行中文。
@@ -846,6 +874,45 @@ mod tests {
             vec!["415035453737350A".to_string(), "AP5E775".to_string()]
         );
         assert!(serial_hints("2D99:A160:path:6162").is_empty());
+    }
+
+    #[test]
+    fn only_vertical_switch_uses_the_lyric_lane() {
+        assert_eq!(
+            lyric_channel(TextLayout::VerticalSwitch),
+            TextChannel::LyricLane
+        );
+        for layout in [
+            TextLayout::Left,
+            TextLayout::Center,
+            TextLayout::Right,
+            TextLayout::Stretch,
+            TextLayout::ScrollLeftToRight,
+            TextLayout::ScrollRightToLeft,
+        ] {
+            assert_eq!(lyric_channel(layout), TextChannel::Native, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn static_lyric_line_is_truncated_to_the_native_limit() {
+        let long = "一二三四五六七八九十".repeat(4);
+        assert_eq!(
+            lyric_line_text(&long, TextLayout::Center).chars().count(),
+            16
+        );
+        assert_eq!(
+            lyric_line_text(&long, TextLayout::ScrollRightToLeft)
+                .chars()
+                .count(),
+            32
+        );
+    }
+
+    #[test]
+    fn lyric_lane_keeps_the_full_line() {
+        let line = "一二三四五六七八九十一二三四五六七八九十";
+        assert_eq!(lyric_line_text(line, TextLayout::VerticalSwitch), line);
     }
 }
 
