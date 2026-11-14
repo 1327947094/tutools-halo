@@ -5,6 +5,7 @@ pub mod lighting;
 pub mod logs;
 pub mod lyrics;
 pub mod overview;
+pub mod scene_library;
 pub mod screen;
 pub mod settings;
 
