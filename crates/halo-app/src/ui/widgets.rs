@@ -211,6 +211,92 @@ pub fn panel(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
     response.response.rect
 }
 
+// ---------------------------------------------------------------------------
+// 布局工具：所有分栏 / 网格都必须能用「宽度之和 + 间距 = 可用宽度」算平
+// ---------------------------------------------------------------------------
+
+/// 比例分栏的列宽：先扣掉 (n-1) 个 gap，再按 ratios 分配。
+///
+/// 旧实现是「宽度按 available - gap 算，再用 add_space(gap) 占位」，可 egui 的
+/// horizontal 还会在 item 之间自动插 item_spacing：每栏凭空多 8 px，
+/// 卡片 Frame 被撑宽，1100 档右边缘被窗口裁掉。
+pub fn column_widths(available: f32, ratios: &[f32], gap: f32) -> Vec<f32> {
+    if ratios.is_empty() {
+        return Vec::new();
+    }
+    let spacing = gap * (ratios.len() as f32 - 1.0);
+    let free = (available - spacing).max(ratios.len() as f32);
+    let total: f32 = ratios.iter().sum::<f32>().max(1.0);
+    ratios
+        .iter()
+        .map(|ratio| (free * ratio / total).max(1.0))
+        .collect()
+}
+
+/// 按比例分栏（概览 / 音效 / 歌词 / 屏幕 / 灯光的 7+5 两栏）。
+///
+/// 列间距只由 gap 控制：调用方不要再 add_space，宽度已经算进去了。
+pub fn columns(ui: &mut egui::Ui, ratios: &[f32], gap: f32, add: impl FnOnce(&mut [egui::Ui])) {
+    let available = ui.available_width();
+    let widths = column_widths(available, ratios, gap);
+    let top_left = ui.cursor().min;
+    let mut columns: Vec<egui::Ui> = Vec::with_capacity(widths.len());
+    let mut x = top_left.x;
+    for width in widths {
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(x, top_left.y),
+            egui::pos2(x + width, ui.max_rect().bottom()),
+        );
+        let mut column = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        column.set_width(width);
+        columns.push(column);
+        x += width + gap;
+    }
+    add(&mut columns[..]);
+    let height = columns
+        .iter()
+        .map(|column| column.min_size().y)
+        .fold(0.0_f32, f32::max);
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+        top_left,
+        egui::vec2(available, height),
+    ));
+}
+
+/// 等宽网格的单元宽度：available 是整行宽度，columns 是列数，gap 是列间距。
+pub fn grid_cell_width(available: f32, columns: usize, gap: f32) -> f32 {
+    let count = columns.max(1) as f32;
+    ((available - gap * (count - 1.0)) / count).max(1.0)
+}
+
+/// 画一行等宽单元格（灯光 3×2 效果、灯光 / 屏幕四色块）。
+///
+/// 单元宽度已经扣掉间距，行内 item_spacing 也设成同一个 gap：
+/// 两者叠加同样会撑宽卡片（灯光页右边缘被裁的直接原因）。
+pub fn grid_row(
+    ui: &mut egui::Ui,
+    columns: usize,
+    gap: f32,
+    height: f32,
+    mut cell: impl FnMut(&mut egui::Ui, usize),
+) {
+    let width = grid_cell_width(ui.available_width(), columns, gap);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for index in 0..columns {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| cell(ui, index),
+            );
+        }
+    });
+}
+
 /// 面板标题行：左标题 + 右状态胶囊。
 pub fn card_header(ui: &mut egui::Ui, title: &str, chip: Option<(&str, Chip)>) {
     ui.horizontal(|ui| {
@@ -1148,5 +1234,26 @@ mod tests {
             rects[1]
         );
         assert!((rects[0].left() - rects[1].left()).abs() < 0.5);
+    }
+
+    #[test]
+    fn columns_and_grid_fill_the_row_exactly() {
+        // 1100 档：1100 - 196 侧栏 - 28×2 页边距 = 848；卡片内再扣 24×2 = 800。
+        for available in [800.0_f32, 528.0, 321.0] {
+            let widths = column_widths(available, &[7.0, 5.0], theme::PAGE_SPACING);
+            let used: f32 = widths.iter().sum::<f32>() + theme::PAGE_SPACING;
+            assert!(
+                (used - available).abs() < 0.01,
+                "两栏宽度和 + 间距 = {used}，必须等于可用宽度 {available}"
+            );
+        }
+        for (available, columns) in [(800.0_f32, 3_usize), (800.0, 2), (337.0, 2)] {
+            let cell = grid_cell_width(available, columns, theme::space::S);
+            let used = cell * columns as f32 + theme::space::S * (columns as f32 - 1.0);
+            assert!(
+                (used - available).abs() < 0.01,
+                "{columns} 列网格宽度 {used} 必须等于可用宽度 {available}"
+            );
+        }
     }
 }

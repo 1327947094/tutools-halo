@@ -19,22 +19,9 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     let volume = controller.device().volume;
     let mode = controller.device().sound_mode;
 
-    let gap = theme::PAGE_SPACING;
-    let left = (ui.available_width() - gap) * 7.0 / 12.0;
-    let right = (ui.available_width() - gap) - left;
-
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(left, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| volume_card(ui, controller, connected, volume),
-        );
-        ui.add_space(gap);
-        ui.allocate_ui_with_layout(
-            egui::vec2(right, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| mode_card(ui, controller, connected, mode),
-        );
+    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
+        volume_card(&mut columns[0], controller, connected, volume);
+        mode_card(&mut columns[1], controller, connected, mode);
     });
 
     ui.add_space(theme::PAGE_SPACING);

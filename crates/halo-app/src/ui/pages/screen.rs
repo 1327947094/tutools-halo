@@ -29,22 +29,9 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     page_title(ui, "屏幕", "自定义文字 · 纯色 · 场景");
 
     let connected = controller.device().connected;
-    let gap = theme::PAGE_SPACING;
-    let left = (ui.available_width() - gap) * 7.0 / 12.0;
-    let right = (ui.available_width() - gap) - left;
-
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(left, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| text_card(ui, controller, connected),
-        );
-        ui.add_space(gap);
-        ui.allocate_ui_with_layout(
-            egui::vec2(right, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| solid_card(ui, controller, connected),
-        );
+    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
+        text_card(&mut columns[0], controller, connected);
+        solid_card(&mut columns[1], controller, connected);
     });
 
     ui.add_space(theme::PAGE_SPACING);
@@ -164,22 +151,11 @@ fn solid_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: boo
         ui.add_space(theme::space::M);
         ui.add_enabled_ui(connected, |ui| {
             for pair in [0usize, 2] {
-                ui.horizontal(|ui| {
-                    let tile_width = (ui.available_width() - theme::space::S) / 2.0;
-                    for (offset, &(name, rgb)) in SOLID_COLORS[pair..pair + 2].iter().enumerate() {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(tile_width, 56.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                if solid_tile(ui, name, rgb) {
-                                    controller.set_pixel_color(rgb.0, rgb.1, rgb.2);
-                                    controller.set_status("已发送整屏纯色");
-                                }
-                            },
-                        );
-                        if offset == 0 {
-                            ui.add_space(theme::space::S);
-                        }
+                widgets::grid_row(ui, 2, theme::space::S, 56.0, |ui, offset| {
+                    let (name, rgb) = SOLID_COLORS[pair + offset];
+                    if solid_tile(ui, name, rgb) {
+                        controller.set_pixel_color(rgb.0, rgb.1, rgb.2);
+                        controller.set_status("已发送整屏纯色");
                     }
                 });
                 if pair == 0 {

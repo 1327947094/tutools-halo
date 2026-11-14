@@ -209,15 +209,29 @@ fn build_fonts(custom: Option<(&str, Vec<u8>)>) -> egui::FontDefinitions {
         egui::FontFamily::Name(DISPLAY_FAMILY.into()),
         vec![display_name, regular_name.clone()],
     );
-    if let Some(bytes) = mono {
+    // Consolas 没有中文字形：日志正文走 theme::number()（Monospace 族），
+    // 没有 CJK 回退时中文会整片渲染成豆腐块（□）。把装了 msyh 的 halo-regular
+    // 插在等宽字形之后——拉丁仍是 Consolas，中文字形落到雅黑。
+    let mono_installed = if let Some(bytes) = mono {
         fonts
             .font_data
             .insert("halo-mono".to_string(), egui::FontData::from_owned(bytes));
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .insert(0, "halo-mono".to_string());
+        true
+    } else {
+        false
+    };
+    // 只有字体真的装进去了才可以引用，否则 egui 会因为找不到字形名 panic。
+    let has_cjk_fallback = fonts.font_data.contains_key("halo-regular");
+    let mono_family = fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default();
+    if mono_installed {
+        mono_family.insert(0, "halo-mono".to_string());
+    }
+    if has_cjk_fallback {
+        let index = if mono_installed { 1 } else { mono_family.len() };
+        mono_family.insert(index.min(mono_family.len()), "halo-regular".to_string());
     }
     if let Some((name, bytes)) = custom {
         fonts

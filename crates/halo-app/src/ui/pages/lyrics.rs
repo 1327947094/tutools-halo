@@ -18,22 +18,9 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     page_title(ui, "歌词", "LRC 时间轴 · 来源 · 显示效果");
 
     let view = controller.player().clone();
-    let gap = theme::PAGE_SPACING;
-    let left = (ui.available_width() - gap) * 7.0 / 12.0;
-    let right = (ui.available_width() - gap) - left;
-
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(left, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| timeline_card(ui, &view),
-        );
-        ui.add_space(gap);
-        ui.allocate_ui_with_layout(
-            egui::vec2(right, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| display_card(ui, controller),
-        );
+    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
+        timeline_card(&mut columns[0], &view);
+        display_card(&mut columns[1], controller);
     });
 }
 

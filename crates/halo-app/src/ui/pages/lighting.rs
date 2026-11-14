@@ -29,28 +29,19 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     effects_card(ui, controller, connected, effect);
 
     ui.add_space(theme::PAGE_SPACING);
-    let gap = theme::PAGE_SPACING;
-    let left = (ui.available_width() - gap) * 7.0 / 12.0;
-    let right = (ui.available_width() - gap) - left;
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(left, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                brightness_card(
-                    ui,
-                    controller,
-                    connected,
-                    capabilities.contains(&"brightness"),
-                    capabilities.contains(&"speed"),
-                )
-            },
+    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
+        brightness_card(
+            &mut columns[0],
+            controller,
+            connected,
+            capabilities.contains(&"brightness"),
+            capabilities.contains(&"speed"),
         );
-        ui.add_space(gap);
-        ui.allocate_ui_with_layout(
-            egui::vec2(right, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| color_card(ui, controller, connected, capabilities.contains(&"color")),
+        color_card(
+            &mut columns[1],
+            controller,
+            connected,
+            capabilities.contains(&"color"),
         );
     });
 
@@ -81,29 +72,17 @@ fn effects_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: b
 
         ui.add_enabled_ui(connected, |ui| {
             for row in 0..2u8 {
-                let tile_width = (ui.available_width() - gap * 2.0) / 3.0;
-                ui.horizontal(|ui| {
-                    for column in 0..3u8 {
-                        let candidate = row * 3 + column + 1;
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(tile_width, 84.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                if widgets::selectable_tile_sized(
-                                    ui,
-                                    effect_label(candidate),
-                                    effect_hint(candidate),
-                                    candidate == effect,
-                                    84.0,
-                                ) {
-                                    controller.draft_mut().lighting_effect = candidate;
-                                    send_draft(controller);
-                                }
-                            },
-                        );
-                        if column < 2 {
-                            ui.add_space(gap);
-                        }
+                widgets::grid_row(ui, 3, gap, 84.0, |ui, column| {
+                    let candidate = row * 3 + column as u8 + 1;
+                    if widgets::selectable_tile_sized(
+                        ui,
+                        effect_label(candidate),
+                        effect_hint(candidate),
+                        candidate == effect,
+                        84.0,
+                    ) {
+                        controller.draft_mut().lighting_effect = candidate;
+                        send_draft(controller);
                     }
                 });
                 if row == 0 {
@@ -186,30 +165,19 @@ fn color_card(
         if supports_color {
             ui.add_enabled_ui(connected, |ui| {
                 for pair in [0usize, 2] {
-                    ui.horizontal(|ui| {
-                        let tile_width = (ui.available_width() - theme::space::S) / 2.0;
-                        for (offset, &(name, rgb)) in PRESET_COLORS[pair..pair + 2].iter().enumerate() {
-                            let selected = (
-                                controller.draft().lighting_red,
-                                controller.draft().lighting_green,
-                                controller.draft().lighting_blue,
-                            ) == rgb;
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(tile_width, 44.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    if color_tile(ui, name, rgb, selected) {
-                                        let draft = controller.draft_mut();
-                                        draft.lighting_red = rgb.0;
-                                        draft.lighting_green = rgb.1;
-                                        draft.lighting_blue = rgb.2;
-                                        send_draft(controller);
-                                    }
-                                },
-                            );
-                            if offset == 0 {
-                                ui.add_space(theme::space::S);
-                            }
+                    widgets::grid_row(ui, 2, theme::space::S, 44.0, |ui, offset| {
+                        let (name, rgb) = PRESET_COLORS[pair + offset];
+                        let selected = (
+                            controller.draft().lighting_red,
+                            controller.draft().lighting_green,
+                            controller.draft().lighting_blue,
+                        ) == rgb;
+                        if color_tile(ui, name, rgb, selected) {
+                            let draft = controller.draft_mut();
+                            draft.lighting_red = rgb.0;
+                            draft.lighting_green = rgb.1;
+                            draft.lighting_blue = rgb.2;
+                            send_draft(controller);
                         }
                     });
                     if pair == 0 {

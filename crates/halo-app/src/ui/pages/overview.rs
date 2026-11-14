@@ -14,23 +14,9 @@ use crate::ui::widgets::{self, Chip};
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     page_title(ui, "概览", "设备 · 播放器 · 歌词");
 
-    let available = ui.available_width();
-    let gap = theme::PAGE_SPACING;
-    let left = (available - gap) * 7.0 / 12.0;
-    let right = (available - gap) - left;
-
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(left, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| player_panel(ui, controller),
-        );
-        ui.add_space(gap);
-        ui.allocate_ui_with_layout(
-            egui::vec2(right, 0.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| device_panel(ui, controller),
-        );
+    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
+        player_panel(&mut columns[0], controller);
+        device_panel(&mut columns[1], controller);
     });
 
     ui.add_space(theme::PAGE_SPACING);
