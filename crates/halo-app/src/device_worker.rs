@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
 use halo_core::error::HaloError;
 use halo_core::protocol::commands::LightingState;
-use halo_core::protocol::constants::{SoundMode, TextColor, TextLayout, UiPreset};
+use halo_core::protocol::constants::{model, SoundMode, TextColor, TextLayout, UiPreset};
 use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
 use halo_core::protocol::text::custom_text_character_limit;
 use halo_device::lyric_slot::LyricSlot;
@@ -55,6 +55,8 @@ pub struct DeviceSnapshot {
     pub lighting: Option<LightingState>,
     /// 最后一次成功下发到设备的歌词行（UI 用它显示「屏幕上现在是什么」）。
     pub lyric_text: Option<String>,
+    /// F12：最后一次成功下发的场景（分类 / 场景 / 字节数），没下发过就是 None。
+    pub last_scene: Option<String>,
     pub last_error: Option<String>,
     /// 每次状态变化自增，UI 用它判断是否需要重画缓存文本宽度（原版 unpolish/polish 的等价物）。
     pub revision: u64,
@@ -292,6 +294,12 @@ pub enum DeviceCommand {
     LeaveLyricMode,
     #[allow(dead_code)] // F12 接入 CM_ED03 场景下发后构造
     SelectPreset(UiPreset, u8),
+    /// F12：把本地场景资源写成一帧帧 CM_ED03 壁纸（设备线程还会再校验一次型号）。
+    ApplyScene {
+        category: u8,
+        scene: u8,
+        payload: Vec<u8>,
+    },
     Shutdown,
 }
 
@@ -502,6 +510,23 @@ impl DevicePool {
             DeviceCommand::SelectPreset(preset, scene) => {
                 self.manager.select_preset_scene(preset, scene).map_err(show)
             }
+            DeviceCommand::ApplyScene {
+                category,
+                scene,
+                payload,
+            } => {
+                let bytes = payload.len();
+                if let Err(err) = self.manager.apply_scene_resource(model::PIXELBAR_PRO, &payload) {
+                    // 失败文案由 worker_loop 统一落到 last_error / toast，这里只补一行日志。
+                    // 不重试：包已经在内存里，重发只会让设备停在半截状态。
+                    log::warn!("场景下发失败：分类 {category} · 场景 {scene} · {bytes} 字节：{err}");
+                    return Err(show(err));
+                }
+                self.snapshot.last_error = None;
+                self.snapshot.last_scene = Some(scene_applied_text(category, scene, bytes));
+                log::info!("场景下发成功：分类 {category} · 场景 {scene} · {bytes} 字节");
+                Ok(())
+            }
             DeviceCommand::Shutdown => Ok(()),
         }
     }
@@ -668,6 +693,7 @@ impl DevicePool {
         self.snapshot.sound_mode = None;
         self.snapshot.lighting = None;
         self.snapshot.lyric_text = None;
+        self.snapshot.last_scene = None;
     }
 }
 
@@ -704,6 +730,11 @@ fn lyric_line_text(text: &str, layout: TextLayout) -> String {
             .take(custom_text_character_limit(layout))
             .collect()
     }
+}
+
+/// 成功下发后写进快照的那一行：分类 / 场景 / 字节数。
+fn scene_applied_text(category: u8, scene: u8, bytes: usize) -> String {
+    format!("分类 {category:02} · 场景 {scene:02} · {bytes} 字节")
 }
 
 /// 把领域错误翻成卡片上能读的一行中文。
@@ -913,6 +944,16 @@ mod tests {
     fn lyric_lane_keeps_the_full_line() {
         let line = "一二三四五六七八九十一二三四五六七八九十";
         assert_eq!(lyric_line_text(line, TextLayout::VerticalSwitch), line);
+    }
+
+    #[test]
+    fn scene_applied_text_keeps_category_scene_and_bytes() {
+        // 快照里那一行就是「刚刚写进去的是什么」，分类/场景补零到两位、字节数原样。
+        assert_eq!(
+            scene_applied_text(6, 57, 1024),
+            "分类 06 · 场景 57 · 1024 字节"
+        );
+        assert_eq!(scene_applied_text(0, 0, 1), "分类 00 · 场景 00 · 1 字节");
     }
 }
 

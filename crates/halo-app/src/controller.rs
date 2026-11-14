@@ -338,6 +338,41 @@ impl HaloController {
     }
 
     // -----------------------------------------------------------------
+    // F12：CM_ED03 场景下发（只对 41312 开口）
+    // -----------------------------------------------------------------
+
+    /// UI 用：现在为什么不能把选中的场景写进设备；`Ok(())` = 可以下发。
+    ///
+    /// 判断全在纯函数 `scene_apply_blocker` 里，界面只把 Err 画成一行 muted。
+    pub fn scene_apply_eligibility(&self, has_file: bool, scene: Option<u8>) -> Result<(), String> {
+        let snapshot = self.device.snapshot();
+        scene_apply_blocker(snapshot.connected, snapshot.product_id, has_file, scene)
+    }
+
+    /// 下发一份场景：守卫（连接 / 型号 / 保留号）→ 读文件 → 长度校验 → 投给设备线程。
+    ///
+    /// 这里只决定「能不能发、发什么」；真正写 HID 的是设备线程，它再调
+    /// `DeviceManager::apply_scene_resource`（型号守卫 + 逐帧 CM_ED03，见
+    /// crates/halo-device/tests/m3_screen_and_text.rs）。
+    pub fn apply_scene(&mut self, category: u8, scene: u8, path: &Path) -> Result<(), String> {
+        let snapshot = self.device.snapshot();
+        // has_file 传 true：文件在不在由下面的 fs::read 用整句中文回答，不靠调用方猜。
+        scene_apply_blocker(snapshot.connected, snapshot.product_id, true, Some(scene))?;
+        let payload = read_scene_payload(path, scene)?;
+        let bytes = payload.len();
+        self.log_line(&format!(
+            "[info] 场景下发：分类 {category} · 场景 {scene} · {bytes} 字节 · {}",
+            path.display()
+        ));
+        self.device.send(DeviceCommand::ApplyScene {
+            category,
+            scene,
+            payload,
+        });
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
     // 下面这些是页面直接调的语义化入口，省得每页都自己拼 DeviceCommand
     // -----------------------------------------------------------------
 
@@ -641,6 +676,77 @@ fn push_manual_directory(directories: &mut Vec<String>, directory: &Path) -> boo
     true
 }
 
+// ---------------------------------------------------------------------------
+// F12：场景前方的守卫（纯函数，UI 与 apply_scene 共用同一套文案）
+// ---------------------------------------------------------------------------
+
+/// 场景下发只支持 Halo PixelBar Pro（A160）。41312 与 halo-device 的 `model` 同源。
+pub const SCENE_PRODUCT_ID: u16 = halo_core::protocol::constants::model::PIXELBAR_PRO;
+/// 协议保留的场景号：有效范围 0..=254，255 一律拒绝。
+pub const SCENE_RESERVED_ID: u8 = 255;
+/// 单份场景资源上限 8 MiB（与 halo-device `SavedScene::MAX_DATA_BYTES` 一致）。
+pub const SCENE_MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+fn scene_wrong_model_message() -> String {
+    format!("当前设备不是 Halo PixelBar Pro（{SCENE_PRODUCT_ID}），不能下发场景")
+}
+
+fn scene_reserved_message() -> String {
+    format!("场景号 {SCENE_RESERVED_ID} 是协议保留值，不能下发")
+}
+
+/// 能不能下发：未连接 → 型号不符 → 未选择 → 保留号 → 缺本地文件。
+///
+/// 顺序就是用户看到的优先级：没连设备时不该先抱怨文件缺失。
+pub fn scene_apply_blocker(
+    connected: bool,
+    product_id: Option<u16>,
+    has_file: bool,
+    scene: Option<u8>,
+) -> Result<(), String> {
+    if !connected {
+        return Err("设备未连接".to_string());
+    }
+    if product_id != Some(SCENE_PRODUCT_ID) {
+        return Err(scene_wrong_model_message());
+    }
+    let Some(scene) = scene else {
+        return Err("尚未选择场景".to_string());
+    };
+    if scene == SCENE_RESERVED_ID {
+        return Err(scene_reserved_message());
+    }
+    if !has_file {
+        return Err("选中的场景缺少本地资源文件，不能下发".to_string());
+    }
+    Ok(())
+}
+
+/// 场景资源字节的合法性（与 halo-device `SavedScene::new` 同一条规则）。
+pub fn validate_scene_payload(scene: u8, payload: &[u8]) -> Result<(), String> {
+    if scene == SCENE_RESERVED_ID {
+        return Err(scene_reserved_message());
+    }
+    if payload.is_empty() {
+        return Err("场景资源文件是空的（0 字节），不能下发".to_string());
+    }
+    if payload.len() > SCENE_MAX_PAYLOAD_BYTES {
+        return Err(format!(
+            "场景资源 {} 字节，超过 8 MiB 上限，不能下发",
+            payload.len()
+        ));
+    }
+    Ok(())
+}
+
+/// 读一份场景资源并校验长度；失败文案是直接给用户看的整句中文。
+pub fn read_scene_payload(path: &Path, scene: u8) -> Result<Vec<u8>, String> {
+    let payload = std::fs::read(path)
+        .map_err(|err| format!("读取场景资源失败（{}）：{err}", path.display()))?;
+    validate_scene_payload(scene, &payload)?;
+    Ok(payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,5 +774,73 @@ mod tests {
         // 重复选同一份文件不会把列表撑长。
         assert!(!push_manual_directory(&mut directories, added));
         assert_eq!(directories.len(), 2);
+    }
+
+    #[test]
+    fn scene_apply_rejects_a_disconnected_device() {
+        let outcome = scene_apply_blocker(false, Some(SCENE_PRODUCT_ID), true, Some(3));
+        assert_eq!(outcome.unwrap_err(), "设备未连接");
+    }
+
+    #[test]
+    fn scene_apply_rejects_a106() {
+        // A106（41222）必须停在 controller：设备侧的型号守卫是第二道闸（halo-device
+        // 的 m3_screen_and_text 已断言它连帧都不发）。
+        let outcome = scene_apply_blocker(true, Some(41222), true, Some(3));
+        assert_eq!(
+            outcome.unwrap_err(),
+            "当前设备不是 Halo PixelBar Pro（41312），不能下发场景"
+        );
+        // 未连接优先于型号：两件都不对时先说未连接。
+        let outcome = scene_apply_blocker(false, Some(41222), true, Some(3));
+        assert_eq!(outcome.unwrap_err(), "设备未连接");
+    }
+
+    #[test]
+    fn scene_apply_rejects_the_reserved_scene_id() {
+        let outcome = scene_apply_blocker(true, Some(SCENE_PRODUCT_ID), true, Some(255));
+        assert!(outcome.unwrap_err().contains("保留值"));
+        // 字节校验里同样拦一次（apply_scene 的两条入口不会绕开它）。
+        assert!(validate_scene_payload(255, &[1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn scene_apply_rejects_a_missing_file_or_selection() {
+        let outcome = scene_apply_blocker(true, Some(SCENE_PRODUCT_ID), false, Some(3));
+        assert!(outcome.unwrap_err().contains("缺少本地资源文件"));
+        let outcome = scene_apply_blocker(true, Some(SCENE_PRODUCT_ID), true, None);
+        assert!(outcome.unwrap_err().contains("尚未选择场景"));
+    }
+
+    #[test]
+    fn scene_payload_must_be_between_one_byte_and_eight_mib() {
+        assert!(validate_scene_payload(3, &[]).unwrap_err().contains("空的"));
+        let just_over = vec![0u8; SCENE_MAX_PAYLOAD_BYTES + 1];
+        assert!(validate_scene_payload(3, &just_over)
+            .unwrap_err()
+            .contains("超过 8 MiB"));
+        // 边界：1 字节与正好 8 MiB 都放行。
+        assert!(validate_scene_payload(3, &[0u8]).is_ok());
+        assert!(validate_scene_payload(3, &vec![0u8; SCENE_MAX_PAYLOAD_BYTES]).is_ok());
+    }
+
+    #[test]
+    fn a_valid_scene_passes_eligibility() {
+        assert_eq!(
+            scene_apply_blocker(true, Some(SCENE_PRODUCT_ID), true, Some(0)),
+            Ok(())
+        );
+        assert_eq!(
+            scene_apply_blocker(true, Some(SCENE_PRODUCT_ID), true, Some(254)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn reading_a_missing_scene_file_reports_chinese_text() {
+        // 只读：路径不存在时连打开都不会成功，不写盘、不碰设备。
+        let path = std::env::temp_dir().join("halo-f12-scene-payload-does-not-exist.bin");
+        let outcome = read_scene_payload(&path, 3).unwrap_err();
+        assert!(outcome.starts_with("读取场景资源失败"), "{outcome}");
     }
 }
