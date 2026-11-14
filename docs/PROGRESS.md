@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 04:55（F09/F10 复核通过并提交；ui-settings / b1-window / players 仍在跑）
+> 最近更新：2026-11-15 05:00（F09/F10 已提交 88d9405；packaging 子代理接手 F19/F20）
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@
 | P1 | F06 | 设置页补全 | pending | — | |
 | P2 | F07 | 封面管线 | pending | — | |
 | P2 | F08 | 手选 LRC/目录 | pending | — | |
-| P2 | F09 | GB18030 | done | 见下一次提交 | CP54936 解码；UTF-8 优先保留原版歧义（「女鞋」字节合法 UTF-8），9 单测 |
-| P3 | F10 | 场景索引 | done | 见下一次提交 | 189 场景/41312/官方 603；13 单测；资产在 crates/halo-app/assets/ |
+| P2 | F09 | GB18030 | done | 88d9405 | CP54936 解码；UTF-8 优先保留原版歧义（「女鞋」字节合法 UTF-8），9 单测 |
+| P3 | F10 | 场景索引 | done | 88d9405 | 189 场景/41312/官方 603；13 单测；资产在 crates/halo-app/assets/ |
 | P3 | F11 | 场景网格 | pending | — | |
 | P3 | F12 | CM_ED03 下发接线 | pending | — | |
 | P3 | F13 | 场景资源导入 | pending | — | |
@@ -29,7 +29,7 @@
 | P4 | F16 | kuwo | doing | — | players 子代理；fixture 验收，真机未验证 |
 | P4 | F17 | kugou | doing | — | players 子代理；fixture 验收，真机未验证 |
 | P4 | F18 | soda | doing | — | players 子代理；fixture 验收，真机未验证 |
-| P5 | F19 | assets/版本/distribution | pending | — | |
-| P5 | F20 | Inno Setup 脚本 | pending | — | |
+| P5 | F19 | assets/版本/distribution | doing | — | packaging：distribution.json + 图标 + 版本一致脚本 |
+| P5 | F20 | Inno Setup 脚本 | doing | — | packaging：无 iscc，脚本 + 静态校验 + 手工步骤 |
 | P6 | F21 | 全量验收 | pending | — | |
 | P6 | F22 | FINAL_SUMMARY | pending | — | |
