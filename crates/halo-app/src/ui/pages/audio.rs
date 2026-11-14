@@ -6,6 +6,7 @@ use eframe::egui;
 
 use halo_core::protocol::constants::{model, SoundMode};
 
+use crate::artwork;
 use crate::controller::HaloController;
 use crate::ui::pages::page_title;
 use crate::ui::theme::{self, colors};
@@ -46,6 +47,7 @@ fn volume_card(
     connected: bool,
     volume: Option<u8>,
 ) {
+    let view = controller.player().clone();
     widgets::panel(ui, |ui| {
         let chip = if connected {
             ("已连接", Chip::Online)
@@ -54,6 +56,12 @@ fn volume_card(
         };
         widgets::card_header(ui, "音量", Some(chip));
         ui.add_space(theme::space::L);
+
+        if view.has_track() {
+            current_track(ui, &view);
+            ui.add_space(theme::space::M);
+            ui.add_space(theme::space::S);
+        }
 
         ui.horizontal(|ui| {
             ui.label(
@@ -109,6 +117,31 @@ fn volume_card(
         } else {
             widgets::muted(ui, "写入后立即生效；设备测试前请置 0 并保持。");
         }
+    });
+}
+
+/// 当前曲目条：56 px 封面 + 曲名/艺术家；封面没取到时保留 ♪ 占位。
+/// 音效页这里只补一张小图，音量与音效的交互布局保持不变。
+fn current_track(ui: &mut egui::Ui, view: &crate::player_worker::PlayerView) {
+    ui.horizontal(|ui| {
+        artwork::cover(ui, 56.0, &view.artwork_url, &view.artwork);
+        ui.add_space(theme::space::M);
+        ui.vertical(|ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(view.display_title())
+                        .size(13.0)
+                        .color(colors::TEXT),
+                )
+                .truncate(),
+            );
+            let artist = if view.artist.is_empty() {
+                "未知艺术家".to_string()
+            } else {
+                view.artist.clone()
+            };
+            ui.label(egui::RichText::new(artist).size(12.0).color(colors::MUTED));
+        });
     });
 }
 

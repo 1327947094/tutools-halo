@@ -5,6 +5,7 @@
 
 use eframe::egui;
 
+use crate::artwork;
 use crate::controller::HaloController;
 use crate::ui::pages::page_title;
 use crate::ui::theme::{self, colors};
@@ -59,7 +60,7 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
 
         if has_track {
             ui.horizontal_top(|ui| {
-                cover(ui, 132.0);
+                artwork::cover(ui, 132.0, &view.artwork_url, &view.artwork);
                 ui.add_space(theme::space::L);
                 ui.vertical(|ui| {
                     ui.add(
@@ -149,29 +150,6 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             widgets::inline_error(ui, error);
         }
     });
-}
-
-/// 封面位：真实封面管线（F07）接入前先画品牌占位块。
-fn cover(ui: &mut egui::Ui, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        egui::Rounding::same(theme::CONTROL_RADIUS + 2.0),
-        colors::RAISED,
-    );
-    painter.rect_stroke(
-        rect,
-        egui::Rounding::same(theme::CONTROL_RADIUS + 2.0),
-        theme::hairline(),
-    );
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "♪",
-        theme::display(34.0),
-        colors::MUTED,
-    );
 }
 
 fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController) {

@@ -18,6 +18,7 @@ use halo_core::protocol::constants::{TextColor, TextLayout};
 use halo_device::lyric_slot::{dispatch, LyricSlot};
 use halo_players::{create_player, PlayerAdapter, PlayerSnapshot};
 
+use crate::artwork::{ArtworkLoader, ArtworkState};
 use crate::device_worker::DeviceCommand;
 
 /// 播放器采样周期（原版 controller `_poll_loop` 的 0.1 s）。
@@ -42,6 +43,10 @@ pub struct PlayerView {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// F07：当前曲目的封面地址（空表示播放器没给）。
+    pub artwork_url: String,
+    /// F07：封面状态；由后台线程异步填充，绝不阻塞本线程。
+    pub artwork: ArtworkState,
     pub position_ms: i64,
     pub duration_ms: i64,
     pub playing: bool,
@@ -62,6 +67,8 @@ impl Default for PlayerView {
             title: String::new(),
             artist: String::new(),
             album: String::new(),
+            artwork_url: String::new(),
+            artwork: ArtworkState::None,
             position_ms: 0,
             duration_ms: 0,
             playing: false,
@@ -244,6 +251,8 @@ struct PlayerWorker {
     document: Arc<LrcDocument>,
     slot: Arc<LyricSlot>,
     device: Sender<DeviceCommand>,
+    /// 封面：URL 变化时开后台线程，tick 里只做非阻塞收发。
+    artwork: ArtworkLoader,
 }
 
 impl PlayerWorker {
@@ -261,6 +270,7 @@ impl PlayerWorker {
             document: Arc::new(LrcDocument::default()),
             slot,
             device,
+            artwork: ArtworkLoader::new(),
         }
     }
 
@@ -316,6 +326,9 @@ impl PlayerWorker {
 
     fn tick(&mut self) -> PlayerView {
         let snapshot = self.adapter.poll();
+        // 封面只在这里收发结果：sync 仅在 URL 变化时开线程，poll 用 try_recv。
+        self.artwork.sync(&snapshot.track.artwork_url);
+        self.artwork.poll();
         let input = to_input(&snapshot);
         let output = self.pipeline.update(&input);
         self.dispatch_lyric(&output);
@@ -350,6 +363,8 @@ impl PlayerWorker {
             title: snapshot.track.title.clone(),
             artist: snapshot.track.artist.clone(),
             album: snapshot.track.album.clone(),
+            artwork_url: snapshot.track.artwork_url.clone(),
+            artwork: self.artwork.state().clone(),
             position_ms: output.timeline.position_ms,
             duration_ms: output.timeline.duration_ms,
             playing: output.timeline.playing,
