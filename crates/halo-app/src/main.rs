@@ -5,6 +5,7 @@
 mod artwork;
 mod controller;
 mod device_worker;
+mod lrc_picker;
 mod player_worker;
 mod ui;
 

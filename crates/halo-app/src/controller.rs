@@ -60,6 +60,11 @@ pub struct HaloController {
     draft: UiDraft,
     /// 落盘日志：和 main 启动时写同一个 `logs/halo.log`（append 同时进 UI 环）。
     log_file: RollingFile,
+    /// F08：手选 LRC 的路径。只服务界面显示 —— 原版也不持久化它，重启后回到
+    /// 目录自动匹配（见 docs/steps/F08-manual-lrc.md §3）。
+    manual_lrc_path: Option<PathBuf>,
+    /// F08：上一次手选失败的整句文案，歌词页用 `widgets::inline_error` 显示。
+    manual_lrc_error: Option<String>,
     /// 已经处理过的那次连接（selection_id）。连接成功后的收尾（写日志 + 回写设置）
     /// 只在它变化时做一次，而不是每帧都写盘；断开时清空，重连同一台还能再记一条。
     last_connection: Option<String>,
@@ -94,6 +99,8 @@ impl HaloController {
             player,
             draft: UiDraft::default(),
             log_file,
+            manual_lrc_path: None,
+            manual_lrc_error: None,
             last_connection: None,
             last_error_seen: None,
             shutdown_done: false,
@@ -259,6 +266,75 @@ impl HaloController {
             .map(PathBuf::from)
             .collect();
         self.player.set_directories(directories);
+    }
+
+    // -----------------------------------------------------------------
+    // F08：手选 LRC（优先级最高：manual > 本地目录 > 播放器内嵌）
+    // -----------------------------------------------------------------
+
+    /// 当前手选的歌词文件；`None` 表示自动匹配。
+    pub fn manual_lrc_path(&self) -> Option<&Path> {
+        self.manual_lrc_path.as_deref()
+    }
+
+    /// 上一次手选失败的整句文案（歌词页 inline_error 用）；成功后自动清空。
+    pub fn manual_lrc_error(&self) -> Option<&str> {
+        self.manual_lrc_error.as_deref()
+    }
+
+    /// 选一份本地 LRC：读文件 → 解码 → 解析 → 交给播放器线程的流水线。
+    ///
+    /// 成功后把父目录并入 `settings.lyrics.lrc_directories` 并落盘（原版语义：手选
+    /// 过的目录也参与后续自动匹配），再刷新播放器线程的目录配置 —— 只发命令，
+    /// 不重建线程，否则刚塞进流水线的 manual 文档会跟着丢。
+    ///
+    /// 失败只写 `manual_lrc_error` + 状态栏，**不动**上一份手选文档：用户选错一个
+    /// 文件不该把正在同步的歌词打掉。
+    pub fn load_manual_lrc(&mut self, path: PathBuf) -> Result<(), String> {
+        let document = match crate::lrc_picker::load_document(&path) {
+            Ok(document) => document,
+            Err(message) => {
+                self.log_line(&format!(
+                    "[warn] 手选歌词失败：{}（{message}）",
+                    path.display()
+                ));
+                self.manual_lrc_error = Some(message.clone());
+                self.set_status(message.clone());
+                return Err(message);
+            }
+        };
+
+        self.player.set_manual_lrc(Some(path.clone()), Some(document));
+        self.manual_lrc_path = Some(path.clone());
+        self.manual_lrc_error = None;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        if let Some(parent) = parent {
+            if push_manual_directory(&mut self.settings.lyrics.lrc_directories, parent) {
+                self.log_line(&format!(
+                    "[info] 手选歌词：目录已加入歌词目录 {}",
+                    parent.display()
+                ));
+            }
+        }
+        self.apply_lyric_directories();
+        self.save_settings();
+        let name = crate::lrc_picker::manual_status(Some(path.as_path()));
+        self.log_line(&format!("[info] 手选歌词：{}", path.display()));
+        self.set_status(format!("已选择歌词文件：{name}"));
+        Ok(())
+    }
+
+    /// 「恢复自动匹配」：清空 manual，下一次 tick 回落到「本地目录 > 播放器内嵌」。
+    ///
+    /// 不清 `settings.lyrics.lrc_directories`、不写设置文件 —— 原版同样只改内存态。
+    pub fn clear_manual_lrc(&mut self) {
+        self.player.set_manual_lrc(None, None);
+        self.manual_lrc_path = None;
+        self.manual_lrc_error = None;
+        self.log_line("[info] 手选歌词：已恢复自动匹配");
+        self.set_status("已恢复自动匹配（歌词目录 / 播放器内嵌）");
     }
 
     // -----------------------------------------------------------------
@@ -541,5 +617,56 @@ fn color_name(color: TextColor) -> &'static str {
         TextColor::Yellow => "yellow",
         TextColor::Cyan => "cyan",
         TextColor::Magenta => "magenta",
+    }
+}
+
+/// 把父目录并入歌词目录列表：大小写 / 斜杠不敏感去重，保留原顺序，新目录追加到尾部。
+///
+/// 返回 true 表示真的插入了（调用方据此决定要不要记一条日志）。设置里没有目录
+/// 数量上限，所以这里也不截断。
+fn push_manual_directory(directories: &mut Vec<String>, directory: &Path) -> bool {
+    fn normalized(value: &str) -> String {
+        value
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+
+    let candidate = directory.display().to_string();
+    let key = normalized(&candidate);
+    if directories.iter().any(|existing| normalized(existing) == key) {
+        return false;
+    }
+    directories.push(candidate);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_directory_is_deduplicated_and_order_kept() {
+        let mut directories = vec!["D:/Music/Lyrics".to_string()];
+        // 同一目录的不同写法（反斜杠 / 尾部分隔符 / 大小写）不再追加。
+        assert!(!push_manual_directory(
+            &mut directories,
+            Path::new(r"D:\Music\Lyrics")
+        ));
+        assert!(!push_manual_directory(
+            &mut directories,
+            Path::new("d:/music/lyrics/")
+        ));
+        assert_eq!(directories, vec!["D:/Music/Lyrics".to_string()]);
+
+        // 新目录追加到尾部（保留原顺序）。
+        let added = Path::new("E:/Lrc");
+        assert!(push_manual_directory(&mut directories, added));
+        assert_eq!(directories.len(), 2);
+        assert_eq!(directories[1], added.display().to_string());
+
+        // 重复选同一份文件不会把列表撑长。
+        assert!(!push_manual_directory(&mut directories, added));
+        assert_eq!(directories.len(), 2);
     }
 }

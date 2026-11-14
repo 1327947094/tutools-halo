@@ -25,6 +25,10 @@ image = { workspace = true }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
+    # F08 手选 LRC：comdlg32 的 GetOpenFileNameW。windows 0.58 把通用文件对话框
+    # 放在 Win32::UI::Controls::Dialogs（不是 Win32::UI::Shell），因此只需要这一个
+    # 特性（它会自动带入 Win32_UI_Controls → Win32_UI）。
+    "Win32_UI_Controls_Dialogs",
 ] }
 egui = "0.29"
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }

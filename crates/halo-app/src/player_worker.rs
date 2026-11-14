@@ -106,6 +106,11 @@ pub enum PlayerCommand {
     /// 设置页改歌词目录时使用（本轮设置页仍是静态控件，接线先留着）。
     #[allow(dead_code)]
     SetDirectories(Vec<PathBuf>),
+    /// F08：手选 LRC。`(None, None)` = 恢复自动匹配。
+    SetManualLrc {
+        path: Option<PathBuf>,
+        document: Option<LrcDocument>,
+    },
     PlayPause,
     Next,
     Previous,
@@ -204,6 +209,11 @@ impl PlayerClient {
     #[allow(dead_code)]
     pub fn set_directories(&self, directories: Vec<PathBuf>) {
         self.send(PlayerCommand::SetDirectories(directories));
+    }
+
+    /// F08：手选 / 清空手动歌词文档。只发命令，不重建线程 —— 重建会把 manual 丢掉。
+    pub fn set_manual_lrc(&self, path: Option<PathBuf>, document: Option<LrcDocument>) {
+        self.send(PlayerCommand::SetManualLrc { path, document });
     }
 }
 
@@ -304,6 +314,16 @@ impl PlayerWorker {
             PlayerCommand::SetDirectories(directories) => {
                 self.config.lrc_directories = directories.clone();
                 self.pipeline.set_loader(directory_loader(directories));
+            }
+            PlayerCommand::SetManualLrc { path, document } => {
+                let manual = document.is_some();
+                self.pipeline.set_manual_document(path, document);
+                if !manual {
+                    // 清掉手选后必须重走一次「换歌」：否则旧文档还挂在流水线里，
+                    // 目录 / 内嵌歌词要等到下次换曲才回来。reset 只清记忆与时钟，
+                    // 不会像重建线程那样丢配置。
+                    self.pipeline.reset_track_memory();
+                }
             }
             PlayerCommand::PlayPause => {
                 self.adapter.play_pause();

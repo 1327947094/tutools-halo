@@ -261,6 +261,38 @@ fn display_card(ui: &mut egui::Ui, controller: &mut HaloController) {
             }
         }
 
+        // F08 手选 LRC：手动文档优先级最高，选中后屏蔽目录匹配与播放器内嵌。
+        ui.add_space(theme::space::M);
+        widgets::section_label(ui, "手动歌词");
+        ui.add_space(theme::space::XS);
+        ui.horizontal(|ui| {
+            if widgets::primary_button(ui, "选择本地 LRC") {
+                // 模态对话框阻塞本帧；取消 / 失败都只是 None，没有任何副作用。
+                if let Some(path) = crate::lrc_picker::open_lrc_dialog() {
+                    let _ = controller.load_manual_lrc(path);
+                }
+            }
+            ui.add_enabled_ui(controller.manual_lrc_path().is_some(), |ui| {
+                if widgets::button(ui, "恢复自动匹配") {
+                    controller.clear_manual_lrc();
+                }
+            });
+        });
+        ui.add_space(theme::space::XS);
+        let manual_label = crate::lrc_picker::manual_status(controller.manual_lrc_path());
+        let manual_response = ui.label(
+            egui::RichText::new(manual_label)
+                .font(theme::body(12.0))
+                .color(colors::SOFT),
+        );
+        if let Some(path) = controller.manual_lrc_path() {
+            manual_response.on_hover_text(path.display().to_string());
+        }
+        if let Some(message) = controller.manual_lrc_error() {
+            ui.add_space(theme::space::S);
+            widgets::inline_error(ui, message);
+        }
+
         if let Some(error) = view.error {
             ui.add_space(theme::space::S);
             widgets::inline_error(ui, &error);
