@@ -1,0 +1,589 @@
+//! Tutools-Halo Rust 版入口：CLI 解析 + 日志 + 单实例 + GUI。
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod controller;
+mod device_worker;
+mod player_worker;
+mod ui;
+
+use std::path::PathBuf;
+
+/// 页面标识（与原版 --page 语义对齐，但本轮重新设计为子命令 + 选项）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Audio,
+    Lyrics,
+    Screen,
+    Lighting,
+    Settings,
+    Logs,
+}
+
+impl Page {
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "overview" => Page::Overview,
+            "audio" => Page::Audio,
+            "lyrics" => Page::Lyrics,
+            "screen" => Page::Screen,
+            "lighting" => Page::Lighting,
+            "settings" => Page::Settings,
+            "logs" => Page::Logs,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Page::Overview => "overview",
+            Page::Audio => "audio",
+            Page::Lyrics => "lyrics",
+            Page::Screen => "screen",
+            Page::Lighting => "lighting",
+            Page::Settings => "settings",
+            Page::Logs => "logs",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Overview => "概览",
+            Page::Audio => "音效与音量",
+            Page::Lyrics => "歌词",
+            Page::Screen => "屏幕",
+            Page::Lighting => "灯光",
+            Page::Settings => "设置与诊断",
+            Page::Logs => "运行日志",
+        }
+    }
+
+    pub const ALL: [Page; 7] = [
+        Page::Overview,
+        Page::Audio,
+        Page::Lyrics,
+        Page::Screen,
+        Page::Lighting,
+        Page::Settings,
+        Page::Logs,
+    ];
+}
+
+/// 命令行选项。
+#[derive(Debug, Clone, Default)]
+pub struct CliOptions {
+    pub page: Option<Page>,
+    pub autostart: bool,
+    pub demo: bool,
+    pub diagnose: bool,
+    /// 无窗口自检：走 GUI 用的那条 DeviceClient 路径，验证接线而不是库。
+    pub self_test: bool,
+    /// 无窗口自检：只验「播放器 → 歌词流水线」这一段（不需要设备）。
+    pub player_self_test: bool,
+    /// 无窗口自检：真机全链路（demo → 流水线 → 单槽 → HID → 还原）。
+    pub lyric_self_test: bool,
+    /// `--player <key>`：自检时覆盖播放器来源（demo / lxmusic / windows）。
+    pub player: Option<String>,
+    pub version: bool,
+    pub data_dir: Option<PathBuf>,
+}
+
+/// 解析命令行（重新设计：位置参数 = 子命令，选项用 --key value）。
+pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
+    let mut options = CliOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--autostart" => options.autostart = true,
+            "--demo" => options.demo = true,
+            "--diagnose" | "diag" => options.diagnose = true,
+            "--self-test" => options.self_test = true,
+            "--player-self-test" => options.player_self_test = true,
+            "--lyric-self-test" => options.lyric_self_test = true,
+            "--version" | "-V" => options.version = true,
+            "--page" | "--data-dir" | "--player" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| format!("{arg} 需要一个参数"))?;
+                match arg {
+                    "--page" => {
+                        options.page = Some(
+                            Page::parse(value).ok_or_else(|| format!("未知页面：{value}"))?,
+                        );
+                    }
+                    "--player" => options.player = Some(value.clone()),
+                    _ => options.data_dir = Some(PathBuf::from(value)),
+                }
+                index += 1;
+            }
+            other if other.starts_with("--page=") => {
+                let value = &other["--page=".len()..];
+                options.page =
+                    Some(Page::parse(value).ok_or_else(|| format!("未知页面：{value}"))?);
+            }
+            other if other.starts_with("--data-dir=") => {
+                options.data_dir = Some(PathBuf::from(&other["--data-dir=".len()..]));
+            }
+            "help" | "--help" | "-h" => {
+                println!(
+                    "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
+[--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--player-self-test] \
+[--lyric-self-test] [--version]"
+                );
+                std::process::exit(0);
+            }
+            other if !other.starts_with('-') => {
+                if let Some(page) = Page::parse(other) {
+                    options.page = Some(page);
+                } else {
+                    return Err(format!("未知子命令：{other}"));
+                }
+            }
+            other => return Err(format!("未知参数：{other}")),
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse_cli(&args) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+
+    if options.version {
+        println!("Tutools-Halo {}", halo_core::APP_VERSION);
+        return;
+    }
+
+    let ring = std::sync::Arc::new(halo_services::logging::LogRing::default());
+    let data_dir = options
+        .data_dir
+        .clone()
+        .unwrap_or_else(|| halo_core::config::app_data_dir(&halo_core::config::ProcessEnv));
+    let log_path = data_dir.join("logs").join("halo.log");
+    let rolling = halo_services::logging::RollingFile::new(log_path.clone(), ring.clone());
+    let _ = rolling.append("[info] Tutools-Halo 启动");
+
+    if options.diagnose {
+        run_diagnose(&data_dir, &log_path);
+        return;
+    }
+
+    if options.self_test {
+        std::process::exit(run_self_test());
+    }
+
+    if options.player_self_test {
+        std::process::exit(run_player_self_test(&data_dir, options.player.clone()));
+    }
+
+    if options.lyric_self_test {
+        std::process::exit(run_lyric_self_test(&data_dir));
+    }
+
+    let settings_store = halo_core::config::SettingsStore::new(&data_dir);
+    let settings = settings_store.load();
+    let app = controller::HaloController::new(settings, settings_store, ring, options.page);
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([settings_width(&app), 820.0])
+            .with_min_inner_size([1100.0, 700.0])
+            .with_decorations(false)
+            .with_transparent(true),
+        ..Default::default()
+    };
+
+    let result = eframe::run_native(
+        halo_core::MAIN_WINDOW_TITLE,
+        native_options,
+        Box::new(|cc| Ok(Box::new(ui::HaloApp::new(cc, app)))),
+    );
+    if let Err(err) = result {
+        eprintln!("启动界面失败：{err}");
+    }
+}
+
+/// `--diagnose`：打印数据目录、全部 HID collection 的诊断行、可控制候选与固件版本。
+///
+/// 对齐原版 `--diagnose` 的用途（M2 真机验收的主要证据来源）：先无条件列出每台设备，
+/// 再列过滤后的候选 —— 所以诊断列表一定比下拉框条目多。
+fn run_diagnose(data_dir: &std::path::Path, log_path: &std::path::Path) {
+    println!("Tutools-Halo {}", halo_core::APP_VERSION);
+    println!("数据目录：{}", data_dir.display());
+    println!("日志文件：{}", log_path.display());
+    #[cfg(windows)]
+    println!("HID 后端：{}", halo_win::hid::active_backend_name());
+
+    #[cfg(windows)]
+    {
+        let all = halo_win::enumerate::enumerate_all_devices();
+        println!("\n=== 全部 HID collection：{} 台 ===", all.len());
+        for info in &all {
+            println!("{}", halo_win::enumerate::diagnostics_line(info));
+            println!("---");
+        }
+
+        let candidates = halo_win::enumerate::enumerate_halo_devices();
+        println!("=== 可控制候选：{} 台 ===", candidates.len());
+        for info in &candidates {
+            println!(
+                "{} | selection_id={} | usage={:04X}/{:04X} | out_len={}",
+                info.display_label(),
+                info.selection_id,
+                info.usage_page,
+                info.usage,
+                info.output_report_length
+            );
+        }
+
+        if candidates.is_empty() {
+            println!("{}", halo_win::enumerate::NO_DEVICE_HINT);
+            return;
+        }
+
+        // 连上第一台候选，读一次固件与音量 —— 这是「能读能写」的最短证据链。
+        use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
+        use halo_win::hid::create_backend;
+
+        let mut backend = create_backend();
+        if let Err(err) = backend.open(&candidates[0]) {
+            println!("打开设备失败：{err}");
+            return;
+        }
+        let io_backend = std::sync::Arc::new(parking_lot::Mutex::new(backend));
+        let writer = std::sync::Arc::clone(&io_backend);
+        let reader = std::sync::Arc::clone(&io_backend);
+        let io = IoHandle::spawn(
+            move |report: &[u8]| {
+                let mut guard = writer.lock();
+                guard.write_report(report).map_err(|err| {
+                    halo_core::HaloError::transport(err.to_string())
+                })
+            },
+            move |_timeout: u32| {
+                let mut guard = reader.lock();
+                guard
+                    .read_report(READ_TIMEOUT_MS)
+                    .map_err(|err| halo_core::HaloError::transport(err.to_string()))
+            },
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+
+        let mut manager = halo_device::DeviceManager::new();
+        manager.begin_connect();
+        let label = candidates[0].display_label();
+        manager.finish_connect(
+            candidates[0].selection_id.clone(),
+            label.clone(),
+            candidates[0].product_id,
+            io,
+        );
+        println!("\n=== 连接自检：{label} ===");
+        match manager.query_firmware_version() {
+            Ok(version) => println!("固件版本：{version}"),
+            Err(err) => println!("固件版本读取失败：{err}"),
+        }
+        match manager.query_audio_state() {
+            Ok(audio) => println!(
+                "音量：{} / 音效模式：{}",
+                audio.volume,
+                audio.sound_mode.label()
+            ),
+            Err(err) => println!("音频状态读取失败：{err}"),
+        }
+        match manager.query_lighting_state() {
+            Ok(state) => println!(
+                "灯光：array={} 当前效果={} 组数={}",
+                state.array_index,
+                state.current_effect,
+                state.effects.len()
+            ),
+            Err(err) => println!("灯光状态读取失败：{err}"),
+        }
+        manager.disconnect();
+    }
+    #[cfg(not(windows))]
+    {
+        println!("设备：当前平台不支持 HID");
+    }
+}
+
+fn settings_width(app: &controller::HaloController) -> f32 {
+    app.settings().window.width.max(1280) as f32
+}
+
+/// 无窗口自检：全程走 GUI 实际使用的那条路径（DeviceClient + 工作线程），
+/// 因此它验证的是**接线**，而不是 halo-device 库本身（后者另有真机验收）。
+///
+/// 返回进程退出码：0 全部通过，1 有失败项。
+fn run_self_test() -> i32 {
+    println!("Tutools-Halo {} 自检", halo_core::APP_VERSION);
+    let mut failures = 0;
+
+    // 1. 扫描：工作线程必须能枚举出候选（或明确报告没有设备）。
+    let mut client = device_worker::DeviceClient::spawn();
+    client.send(device_worker::DeviceCommand::Scan);
+    if !wait_for(&mut client, 5.0, |s| !s.devices.is_empty()) {
+        println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        return 0;
+    }
+    let devices = client.snapshot().devices.clone();
+    println!("[通过] 扫描到 {} 台候选", devices.len());
+    for device in &devices {
+        println!("        {} | pid={}", device.label, device.product_id);
+    }
+
+    // 2. 连接：快照必须变成「已连接」并带回固件/音量/灯光。
+    let selection_id = devices[0].selection_id.clone();
+    client.send(device_worker::DeviceCommand::Connect(selection_id));
+    if !wait_for(&mut client, 15.0, |s| s.connected) {
+        println!("[失败] 连接超时：15 s 内没有进入已连接状态");
+        println!("        最后一条错误：{:?}", client.snapshot().last_error);
+        return 1;
+    }
+    {
+        let snapshot = client.snapshot();
+        println!("[通过] 已连接：{}", snapshot.detail_text);
+        match &snapshot.firmware {
+            Some(version) => println!("[通过] 固件版本 {version}"),
+            None => {
+                println!("[失败] 没读到固件版本");
+                failures += 1;
+            }
+        }
+        match snapshot.volume {
+            Some(volume) => println!("[通过] 音量 {volume} / 音效 {:?}", snapshot.sound_mode),
+            None => {
+                println!("[失败] 没读到音量");
+                failures += 1;
+            }
+        }
+        match &snapshot.lighting {
+            Some(state) => println!(
+                "[通过] 灯光 array={} 效果={} 组数={}",
+                state.array_index, state.current_effect, state.effects.len()
+            ),
+            None => {
+                println!("[失败] 没读到灯光状态");
+                failures += 1;
+            }
+        }
+    }
+
+    // 3. 写命令：音量走「写 + 回读」，必须回到同一个值；随后恢复原值。
+    let original = client.snapshot().volume.unwrap_or(6);
+    let target = if original == 7 { 6 } else { 7 };
+    client.send(device_worker::DeviceCommand::SetVolume(target));
+    if wait_for(&mut client, 10.0, |s| s.volume == Some(target)) {
+        println!("[通过] 音量写入并回读：{original} -> {target}");
+    } else {
+        println!(
+            "[失败] 音量写入后回读不一致，期望 {target} 实得 {:?}",
+            client.snapshot().volume
+        );
+        failures += 1;
+    }
+    client.send(device_worker::DeviceCommand::SetVolume(original));
+    let _ = wait_for(&mut client, 10.0, |s| s.volume == Some(original));
+    println!("[完成] 已回滚音量到 {original}");
+
+    // 4. 断开：快照回到未连接。
+    client.send(device_worker::DeviceCommand::Disconnect);
+    if wait_for(&mut client, 5.0, |s| !s.connected) {
+        println!("[通过] 断开后回到未连接");
+    } else {
+        println!("[失败] 断开后仍显示已连接");
+        failures += 1;
+    }
+
+    println!();
+    if failures == 0 {
+        println!("自检全部通过");
+        0
+    } else {
+        println!("自检失败 {failures} 项");
+        1
+    }
+}
+
+/// 轮询设备快照，直到条件成立或超时。
+fn wait_for(
+    client: &mut device_worker::DeviceClient,
+    seconds: f64,
+    predicate: impl Fn(&device_worker::DeviceSnapshot) -> bool,
+) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
+    loop {
+        client.poll();
+        if predicate(client.snapshot()) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
+/// `--player-self-test [--player <key>]`：无窗口验证「播放器 → 歌词流水线」这一段。
+///
+/// 与 `--self-test`（验设备接线）、`--diagnose`（验设备库）的分工：这个只回答
+/// 「歌词有没有逐行算出来」，所以不需要插设备。
+fn run_player_self_test(data_dir: &std::path::Path, override_key: Option<String>) -> i32 {
+    println!("Tutools-Halo {} 播放器自检", halo_core::APP_VERSION);
+    let store = halo_core::config::SettingsStore::new(data_dir);
+    let settings = store.load();
+    let mut config = controller::player_config(&settings);
+    if let Some(key) = override_key {
+        config.key = key;
+    }
+    println!(
+        "来源：{} | 布局 {} | 延迟 {} ms",
+        player_worker::player_label(&config.key),
+        config.layout.as_str(),
+        config.offset_ms
+    );
+
+    // 设备侧用一个空槽 + 没人收的通道：这段自检只关心歌词行有没有推进。
+    let slot = std::sync::Arc::new(halo_device::lyric_slot::LyricSlot::new());
+    let (device_tx, _device_rx) = crossbeam_channel::unbounded();
+    let mut player = player_worker::PlayerClient::spawn(config.clone(), slot, device_tx);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(12.0);
+    let mut lines = 0;
+    let mut last_text = String::new();
+    let mut last_title = String::new();
+    while std::time::Instant::now() < deadline {
+        if player.poll() {
+            let view = player.view();
+            if view.title != last_title {
+                println!(
+                    "曲目：{} — {} ({})",
+                    view.display_title(),
+                    view.artist,
+                    view.player_label
+                );
+                last_title = view.title.clone();
+            }
+            if view.current_text != last_text {
+                lines += 1;
+                println!(
+                    "[通过] 第 {lines} 行 @{:>2}.{:01}s：{}（下一行：{}）",
+                    view.position_ms / 1000,
+                    (view.position_ms % 1000) / 100,
+                    if view.current_text.is_empty() {
+                        "（空）"
+                    } else {
+                        view.current_text.as_str()
+                    },
+                    if view.next_text.is_empty() {
+                        "（无）"
+                    } else {
+                        view.next_text.as_str()
+                    }
+                );
+                last_text = view.current_text.clone();
+            }
+            if let Some(error) = &view.error {
+                println!("[提示] 适配器：{error}");
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    if config.key == "demo" && lines < 2 {
+        println!("[失败] demo 播放器 12 s 内只推进了 {lines} 行，流水线没跑起来");
+        return 1;
+    }
+    println!("[完成] 12 s 内共推进 {lines} 行歌词");
+    0
+}
+
+/// `--lyric-self-test`：真机全链路 —— demo 播放器 → 流水线 → 单槽 → 设备 HID → 还原。
+///
+/// 这是步骤 S4 的验收命令：它证明的不是「某个库函数能跑」，而是整条链真的接上了。
+fn run_lyric_self_test(data_dir: &std::path::Path) -> i32 {
+    println!("Tutools-Halo {} 歌词链路自检", halo_core::APP_VERSION);
+    let store = halo_core::config::SettingsStore::new(data_dir);
+    let settings = store.load();
+    let mut failures = 0;
+
+    let mut device = device_worker::DeviceClient::spawn();
+    device.set_sync_enabled(true);
+    device.send(device_worker::DeviceCommand::Scan);
+    if !wait_for(&mut device, 5.0, |s| !s.devices.is_empty()) {
+        println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        return 0;
+    }
+    let selection_id = device.snapshot().devices[0].selection_id.clone();
+    device.send(device_worker::DeviceCommand::Connect(selection_id));
+    if !wait_for(&mut device, 15.0, |s| s.connected) {
+        println!(
+            "[失败] 连接超时：{:?}",
+            device.snapshot().last_error.clone().unwrap_or_default()
+        );
+        return 1;
+    }
+    println!("[通过] 已连接：{}", device.snapshot().detail_text);
+
+    // 歌词 lane 只由 VerticalSwitch 布局触发（text_channel::route 的唯一分流依据）。
+    let mut config = controller::player_config(&settings);
+    config.key = "demo".to_string();
+    config.layout = halo_core::protocol::constants::TextLayout::VerticalSwitch;
+    let mut player =
+        player_worker::PlayerClient::spawn(config, device.lyric_slot(), device.sender());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(14.0);
+    let mut pushed = 0;
+    let mut last_sent = String::new();
+    while std::time::Instant::now() < deadline {
+        device.poll();
+        player.poll();
+        if let Some(text) = device.snapshot().lyric_text.clone() {
+            if text != last_sent {
+                pushed += 1;
+                println!("[通过] 已下发第 {pushed} 行：{text}");
+                last_sent = text;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    if pushed < 2 {
+        println!("[失败] 14 s 内只下发 {pushed} 行，链路没跑通");
+        failures += 1;
+    }
+    if let Some(error) = device.snapshot().last_error.clone() {
+        println!("[失败] 设备侧报告：{error}");
+        failures += 1;
+    }
+
+    // 先停播放器线程（否则它每 5 s 会重新进入歌词模式），再还原设备文字。
+    drop(player);
+    device.send(device_worker::DeviceCommand::LeaveLyricMode);
+    if wait_for(&mut device, 5.0, |s| s.lyric_text.is_none()) {
+        println!("[通过] 已还原设备文字");
+    } else {
+        println!("[失败] 还原设备文字超时");
+        failures += 1;
+    }
+
+    println!();
+    if failures == 0 {
+        println!("歌词链路自检全部通过");
+        0
+    } else {
+        println!("歌词链路自检失败 {failures} 项");
+        1
+    }
+}
+

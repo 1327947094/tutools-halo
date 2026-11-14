@@ -1,0 +1,398 @@
+//! 控制器：设置、日志环、当前页，以及通往设备/播放器两条工作线程的唯一句柄。
+//!
+//! GUI 线程**永远不直接持有** `DeviceManager` 或播放器适配器：所有命令都投递给
+//! 各自的单工作线程，这里只保存它们回传的最新快照（计划 §3.2 / 风险 R4）。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use halo_core::config::{AppSettings, SettingsStore};
+use halo_core::protocol::constants::{SoundMode, TextColor, TextLayout, UiPreset};
+use halo_services::logging::LogRing;
+
+use crate::device_worker::{DeviceClient, DeviceCommand, DeviceSnapshot};
+use crate::player_worker::{PlayerClient, PlayerConfig, PlayerView};
+use crate::Page;
+
+/// 页面里的编辑态缓冲。
+///
+/// 放在 controller 而不是 egui 的临时状态里：一是跨帧稳定，二是这些值将来要写进
+/// settings.json（灯效/亮度/文字布局都属于用户偏好），集中一处更好迁移。
+pub struct UiDraft {
+    pub custom_text: String,
+    pub text_layout: TextLayout,
+    pub text_color: TextColor,
+    pub lighting_effect: u8,
+    pub brightness_index: u8,
+    pub lighting_speed: u8,
+    pub lighting_red: u8,
+    pub lighting_green: u8,
+    pub lighting_blue: u8,
+    pub lighting_enabled: bool,
+}
+
+impl Default for UiDraft {
+    fn default() -> Self {
+        Self {
+            custom_text: String::new(),
+            text_layout: TextLayout::ScrollLeftToRight,
+            text_color: TextColor::White,
+            lighting_effect: 1,
+            brightness_index: 5,
+            lighting_speed: 5,
+            lighting_red: 0x26,
+            lighting_green: 0xE7,
+            lighting_blue: 0xE1,
+            lighting_enabled: true,
+        }
+    }
+}
+
+/// GUI 侧控制器。
+pub struct HaloController {
+    settings: AppSettings,
+    store: SettingsStore,
+    ring: Arc<LogRing>,
+    page: Page,
+    status: String,
+    device: DeviceClient,
+    player: PlayerClient,
+    draft: UiDraft,
+}
+
+impl HaloController {
+    pub fn new(
+        settings: AppSettings,
+        store: SettingsStore,
+        ring: Arc<LogRing>,
+        page: Option<Page>,
+    ) -> Self {
+        let device = DeviceClient::spawn();
+        device.set_sync_enabled(settings.lyrics.sync_enabled);
+        let player = PlayerClient::spawn(
+            player_config(&settings),
+            device.lyric_slot(),
+            device.sender(),
+        );
+        let mut controller = Self {
+            settings,
+            store,
+            ring,
+            page: page.unwrap_or(Page::Overview),
+            status: "等待连接".to_string(),
+            device,
+            player,
+            draft: UiDraft::default(),
+        };
+        controller.autoconnect();
+        controller
+    }
+
+    /// 启动时按设置自动连接上次那台音响（原版 device.auto_connect 语义）。
+    fn autoconnect(&mut self) {
+        if !self.settings.device.auto_connect {
+            return;
+        }
+        let remembered = self.settings.device.selection_id.clone();
+        if remembered.is_empty() {
+            self.device.send(DeviceCommand::Scan);
+            return;
+        }
+        self.device.send(DeviceCommand::Connect(remembered));
+    }
+
+    pub fn settings(&self) -> &AppSettings {
+        &self.settings
+    }
+
+    pub fn settings_mut(&mut self) -> &mut AppSettings {
+        &mut self.settings
+    }
+
+    pub fn store(&self) -> &SettingsStore {
+        &self.store
+    }
+
+    pub fn ring(&self) -> &Arc<LogRing> {
+        &self.ring
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn set_page(&mut self, page: Page) {
+        self.page = page;
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn set_status(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+    }
+
+    /// 页面编辑态缓冲（只读）。
+    pub fn draft(&self) -> &UiDraft {
+        &self.draft
+    }
+
+    /// 页面编辑态缓冲（可变）。
+    pub fn draft_mut(&mut self) -> &mut UiDraft {
+        &mut self.draft
+    }
+
+    /// 设备快照（每帧由 `poll_device` 刷新）。
+    pub fn device(&self) -> &DeviceSnapshot {
+        self.device.snapshot()
+    }
+
+    /// 播放器快照（每帧由 `poll_player` 刷新）。
+    pub fn player(&self) -> &PlayerView {
+        self.player.view()
+    }
+
+    /// 播放器快照落地的时刻：进度条在两次采样之间靠它外推。
+    pub fn player_view_at(&self) -> std::time::Instant {
+        self.player.view_at()
+    }
+
+    /// 每帧调用一次：取回设备线程的事件。返回 true 表示快照变了、需要重画。
+    pub fn poll_device(&mut self) -> bool {
+        self.device.poll()
+    }
+
+    /// 每帧调用一次：取回播放器线程的快照。
+    pub fn poll_player(&mut self) -> bool {
+        self.player.poll()
+    }
+
+    // -----------------------------------------------------------------
+    // 播放器侧语义化入口
+    // -----------------------------------------------------------------
+
+    /// 换播放器来源（设置页 / 歌词页下拉框）。
+    pub fn select_player(&mut self, key: &str) {
+        if self.settings.lyrics.source == key {
+            return;
+        }
+        self.settings.lyrics.source = key.to_string();
+        self.player.select(key);
+        self.save_settings();
+        self.set_status(format!("歌词来源：{}", crate::player_worker::player_label(key)));
+    }
+
+    pub fn player_play_pause(&mut self) {
+        self.player.play_pause();
+    }
+
+    pub fn player_next(&mut self) {
+        self.player.next();
+    }
+
+    pub fn player_previous(&mut self) {
+        self.player.previous();
+    }
+
+    pub fn player_seek(&mut self, position_ms: u64) {
+        self.player.seek(position_ms);
+    }
+
+    /// 歌词延迟滑杆（clamp ±10 s 后同时写设置与流水线）。
+    pub fn set_lyric_offset(&mut self, offset_ms: i64) {
+        let clamped = offset_ms.clamp(-10_000, 10_000);
+        self.settings.lyrics.offset_ms = clamped;
+        self.player.set_offset(clamped);
+    }
+
+    /// 「同步控制」勾选框。
+    pub fn set_sync_enabled(&mut self, enabled: bool) {
+        self.settings.lyrics.sync_enabled = enabled;
+        self.device.set_sync_enabled(enabled);
+        self.save_settings();
+    }
+
+    /// 文字布局（同时影响原生文字与歌词 lane 的分流）。
+    pub fn set_text_layout(&mut self, layout: TextLayout) {
+        self.settings.device.text_layout = layout.as_str().to_string();
+        self.player.set_layout(layout);
+    }
+
+    /// 文字颜色。
+    pub fn set_text_color(&mut self, color: TextColor) {
+        self.settings.device.text_color = color_name(color).to_string();
+        self.player.set_color(color);
+    }
+
+    /// 歌词目录变了：让播放器线程换一份匹配器。
+    ///
+    /// 本轮设置页仍是静态控件，接线保留给设置页里程碑（已在歌词页复用同一份
+    /// `PlayerCommand::SetDirectories` 通道测试过）。
+    #[allow(dead_code)]
+    pub fn apply_lyric_directories(&mut self) {
+        let directories: Vec<PathBuf> = self
+            .settings
+            .lyrics
+            .lrc_directories
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        self.player.set_directories(directories);
+    }
+
+    // -----------------------------------------------------------------
+    // 下面这些是页面直接调的语义化入口，省得每页都自己拼 DeviceCommand
+    // -----------------------------------------------------------------
+
+    pub fn scan_devices(&mut self) {
+        self.device.send(DeviceCommand::Scan);
+    }
+
+    pub fn toggle_connection(&mut self) {
+        if self.device.snapshot().connected {
+            self.device.send(DeviceCommand::Disconnect);
+        } else if let Some(selection_id) = self.device.snapshot().selected.clone() {
+            self.device.send(DeviceCommand::Connect(selection_id));
+        } else if let Some(entry) = self.device.snapshot().devices.first() {
+            let selection_id = entry.selection_id.clone();
+            self.device.send(DeviceCommand::Connect(selection_id));
+        } else {
+            self.device.send(DeviceCommand::Scan);
+        }
+    }
+
+    pub fn connect_device(&mut self, selection_id: &str) {
+        // 记住选择，下次启动直接连它（原版 selection_id 持久化接线）。
+        self.settings.device.selection_id = selection_id.to_string();
+        self.save_settings();
+        self.device.send(DeviceCommand::Connect(selection_id.to_string()));
+    }
+
+    pub fn refresh_device(&mut self) {
+        self.device.send(DeviceCommand::RefreshState);
+    }
+
+    pub fn set_volume(&mut self, level: u8) {
+        self.device.send(DeviceCommand::SetVolume(level));
+    }
+
+    pub fn set_sound_mode(&mut self, mode: SoundMode) {
+        self.device.send(DeviceCommand::SetSoundMode(mode));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_lighting(
+        &mut self,
+        effect: u8,
+        red: u8,
+        green: u8,
+        blue: u8,
+        brightness_index: u8,
+        speed: u8,
+    ) {
+        self.device.send(DeviceCommand::SetLighting {
+            effect,
+            red,
+            green,
+            blue,
+            brightness_index,
+            speed,
+        });
+    }
+
+    pub fn set_lighting_enabled(&mut self, enabled: bool) {
+        self.device.send(DeviceCommand::SetLightingEnabled(enabled));
+    }
+
+    pub fn reset_lighting(&mut self, effect: u8) {
+        self.device.send(DeviceCommand::ResetLighting(effect));
+    }
+
+    pub fn set_pixel_color(&mut self, red: u8, green: u8, blue: u8) {
+        self.device.send(DeviceCommand::SetPixelColor(red, green, blue));
+    }
+
+    pub fn send_custom_text(&mut self, text: &str, layout: TextLayout, color: TextColor) {
+        self.device.send(DeviceCommand::SendCustomText {
+            text: text.to_string(),
+            layout,
+            color,
+        });
+    }
+
+    /// 让设备回到自己的文字显示（原版 `leave_lyric_mode`）。
+    ///
+    /// 歌词流水线「持续无歌词 3 s」那条路径已经在走同一条命令；这个入口留给
+    /// 未来「关闭歌词同步」的显式按钮。
+    #[allow(dead_code)]
+    pub fn leave_lyric_mode(&mut self) {
+        self.device.send(DeviceCommand::LeaveLyricMode);
+    }
+
+    pub fn select_preset(&mut self, preset: UiPreset, scene: u8) {
+        self.device.send(DeviceCommand::SelectPreset(preset, scene));
+    }
+
+    /// 保存设置（失败只记录状态，不 panic）。
+    pub fn save_settings(&mut self) {
+        let settings = self.settings.clone();
+        match self.store.save(&settings) {
+            Ok(()) => {
+                if self.status.is_empty() {
+                    self.status = "设置已保存".to_string();
+                }
+            }
+            Err(err) => {
+                let message = format!("保存设置失败：{err}");
+                self.status = message.clone();
+                self.ring.push(message);
+            }
+        }
+    }
+}
+
+/// 从设置构造播放器线程的配置。
+pub fn player_config(settings: &AppSettings) -> PlayerConfig {
+    PlayerConfig {
+        key: settings.lyrics.source.clone(),
+        lxmusic_port: settings.lyrics.lxmusic_port,
+        layout: settings_layout(settings),
+        color: settings_color(settings),
+        offset_ms: settings.lyrics.offset_ms,
+        lrc_directories: settings
+            .lyrics
+            .lrc_directories
+            .iter()
+            .map(PathBuf::from)
+            .collect(),
+    }
+}
+
+fn settings_layout(settings: &AppSettings) -> TextLayout {
+    TextLayout::parse(&settings.device.text_layout).unwrap_or(TextLayout::Center)
+}
+
+fn settings_color(settings: &AppSettings) -> TextColor {
+    match settings.device.text_color.to_ascii_lowercase().as_str() {
+        "red" => TextColor::Red,
+        "green" => TextColor::Green,
+        "blue" => TextColor::Blue,
+        "yellow" => TextColor::Yellow,
+        "cyan" => TextColor::Cyan,
+        "magenta" => TextColor::Magenta,
+        _ => TextColor::White,
+    }
+}
+
+fn color_name(color: TextColor) -> &'static str {
+    match color {
+        TextColor::White => "white",
+        TextColor::Red => "red",
+        TextColor::Green => "green",
+        TextColor::Blue => "blue",
+        TextColor::Yellow => "yellow",
+        TextColor::Cyan => "cyan",
+        TextColor::Magenta => "magenta",
+    }
+}

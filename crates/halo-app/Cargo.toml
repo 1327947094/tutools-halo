@@ -1,0 +1,22 @@
+[package]
+name = "halo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "halo"
+path = "src/main.rs"
+
+[dependencies]
+halo-core = { workspace = true }
+halo-device = { workspace = true }
+halo-players = { workspace = true }
+halo-services = { workspace = true }
+halo-win = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam-channel = { workspace = true }
+egui = "0.29"
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }

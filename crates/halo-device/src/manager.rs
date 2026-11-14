@@ -1,0 +1,818 @@
+//! 连接状态机与设备编排（计划 §1.2、spec_device_assets §1.3）。
+//!
+//! 本模块只做**串行编排**：状态迁移、代次取消、per-device 上下文切换、命令构造与解析。
+//! 真正的 HID 读写在 `IoHandle` 后面的单 IO 线程里，假后端同理 —— 因此这一层可以被
+//! `FakeBackend` 完整驱动，不依赖真机。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use halo_core::audio::{parse_firmware_version, parse_sound_mode, parse_volume, AudioState};
+use halo_core::error::{HaloError, HaloResult};
+use halo_core::protocol::commands::{
+    build_firmware_query_report, build_lighting_query_report, build_lighting_report,
+    build_lighting_reset_report, build_lighting_switch_report, build_pixel_color_report,
+    build_preset_report, build_screen_query_report, build_screen_state_reports,
+    build_sound_mode_query_report, build_sound_mode_report, build_volume_query_report,
+    build_volume_report, parse_lighting_state, parse_screen_state, LightingState, ScreenState,
+};
+use halo_core::protocol::constants::{
+    model, Command, SoundMode, TextColor, TextLayout, UiPreset,
+    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+};
+use halo_core::protocol::response::parse_response_frame;
+use halo_core::protocol::text::{
+    build_custom_static_report, build_custom_text_effect_report,
+    build_custom_text_reports_from_bytes, build_layout_report, build_lyric_enable_report,
+    build_lyric_text_reports, custom_text_bytes, custom_text_character_limit,
+};
+
+use crate::device_context::{CustomTextSnapshot, DeviceContexts};
+use crate::io_thread::IoHandle;
+use crate::text_channel::{route, TextChannel};
+use crate::screen_capture::{
+    decide_restore, verify_screen_before_restore, CaptureRole, RestorePath, SCREEN_CAPTURE_WAIT,
+};
+use crate::transport::{Deadline, TransportError};
+
+/// 连接状态（原版 `ConnectionState`，值必须与 settings/日志里的一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Disconnected,
+    Scanning,
+    Connecting,
+    Connected,
+    Error,
+}
+
+impl ConnectionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConnectionState::Disconnected => "disconnected",
+            ConnectionState::Scanning => "scanning",
+            ConnectionState::Connecting => "connecting",
+            ConnectionState::Connected => "connected",
+            ConnectionState::Error => "error",
+        }
+    }
+}
+
+/// 一次状态迁移携带的中文 detail（直接进 toast/状态栏）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateChange {
+    pub state: ConnectionState,
+    pub detail: String,
+}
+
+/// 连接成功后的 detail 文案。
+pub fn connected_detail(display_label: &str) -> String {
+    format!("已连接 {display_label}")
+}
+
+/// 正在连接时的 detail 文案。
+pub const CONNECTING_DETAIL: &str = "正在连接 Halo PixelBar";
+/// 有 selection_id 但没有候选设备。
+pub const WAITING_SELECTION_DETAIL: &str = "等待所选音响重新连接";
+/// 没有任何候选设备。
+pub const NO_DEVICE_DETAIL: &str = "未发现支持的花环音响（2025 / 2026 款）";
+
+/// 自动重连的最小间隔（原版 `monitor` 里 `max(0.5, interval)`）。
+pub const MIN_RECONNECT_SECONDS: f64 = 0.5;
+
+/// 设备管理器：状态机 + 上下文 + 在途连接。
+#[derive(Debug, Default)]
+pub struct DeviceManager {
+    state: Option<ConnectionState>,
+    connected: bool,
+    product_id: u16,
+    /// 当前选中设备的 `selection_id`（进 settings.json）。
+    selection_id: Option<String>,
+    /// 当前选中设备的显示名，连接成功时写进 detail。
+    display_label: Option<String>,
+    /// 连接代次：每次 connect 尝试 +1，用于取消检测（原版 `_lifecycle_generation`）。
+    lifecycle_generation: Arc<AtomicU64>,
+    /// 本次尝试的代次快照。
+    attempt_generation: u64,
+    contexts: DeviceContexts,
+    io: Option<IoHandle>,
+    /// 首屏捕获的并发闸门（原版 `_screen_capture_lock` + Event）。
+    screen_capture_gate: crate::screen_capture::CaptureGate,
+    /// 连接成功后累计的次数，测试用。
+    connects: u64,
+}
+
+impl DeviceManager {
+    pub fn new() -> Self {
+        Self {
+            state: None,
+            connected: false,
+            product_id: model::PIXELBAR_PRO,
+            selection_id: None,
+            display_label: None,
+            lifecycle_generation: Arc::new(AtomicU64::new(0)),
+            attempt_generation: 0,
+            contexts: DeviceContexts::new(),
+            io: None,
+            screen_capture_gate: crate::screen_capture::CaptureGate::default(),
+            connects: 0,
+        }
+    }
+
+    pub fn state(&self) -> Option<ConnectionState> {
+        self.state
+    }
+
+    pub fn set_state(&mut self, state: ConnectionState) -> StateChange {
+        self.state = Some(state);
+        StateChange {
+            state,
+            detail: String::new(),
+        }
+    }
+
+    pub fn set_state_with_detail(
+        &mut self,
+        state: ConnectionState,
+        detail: impl Into<String>,
+    ) -> StateChange {
+        self.state = Some(state);
+        StateChange {
+            state,
+            detail: detail.into(),
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    pub fn set_connected(&mut self, connected: bool) {
+        self.connected = connected;
+    }
+
+    pub fn product_id(&self) -> u16 {
+        self.product_id
+    }
+
+    pub fn set_product_id(&mut self, product_id: u16) {
+        self.product_id = product_id;
+    }
+
+    pub fn selection_id(&self) -> Option<&str> {
+        self.selection_id.as_deref()
+    }
+
+    pub fn display_label(&self) -> Option<&str> {
+        self.display_label.as_deref()
+    }
+
+    pub fn contexts(&self) -> &DeviceContexts {
+        &self.contexts
+    }
+
+    pub fn contexts_mut(&mut self) -> &mut DeviceContexts {
+        &mut self.contexts
+    }
+
+    pub fn connect_count(&self) -> u64 {
+        self.connects
+    }
+
+    /// 场景下发前的型号守卫：非 Pro 一律拒绝且不发任何帧（计划 R6b）。
+    pub fn ensure_scene_supported(&self) -> HaloResult<()> {
+        halo_core::protocol::wallpaper::ensure_scene_model(self.product_id)
+    }
+
+    // -----------------------------------------------------------------
+    // 连接序列（spec_device_assets §1.3 的 12 步，去掉宿主相关的前置）
+    // -----------------------------------------------------------------
+
+    /// 开始一次连接尝试：递增代次并进入 `Connecting`。
+    ///
+    /// 已连接或正在连接时返回 `false`（原版两个早退分支）。
+    pub fn begin_connect(&mut self) -> Option<StateChange> {
+        if self.connected {
+            return None;
+        }
+        if self.state == Some(ConnectionState::Connecting) {
+            return None;
+        }
+        self.attempt_generation = self.lifecycle_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        Some(self.set_state_with_detail(ConnectionState::Connecting, CONNECTING_DETAIL))
+    }
+
+    /// 没有可用候选时的回落：按有无 `selection_id` 给不同文案。
+    pub fn fail_no_candidates(&mut self) -> StateChange {
+        let detail = if self.selection_id.is_some() {
+            WAITING_SELECTION_DETAIL
+        } else {
+            NO_DEVICE_DETAIL
+        };
+        self.set_state_with_detail(ConnectionState::Disconnected, detail)
+    }
+
+    /// 打开失败。
+    pub fn fail_open(&mut self, error: &str) -> StateChange {
+        self.set_state_with_detail(ConnectionState::Error, format!("连接失败：{error}"))
+    }
+
+    /// 代次是否仍然有效（原版 connect 第 7、11 步的取消检测）。
+    pub fn generation_is_current(&self) -> bool {
+        self.attempt_generation == self.lifecycle_generation.load(Ordering::SeqCst)
+    }
+
+    /// 连接过程的第 5 步：切换 per-device 上下文。
+    pub fn activate_device(&mut self, selection_id: &str) -> &mut crate::device_context::DeviceContext {
+        self.contexts.activate(selection_id)
+    }
+
+    /// 第 9~12 步：握手成功后登记连接。
+    ///
+    /// 返回 `None` 表示代次已失效（原版抛 `连接过程已被新的设备状态取消`）。
+    pub fn finish_connect(
+        &mut self,
+        selection_id: String,
+        display_label: String,
+        product_id: u16,
+        io: IoHandle,
+    ) -> Option<StateChange> {
+        if !self.generation_is_current() {
+            return None;
+        }
+        self.selection_id = Some(selection_id);
+        self.display_label = Some(display_label.clone());
+        self.product_id = product_id;
+        self.io = Some(io);
+        self.connected = true;
+        self.connects += 1;
+        // 第 10 步：冷却无条件清零（契约 #10）。
+        let now = std::time::Instant::now();
+        self.contexts.activate(&self.selection_id.clone().unwrap_or_default());
+        if let Some(context) = self.contexts.active_mut() {
+            context.reset_cooldowns(now);
+        }
+        Some(self.set_state_with_detail(ConnectionState::Connected, connected_detail(&display_label)))
+    }
+
+    /// 断开：清连接并回到 `Disconnected`（原版 disconnect 不设 detail）。
+    pub fn disconnect(&mut self) -> Option<StateChange> {
+        if !self.connected && self.io.is_none() {
+            return None;
+        }
+        if let Some(mut io) = self.io.take() {
+            io.shutdown();
+        }
+        self.connected = false;
+        Some(self.set_state(ConnectionState::Disconnected))
+    }
+
+    /// 只有一台设备时才有意义的「选中」动作。
+    pub fn select_device(&mut self, selection_id: String, display_label: String, product_id: u16) {
+        self.selection_id = Some(selection_id);
+        self.display_label = Some(display_label);
+        self.product_id = product_id;
+    }
+
+    // -----------------------------------------------------------------
+    // 命令编排
+    // -----------------------------------------------------------------
+
+    /// 只发不等应答（等价原版 `_write`）。
+    fn write_frame(&self, report: &[u8], deadline: Deadline) -> Result<(), TransportError> {
+        let Some(io) = self.io.as_ref() else {
+            return Err(TransportError::NotConnected);
+        };
+        // 写命令设备也会回显，而且实测回显**带着查询命令码**（0x67 的回显是 0x66），
+        // 命令过滤认不出来，会污染下一条查询。所以写完立刻把回显读掉。
+        io.write_only(report, deadline)?;
+        io.drain_for(120);
+        Ok(())
+    }
+
+    /// 发一帧并等**命令码匹配**的应答（等价原版 `_query`）。
+    ///
+    /// 必须按命令码过滤：写命令（0x67 / 0xC4）的回显会先于下一条查询的应答到达，
+    /// 盲读第一帧会把它当成查询结果，实测会报「declared response payload length exceeds report」。
+    fn query(&self, report: HaloResult<[u8; 64]>, expected: Command) -> HaloResult<Vec<u8>> {
+        let report = report?;
+        let Some(io) = self.io.as_ref() else {
+            return Err(TransportError::NotConnected.into());
+        };
+        let raw = io.request_matching(&report, expected.value(), Deadline::default())?;
+        let frame = parse_response_frame(&raw)?;
+        Ok(frame.payload)
+    }
+
+    /// 读音量（0..=16）。
+    pub fn query_volume(&self) -> HaloResult<u8> {
+        let payload = self.query(build_volume_query_report(), Command::VolumeQuery)?;
+        parse_volume(&payload)
+    }
+
+    /// 写音量。
+    ///
+    /// 只写不读：设备的回显留到下一次 query 由命令码过滤掉（与原版 `_write` 一致）。
+    pub fn set_volume(&self, level: u8) -> HaloResult<()> {
+        let report = build_volume_report(level)?;
+        self.write_frame(&report, Deadline::default())?;
+        Ok(())
+    }
+
+    /// 读音效模式。
+    pub fn query_sound_mode(&self) -> HaloResult<SoundMode> {
+        let payload = self.query(build_sound_mode_query_report(), Command::SoundModeQuery)?;
+        parse_sound_mode(&payload)
+    }
+
+    /// 写音效模式（同样只写不读）。
+    pub fn set_sound_mode(&self, mode: SoundMode) -> HaloResult<()> {
+        let report = build_sound_mode_report(mode)?;
+        self.write_frame(&report, Deadline::default())?;
+        Ok(())
+    }
+
+    /// 一次读回音量 + 音效模式（原版 `query_audio_state`）。
+    pub fn query_audio_state(&self) -> HaloResult<AudioState> {
+        let volume = self.query_volume()?;
+        let sound_mode = self.query_sound_mode()?;
+        Ok(AudioState { volume, sound_mode })
+    }
+
+    /// 写音量并回读确认（原版 `set_volume_confirmed`）。
+    pub fn set_volume_confirmed(&self, level: u8) -> HaloResult<AudioState> {
+        self.set_volume(level)?;
+        self.query_audio_state()
+    }
+
+    /// 写音效模式并回读确认（原版 `set_sound_mode_confirmed`）。
+    pub fn set_sound_mode_confirmed(&self, mode: SoundMode) -> HaloResult<AudioState> {
+        self.set_sound_mode(mode)?;
+        self.query_audio_state()
+    }
+
+    /// 读固件版本（原版 `query_firmware_version`）。
+    pub fn query_firmware_version(&self) -> HaloResult<String> {
+        let payload = self.query(build_firmware_query_report(), Command::FirmwareQuery)?;
+        parse_firmware_version(&payload)
+    }
+
+    /// 读灯光状态，并断言 array 与当前机型匹配（Pro 必须 32）。
+    ///
+    /// 原版断言失败抛 `lighting array does not match the selected speaker model`。
+    pub fn query_lighting_state(&self) -> HaloResult<LightingState> {
+        let payload = self.query(build_lighting_query_report(), Command::LightingQuery)?;
+        let state = parse_lighting_state(&payload)?;
+        let expected = expected_lighting_array(self.product_id)?;
+        if state.array_index != expected {
+            return Err(HaloError::protocol(
+                "lighting array does not match the selected speaker model",
+            ));
+        }
+        Ok(state)
+    }
+
+    // -----------------------------------------------------------------
+    // 灯光与屏幕写入（M6 灯光/屏幕页）：全部走 write_frame，写完 drain 掉回显
+    // -----------------------------------------------------------------
+
+    /// 写一组灯光参数，并回读确认。
+    ///
+    /// 参数顺序对齐 `build_lighting_report`：亮度是**档位下标（1 起）**，
+    /// 不是百分比 —— UI 传进来的百分比要先经 `lighting_brightness_index` 换算。
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_lighting_confirmed(
+        &self,
+        effect: u8,
+        red: u8,
+        green: u8,
+        blue: u8,
+        brightness_index: u8,
+        speed: u8,
+    ) -> HaloResult<LightingState> {
+        let array_index = expected_lighting_array(self.product_id)?;
+        self.send_report(build_lighting_report(
+            effect,
+            red,
+            green,
+            blue,
+            brightness_index,
+            speed,
+            array_index,
+        ))?;
+        self.query_lighting_state()
+    }
+
+    /// 灯光开关（原版 set_lighting_enabled）。
+    pub fn set_lighting_enabled(&self, enabled: bool) -> HaloResult<()> {
+        let array_index = expected_lighting_array(self.product_id)?;
+        self.send_report(build_lighting_switch_report(enabled, array_index))
+    }
+
+    /// 复位某个灯效（原版 reset_lighting）。
+    pub fn reset_lighting(&self, effect: u8) -> HaloResult<LightingState> {
+        let array_index = expected_lighting_array(self.product_id)?;
+        self.send_report(build_lighting_reset_report(effect, array_index))?;
+        self.query_lighting_state()
+    }
+
+    /// 屏幕纯色（原版 set_pixel_color）。
+    pub fn set_pixel_color(&self, red: u8, green: u8, blue: u8) -> HaloResult<()> {
+        self.send_report(build_pixel_color_report(red, green, blue))
+    }
+
+    /// 官方场景选择（CM_EF 组 1-category-scene-255）。
+    pub fn select_preset_scene(&self, preset: UiPreset, scene: u8) -> HaloResult<()> {
+        self.send_report(build_preset_report(preset, scene))
+    }
+
+    /// 发一条已构造好的帧（灯光写入、屏幕设置等共用）。
+    pub fn send_report(&self, report: HaloResult<[u8; 64]>) -> HaloResult<()> {
+        let report = report?;
+        self.write_frame(&report, Deadline::default())?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // 屏幕状态：查询 / 捕获 / 恢复（spec_device_assets §3.1~§3.2）
+    // -----------------------------------------------------------------
+
+    /// 查询设备当前的完整屏幕状态（CM_EE）。
+    pub fn query_screen_state(&self) -> HaloResult<ScreenState> {
+        let payload = self.query(build_screen_query_report(), Command::ScreenQuery)?;
+        parse_screen_state(&payload)
+    }
+
+    /// 是否已经完成过首屏捕获（原版 `_initial_screen_capture_complete`）。
+    pub fn screen_capture_complete(&self) -> bool {
+        self.contexts
+            .active()
+            .map(|context| context.initial_screen_capture_complete)
+            .unwrap_or(false)
+    }
+
+    /// 首屏捕获：只在第一次真正查询设备，之后返回缓存。
+    ///
+    /// 与并发的第二次调用者共享「查一次、其余等 1.5 s」的语义，由
+    /// [`crate::screen_capture::CaptureGate`] 保证。查询失败**不缓存失败**，
+    /// 但会把 complete 置真并唤醒等待者（原版在异常分支同样 `event.set()`）。
+    pub fn capture_initial_screen_state(&mut self) -> Option<ScreenState> {
+        let role = {
+            let gate = &self.screen_capture_gate;
+            gate.begin()
+        };
+        match role {
+            // 已完成：直接给缓存值（可能为 None，即上次就查失败了）。
+            None => return self.contexts.active().and_then(|c| c.initial_screen_state.clone()),
+            Some(CaptureRole::Wait) => {
+                let completed = self.screen_capture_gate.wait(SCREEN_CAPTURE_WAIT);
+                let _ = completed;
+                return self
+                    .contexts
+                    .active()
+                    .and_then(|c| c.initial_screen_state.clone());
+            }
+            Some(CaptureRole::Capture) => {}
+        }
+
+        if let Some(context) = self.contexts.active_mut() {
+            context.initial_screen_capture_started = true;
+        }
+        let queried = self.query_screen_state();
+        let result = match queried {
+            Ok(state) => {
+                if let Some(context) = self.contexts.active_mut() {
+                    context.initial_screen_state = Some(state.clone());
+                    context.initial_screen_capture_complete = true;
+                }
+                Some(state)
+            }
+            Err(_) => {
+                // 查询失败也要收尾，否则并发的等待者会白等满 1.5 s。
+                if let Some(context) = self.contexts.active_mut() {
+                    context.initial_screen_capture_complete = true;
+                }
+                None
+            }
+        };
+        self.screen_capture_gate.finish();
+        result
+    }
+
+    /// 逐条重放一组屏幕设置（`restore_screen_state`）。
+    ///
+    /// 重放前必须回验：原版把每条 9 字节写组拼回 canonical 后再 `parse_screen_state`，
+    /// 校验不过就整条拒绝，避免把坏数据写到设备上。
+    pub fn restore_screen_state(&self, state: &ScreenState) -> HaloResult<()> {
+        let verified = verify_screen_before_restore(&state.settings)?;
+        for report in build_screen_state_reports(&verified)? {
+            self.write_frame(&report, Deadline::default())?;
+        }
+        Ok(())
+    }
+
+    /// `restore_initial_screen_state`：有首屏状态就重放；没有则退化为
+    /// 「先恢复音乐歌词、再恢复自定义文字」，并返回 `false`（原版语义）。
+    pub fn restore_initial_screen_state(&mut self) -> bool {
+        let state = self
+            .contexts
+            .active()
+            .and_then(|context| context.initial_screen_state.clone());
+        match decide_restore(state.is_some()) {
+            RestorePath::ByState => {
+                let state = state.expect("decide_restore 已确认存在");
+                self.restore_screen_state(&state).is_ok()
+            }
+            RestorePath::DegradeToText => {
+                let _ = self.restore_music_lyrics();
+                let _ = self.restore_custom_text();
+                false
+            }
+            RestorePath::ByLastScene => false,
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // 文本通道：原生自定义文字 / 歌词 lane（计划 §4 M3）
+    //
+    // 分流**只由 layout 决定**，与文本长度无关（protocol.resolve_lyric_layout 的
+    // docstring 记录了早期按长度自动降级导致的抖动 bug，现已改为显式布局）。
+    // -----------------------------------------------------------------
+
+    /// 发送原生自定义文字（静态 16 字 / 滚动 32 字），带 2 s 失败冷却。
+    ///
+    /// 冷却未结束时返回 `NativeScrollCooling` / `NativeStaticCooling` 且**不发任何帧**。
+    pub fn send_custom_text(
+        &mut self,
+        text: &str,
+        layout: TextLayout,
+        color: TextColor,
+    ) -> HaloResult<()> {
+        if route(layout)? != TextChannel::Native {
+            return Err(HaloError::UnsupportedTextLayout);
+        }
+        let now = std::time::Instant::now();
+        if let Some(context) = self.contexts.active() {
+            context.cooldowns.check_native(layout, now)?;
+        }
+
+        let max_characters = custom_text_character_limit(layout);
+        let bytes = custom_text_bytes(text, max_characters)?;
+        let reports = build_custom_text_reports_from_bytes(
+            &bytes,
+            A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+        )?;
+        let effect = build_custom_text_effect_report(layout, color, 0)?;
+        let align = build_custom_static_report(layout, color, 0)?;
+
+        let outcome = (|| -> HaloResult<()> {
+            // 顺序与原版一致：先发文字包，再发效果/对齐。
+            for report in &reports {
+                self.write_frame(report, Deadline::default())?;
+            }
+            self.write_frame(&effect, Deadline::default())?;
+            if layout.is_static() {
+                self.write_frame(&align, Deadline::default())?;
+            }
+            Ok(())
+        })();
+
+        match outcome {
+            Ok(()) => {
+                if let Some(context) = self.contexts.active_mut() {
+                    context.custom_text_modified = true;
+                    context.custom_text_visible_reports = Some(reports);
+                    context.custom_scroll_active = layout.is_scroll();
+                    context.custom_scroll_layout = Some(layout);
+                    context.custom_scroll_color = Some(color);
+                    // 失败回退用的「设备原生文字」快照在成功后再覆盖。
+                    context.custom_text_snapshot = Some(CustomTextSnapshot {
+                        package_max_length: A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+                        visible_reports: None,
+                    });
+                }
+                Ok(())
+            }
+            Err(err) => {
+                // 只记失败不进快照；冷却由 Cooldowns 统一记。
+                if let Some(context) = self.contexts.active_mut() {
+                    context.cooldowns.record_native_failure(now);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 关闭原生自定义文字，把设备拉回它自己的文字。
+    pub fn restore_custom_text(&mut self) -> HaloResult<()> {
+        let reports = {
+            let context = self.contexts.active();
+            context
+                .and_then(|context| context.custom_text_snapshot.as_ref())
+                .and_then(|snapshot| snapshot.visible_reports.clone())
+        };
+        // 没有快照时发一条空文字，等价于「清空自定义文字」。
+        let reports = match reports {
+            Some(reports) => reports,
+            None => build_custom_text_reports_from_bytes(
+                &[],
+                A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+            )?,
+        };
+        for report in &reports {
+            self.write_frame(report, Deadline::default())?;
+        }
+        if let Some(context) = self.contexts.active_mut() {
+            context.custom_text_modified = false;
+            context.custom_scroll_active = false;
+        }
+        Ok(())
+    }
+
+    /// 发送歌词 lane 文本（source-0E），带 5 s 失败冷却。
+    pub fn send_lyric_text(&mut self, text: &str, layout: TextLayout, color: TextColor) -> HaloResult<()> {
+        if route(layout)? != TextChannel::LyricLane {
+            return Err(HaloError::UnsupportedTextLayout);
+        }
+        let now = std::time::Instant::now();
+        if let Some(context) = self.contexts.active() {
+            context.cooldowns.check_lyric_lane(now)?;
+        }
+
+        let outcome = (|| -> HaloResult<()> {
+            let reports = build_lyric_text_reports(text, false)?;
+            for report in &reports {
+                self.write_frame(report, Deadline::default())?;
+            }
+            // 先开歌词显示，再发布局/动画。
+            self.write_frame(&build_lyric_enable_report(color, 0, true)?, Deadline::default())?;
+            self.write_frame(&build_layout_report(layout, color, 0)?, Deadline::default())?;
+            Ok(())
+        })();
+
+        match outcome {
+            Ok(()) => {
+                if let Some(context) = self.contexts.active_mut() {
+                    context.lyric_display_active = true;
+                    context.lyric_lane_layout = Some(layout);
+                    context.lyric_lane_color = Some(color);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                if let Some(context) = self.contexts.active_mut() {
+                    context.cooldowns.record_lyric_lane_failure(now);
+                    context.lyric_display_active = false;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// 关闭歌词显示并清掉 lane 状态。
+    pub fn restore_music_lyrics(&mut self) -> HaloResult<()> {
+        self.write_frame(&build_lyric_enable_report(TextColor::White, 0, false)?, Deadline::default())?;
+        if let Some(context) = self.contexts.active_mut() {
+            context.lyric_display_active = false;
+            context.music_lyrics_modified = false;
+            context.lyric_screen_restore_pending = false;
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // 场景下发：CM_ED03 壁纸（A160 唯一实现）+ 型号守卫
+    // -----------------------------------------------------------------
+
+    /// 下发一份场景资源。
+    ///
+    /// 型号守卫在前：非 41312 一律 `UnsupportedModel` 且**不发任何帧**（计划 R6b）——
+    /// 把 A160 的壁纸包发到 A106 会写坏对方设备状态。
+    pub fn apply_scene_resource(
+        &mut self,
+        resource_product_id: u16,
+        payload: &[u8],
+    ) -> HaloResult<()> {
+        self.ensure_scene_supported()?;
+        let reports = crate::scene::build_scene_reports(self.product_id, resource_product_id, payload)?;
+        for report in &reports {
+            // 场景传输单包超时 5 s、总超时 90 s。
+            self.write_frame(report, Deadline::SCENE)?;
+        }
+        if let Some(context) = self.contexts.active_mut() {
+            context.current_scene = Some(crate::scene::SavedScene {
+                category: payload.first().copied().unwrap_or(0),
+                scene: payload.get(1).copied().unwrap_or(0),
+                data: Some(payload.to_vec()),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// 当前机型应有的灯光 array（Pro = 32；A106 = 19，本项目不实现但断言常量保留）。
+pub fn expected_lighting_array(product_id: u16) -> HaloResult<u8> {
+    match product_id {
+        model::PIXELBAR_PRO => Ok(halo_core::protocol::constants::LIGHTING_ARRAY_PRO),
+        model::PIXELBAR => Ok(halo_core::protocol::constants::LIGHTING_ARRAY_A106),
+        _ => Err(HaloError::UnsupportedModel),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connecting_state_uses_original_detail() {
+        let mut manager = DeviceManager::new();
+        let change = manager.begin_connect().unwrap();
+        assert_eq!(change.state, ConnectionState::Connecting);
+        assert_eq!(change.detail, "正在连接 Halo PixelBar");
+    }
+
+    #[test]
+    fn begin_connect_is_not_reentrant() {
+        let mut manager = DeviceManager::new();
+        assert!(manager.begin_connect().is_some());
+        // 第二次调用必须早退（原版 return False 防重入）。
+        assert!(manager.begin_connect().is_none());
+        assert_eq!(manager.state(), Some(ConnectionState::Connecting));
+    }
+
+    #[test]
+    fn no_candidate_detail_depends_on_selection() {
+        let mut manager = DeviceManager::new();
+        manager.begin_connect();
+        assert_eq!(manager.fail_no_candidates().detail, NO_DEVICE_DETAIL);
+
+        let mut manager = DeviceManager::new();
+        manager.selection_id = Some("2D99:A160:serial:37350A".into());
+        manager.begin_connect();
+        assert_eq!(manager.fail_no_candidates().detail, WAITING_SELECTION_DETAIL);
+    }
+
+    #[test]
+    fn open_failure_uses_original_prefix() {
+        let mut manager = DeviceManager::new();
+        manager.begin_connect();
+        let change = manager.fail_open("Access Denied");
+        assert_eq!(change.state, ConnectionState::Error);
+        assert_eq!(change.detail, "连接失败：Access Denied");
+    }
+
+    #[test]
+    fn stale_generation_cancels_finish() {
+        let mut manager = DeviceManager::new();
+        manager.begin_connect();
+        // 另一次连接尝试让旧代次失效。
+        manager.lifecycle_generation.fetch_add(1, Ordering::SeqCst);
+        let io = IoHandle::spawn(|_r: &[u8]| Ok(64), |_t: u32| Ok(Vec::new()), Default::default());
+        let outcome = manager.finish_connect("id".into(), "label".into(), model::PIXELBAR_PRO, io);
+        assert!(outcome.is_none(), "代次失效必须拒绝登记连接");
+        assert!(!manager.is_connected());
+    }
+
+    #[test]
+    fn successful_connect_clears_cooldowns() {
+        let mut manager = DeviceManager::new();
+        manager.begin_connect();
+        manager.activate_device("id").native_scroll_blocked_until = Some(std::time::Instant::now());
+        let io = IoHandle::spawn(|_r: &[u8]| Ok(64), |_t: u32| Ok(Vec::new()), Default::default());
+        let change = manager
+            .finish_connect("id".into(), "花再 Halo 2026 款 · 37350A".into(), model::PIXELBAR_PRO, io)
+            .unwrap();
+        assert_eq!(change.state, ConnectionState::Connected);
+        assert_eq!(change.detail, "已连接 花再 Halo 2026 款 · 37350A");
+        assert!(
+            manager.contexts().get("id").unwrap().native_scroll_blocked_until.is_none(),
+            "连接成功后冷却必须无条件清零"
+        );
+    }
+
+    #[test]
+    fn commands_without_connection_report_not_connected() {
+        let manager = DeviceManager::new();
+        assert_eq!(
+            manager.query_volume().unwrap_err(),
+            HaloError::Transport("设备未连接".into())
+        );
+    }
+
+    #[test]
+    fn lighting_array_expectation_follows_model() {
+        assert_eq!(expected_lighting_array(model::PIXELBAR_PRO).unwrap(), 32);
+        assert_eq!(expected_lighting_array(model::PIXELBAR).unwrap(), 19);
+        assert_eq!(
+            expected_lighting_array(model::PIXELBAR_AI).unwrap_err(),
+            HaloError::UnsupportedModel
+        );
+    }
+
+    #[test]
+    fn scene_guard_rejects_a106() {
+        let mut manager = DeviceManager::new();
+        assert!(manager.ensure_scene_supported().is_ok());
+        manager.set_product_id(model::PIXELBAR);
+        assert!(manager.ensure_scene_supported().is_err());
+    }
+}

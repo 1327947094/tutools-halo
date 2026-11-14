@@ -1,0 +1,1898 @@
+{
+  "version": 1,
+  "product_id": 41312,
+  "official_product_id": 603,
+  "firmware_version": "1.0.1",
+  "scenes": [
+    {
+      "category": 0,
+      "scene": 0,
+      "file_name": "8dc413f2f2c0c8f50b0f459884f40771.jpg",
+      "sha256": "8d399a3286f523f4ef770a21a1e7f8357350b2f203147771bfd310de09071e33",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/8dc413f2f2c0c8f50b0f459884f40771.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 0
+    },
+    {
+      "category": 0,
+      "scene": 1,
+      "file_name": "6e4f41c2d669a125214cd09423c73c1d.jpg",
+      "sha256": "c7b85119be24aede55d37dddc41a20ecae0475ca09175907ebd6534608137c1c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/6e4f41c2d669a125214cd09423c73c1d.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 1
+    },
+    {
+      "category": 0,
+      "scene": 2,
+      "file_name": "9e9b7418bf8ca9b5dcbfe4ad1e761d00.jpg",
+      "sha256": "f56264a5fc5fba4000b77eecb0c5cad86e3ffff1276b8d3311ff5ec1b6299481",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/9e9b7418bf8ca9b5dcbfe4ad1e761d00.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 2
+    },
+    {
+      "category": 0,
+      "scene": 3,
+      "file_name": "789f99681975913d0273e0f1c7aefc8b.jpg",
+      "sha256": "62282b89a62f71cb287723c6075478980acd4b3d83575dbcdca5174ac23c1e82",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/789f99681975913d0273e0f1c7aefc8b.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 3
+    },
+    {
+      "category": 0,
+      "scene": 4,
+      "file_name": "22f2528306144e231d6ae45bf158fc0b.jpg",
+      "sha256": "2a353384e2c1b524e5c201a767ea5b4b7d971ec7948203e23f6c5c3a3d991135",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/22f2528306144e231d6ae45bf158fc0b.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 4
+    },
+    {
+      "category": 0,
+      "scene": 5,
+      "file_name": "85e32abd40c38023bb7417a092f50c24.jpg",
+      "sha256": "ae7e4fb2e06d51510aea5930b78a29051ffd652534c1fcb20b5766962899bd4a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/85e32abd40c38023bb7417a092f50c24.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 5
+    },
+    {
+      "category": 0,
+      "scene": 6,
+      "file_name": "4670633a78a70210f1747a8468e7e22e.jpg",
+      "sha256": "58435c874eac73b1064c2e63dbf6bd97cfa2dc6bd509536041717c72e92897be",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/4670633a78a70210f1747a8468e7e22e.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 6
+    },
+    {
+      "category": 0,
+      "scene": 7,
+      "file_name": "66cbb779e6c1b35b48bc18642d58f92a.jpg",
+      "sha256": "f66dd9c88417743532e30d134300c406b2e220be7e54ec57df85b41b812aeeba",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/66cbb779e6c1b35b48bc18642d58f92a.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 7
+    },
+    {
+      "category": 0,
+      "scene": 8,
+      "file_name": "d303c1eddf8afa6da849127662480291.jpg",
+      "sha256": "2e9f5dd057a12840971c92e07a2f49bdfeade910e95430d84caa8a84988d610c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/d303c1eddf8afa6da849127662480291.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 8
+    },
+    {
+      "category": 0,
+      "scene": 9,
+      "file_name": "5bd6c2d4b329188598818e22f0e92c97.jpg",
+      "sha256": "7e2db03c43322d0d3999a40078c8919cd29cf3fd01f95cc619fb1f32f60f6ac8",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/5bd6c2d4b329188598818e22f0e92c97.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 9
+    },
+    {
+      "category": 0,
+      "scene": 10,
+      "file_name": "9da25ccd641581f63474f6c7f2cfc323.jpg",
+      "sha256": "715cfcca41b7534fddc5591bf27a47a272564a298414b601cb492d7ca58a53b1",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250424/9da25ccd641581f63474f6c7f2cfc323.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 10
+    },
+    {
+      "category": 1,
+      "scene": 0,
+      "file_name": "b6c6d9674a1682f49d2c0d2b7129ea3e.jpg",
+      "sha256": "16e92e139b4ef6e43cfadff761832c760ebb498736bb6bc8095083b21050d71a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/b6c6d9674a1682f49d2c0d2b7129ea3e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/b3a1a8a930e5aebc600bc57da131c98a.bin",
+      "resource_sha256": "92f3e07bdee51778f0f514248a23322f69190b6be960bb20024b6f803d0ed1bf",
+      "resource_id": 0
+    },
+    {
+      "category": 1,
+      "scene": 1,
+      "file_name": "20889e063dc85107746713ec3fc2495c.jpg",
+      "sha256": "d5fff8415d754cb08bad66d92db88544a5137cad621916822a6555f9b27b3693",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/20889e063dc85107746713ec3fc2495c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/6f425de1312be4c4a0319f227891043f.bin",
+      "resource_sha256": "bfe8f462314e8bc43ccb932ae367272a28d2bb6ddbfb0203401367e06ab951da",
+      "resource_id": 1
+    },
+    {
+      "category": 1,
+      "scene": 2,
+      "file_name": "36e3eb0582808695895e08ab3affb247.jpg",
+      "sha256": "11241a59c8df7d9d9cbc50b55027aa3c743fd135022c9194f2c779d7e45a0121",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/36e3eb0582808695895e08ab3affb247.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/12a3938a83c01ed522ebff25d6284de3.bin",
+      "resource_sha256": "bbd2eafe99163e0d1b33d04ad30f986cd58c70b9c6b9de46584ced61f30372a5",
+      "resource_id": 2
+    },
+    {
+      "category": 1,
+      "scene": 3,
+      "file_name": "f7f9f501aebccee2d944b2ee765a1126.jpg",
+      "sha256": "55a19102d3a3ebaf00407528ee96f74197543dab6d6d0facbddc1fdd96672051",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/f7f9f501aebccee2d944b2ee765a1126.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/60881f187dcf1b8b3a450c5bc7143467.bin",
+      "resource_sha256": "3775b6a1ad82684236845f7210e4eb86ac6fc371b3e03b4e27077a7874977837",
+      "resource_id": 3
+    },
+    {
+      "category": 1,
+      "scene": 5,
+      "file_name": "d868a41bdddf128092881e019504ca26.jpg",
+      "sha256": "082299db5fdfabd58b5fbe0e3335272b73eb7232b606806cc938c5c1470d710c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/d868a41bdddf128092881e019504ca26.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/4b04a0575436126d432c788e3bf96f10.bin",
+      "resource_sha256": "462711a931512c7be1acf4538765e41f4ca7c2f9a9841582dbbc449223bfde0b",
+      "resource_id": 5
+    },
+    {
+      "category": 1,
+      "scene": 4,
+      "file_name": "2a38f318e5990f6d3eb41b5116eeb504.jpg",
+      "sha256": "a50d2006c48c034001dff54971044334cebfef5dd89c1e39872ac70c63a96cd9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/2a38f318e5990f6d3eb41b5116eeb504.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/01aee8b3f7d51aec7d8298cd7bd7d9f4.bin",
+      "resource_sha256": "ec27c7df18e87cb0ba964b4f5b48dcff95829d131e62d9772cc09687fa5e4a8f",
+      "resource_id": 4
+    },
+    {
+      "category": 1,
+      "scene": 6,
+      "file_name": "904dec0de6053bcad90c5e20eeaee561.jpg",
+      "sha256": "f862ad716e9069606e56b97d1d081843498dfae2178998b5026869cc839a64b5",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/904dec0de6053bcad90c5e20eeaee561.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/7d55660d118f577c1b2a104935d78e1f.bin",
+      "resource_sha256": "159046231a67098069a0691e59b95ebc5d65441de32248f760529548512b0a82",
+      "resource_id": 6
+    },
+    {
+      "category": 1,
+      "scene": 7,
+      "file_name": "dadf953eb6f466589d88eedc80836482.jpg",
+      "sha256": "833608ad3d55aa710731a7919bcb2e355efefebbd2482b71657b18f8da35ca43",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/dadf953eb6f466589d88eedc80836482.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/110c3a27527aac24fc5133aad8743224.bin",
+      "resource_sha256": "514ea4921bec83b499e6229d7ffc6a09b5ca864e013588866a597b84c2b944a4",
+      "resource_id": 7
+    },
+    {
+      "category": 1,
+      "scene": 8,
+      "file_name": "5ea805349d73b726fc6de3d96318e27f.jpg",
+      "sha256": "ece877b92079f8032a6fb11bd0492ec0753aec54d972dab0328d462235d8c56f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/5ea805349d73b726fc6de3d96318e27f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/3a4db4c951d6bede1b094a227e486b67.bin",
+      "resource_sha256": "1556962d947c07fe96c9e85970425026f53baef7d1df95548f223ee4854b695b",
+      "resource_id": 8
+    },
+    {
+      "category": 1,
+      "scene": 9,
+      "file_name": "412578fb8c5d46f01fbd3aa640dc8371.jpg",
+      "sha256": "5372f15453899f195268c0151bd90c12e1c94751b31dd978369da3fe24586f60",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/412578fb8c5d46f01fbd3aa640dc8371.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/803eb8c6fb185b24079cef1c49df878f.bin",
+      "resource_sha256": "76237ec3de463a557652a777230c3936fafeacf5739851850df277f5a6f29587",
+      "resource_id": 9
+    },
+    {
+      "category": 1,
+      "scene": 10,
+      "file_name": "305e0c776283cf4403b0830cd22b436b.jpg",
+      "sha256": "649e34e5289dbee6418fdbab2be39169a078892e94379715f64e46ba8e0f8824",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/305e0c776283cf4403b0830cd22b436b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/d25b01a156316cb5b3dde8fbe32cd6f1.bin",
+      "resource_sha256": "5076e97a7d461319271abfbe79264101711ecc3a674e226eae31a310b1e7b9f4",
+      "resource_id": 10
+    },
+    {
+      "category": 1,
+      "scene": 11,
+      "file_name": "298528e2b7eaf1ae899169888bfaf440.jpg",
+      "sha256": "302d87332a9c95f3031717ebfe3948e01a31fa487f9f0ccf3cbc8b422440bdef",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/298528e2b7eaf1ae899169888bfaf440.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/d9e9d8ff11c8fd07c615ab5fe13e948b.bin",
+      "resource_sha256": "b3fad93221e4b200fd683b12f0f23a71c0611278ab8291be20ebb209334e2789",
+      "resource_id": 11
+    },
+    {
+      "category": 1,
+      "scene": 12,
+      "file_name": "9fd2429491d18c728c6f6217552d89f1.jpg",
+      "sha256": "240d6fcb6fa3bee684d9dae527bd8fc55e3fdcf0f24cf5564cd65fe42ccc1e36",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9fd2429491d18c728c6f6217552d89f1.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/a69a41f32731b61506fcb489523f70a0.bin",
+      "resource_sha256": "b38b610b8d96703e68d4269846631a411787fc2aa753ef72e0a06f24cad2462c",
+      "resource_id": 12
+    },
+    {
+      "category": 1,
+      "scene": 13,
+      "file_name": "74e343c6725dd3a5ad2f2051823ed035.jpg",
+      "sha256": "bc885ef6719f93310fa3f22fe9f8581b308c81a8810e0c13b072b9c3af950474",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/74e343c6725dd3a5ad2f2051823ed035.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250329/036cf9d4598c404e4b75abe30c719c7e.bin",
+      "resource_sha256": "c3ea84b33301368301698c4bcfee6df2661cff708954a159066ed3480d081968",
+      "resource_id": 13
+    },
+    {
+      "category": 1,
+      "scene": 14,
+      "file_name": "732c1c6f75d0ff5d14f0654cb25e43a4.jpg",
+      "sha256": "5e3440c0369b206584ba93976986e43465b06df193949982ac34e079c812fb29",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/732c1c6f75d0ff5d14f0654cb25e43a4.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/e5195b6cde0b5cf1b7c6808d94ff8b45.bin",
+      "resource_sha256": "3c184b08114f2b4dae0b6764d99bd158bd7f30c8ab32b1cb2bb68747d17b8ed3",
+      "resource_id": 14
+    },
+    {
+      "category": 1,
+      "scene": 15,
+      "file_name": "fdbc0c3c24e4ec06503aeb3768a5339f.jpg",
+      "sha256": "9b75160f60f4a6506357af9cc724f574816859c4ed3400d6e21c01b295d01657",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251113/fdbc0c3c24e4ec06503aeb3768a5339f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/f816b62be45198a6c2af2b7b69852464.bin",
+      "resource_sha256": "9cabfba524ba304c1f13e4bb554216e45bab12faaded55a28f76c52c36540aea",
+      "resource_id": 15
+    },
+    {
+      "category": 1,
+      "scene": 16,
+      "file_name": "1b54c9dcdb49573c5e17dd813867ce28.jpg",
+      "sha256": "9be935950c404a2d8f866becd84fce5dd36122dfe3d993ff9ed8952cd8c0f0f3",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/1b54c9dcdb49573c5e17dd813867ce28.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/5307883d2c94f86668077afd1dc1222d.bin",
+      "resource_sha256": "f299455837e521bec9874cb314f53f90096a52e66d3840625567e3b2b276b079",
+      "resource_id": 16
+    },
+    {
+      "category": 1,
+      "scene": 17,
+      "file_name": "d7388bea3dfecdd4b42a65efd2b8980f.jpg",
+      "sha256": "1aa6a7eb46b2b4260cb20899efb3d56e6ef366063c04db97984ad0aea2780844",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/d7388bea3dfecdd4b42a65efd2b8980f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/d45e6f2cee5794eebab53b8caacf6b7d.bin",
+      "resource_sha256": "65a2fb08d49307dd884175327e9fe07e833435771d19bec2bf11e4c19dedf446",
+      "resource_id": 17
+    },
+    {
+      "category": 1,
+      "scene": 18,
+      "file_name": "4f60d382ea04d851e0b1af2cd6809a2a.jpg",
+      "sha256": "30915c264322d1934df14d9933ddaa325315aafa09a07ed6624db4ed6e060d27",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/4f60d382ea04d851e0b1af2cd6809a2a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/6b2764ac147e33951f02cd5cbf9c10f3.bin",
+      "resource_sha256": "b0139ebb6bc3b3910b3754edc37c2b03ab829e6f2b9f3fffe75444c8a5b6a5e2",
+      "resource_id": 18
+    },
+    {
+      "category": 2,
+      "scene": 0,
+      "file_name": "0b2bbf03bf19ecf7949a908500d985ca.jpg",
+      "sha256": "4d4e888fa2ac3d8c1c6150d96b79a9a750aa560674aed811a713983696f8ed8a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250428/0b2bbf03bf19ecf7949a908500d985ca.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/94c129b298c7689bf97f970aaa50f4b4.bin",
+      "resource_sha256": "f37a90207d46b6e93125fd21821b6e796b8e7403a909f5a4aed7fea6f3a549a6",
+      "resource_id": 0
+    },
+    {
+      "category": 2,
+      "scene": 1,
+      "file_name": "fbcd7d5a6c5018d09612066d3f0fa0c0.jpg",
+      "sha256": "708579d422a4906cc571e76dee3c7c63d07877d67f57df797fad7be21c8903cb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/fbcd7d5a6c5018d09612066d3f0fa0c0.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/6b1fd382d27e50eed9aa80be0dde8e70.bin",
+      "resource_sha256": "0ca31f11cecf3591048a75a1ac3c618fe3b1b09f74dc1fa886951ee30bffaeec",
+      "resource_id": 1
+    },
+    {
+      "category": 2,
+      "scene": 2,
+      "file_name": "8b95b2406a453931d0a3bf0869c2fd3d.jpg",
+      "sha256": "b9dab9ce0f9cdc4f65208dea3d0972c48a63f44b04c14530cf55d9d623661cfa",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/8b95b2406a453931d0a3bf0869c2fd3d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/f33eada003d17dda0bc7cfaba39cbcdc.bin",
+      "resource_sha256": "b35239e4fe9240a81f3f37f57bf20b76156ebb9f42315781f94bbee4b36b2bed",
+      "resource_id": 2
+    },
+    {
+      "category": 2,
+      "scene": 3,
+      "file_name": "c81697d96634ffd2a008e9fc04529b29.jpg",
+      "sha256": "1fee5ddb75f74aa1f852d4c943de44c6b22060993ce1ba51cd6a749feb00ee0d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/c81697d96634ffd2a008e9fc04529b29.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/3d80078f0647d7ab367968f91e06e5f9.bin",
+      "resource_sha256": "412c9c2f90ff4601e210ecf8a710b035e0617e129490acc74ca540deb69aca9b",
+      "resource_id": 3
+    },
+    {
+      "category": 2,
+      "scene": 4,
+      "file_name": "04d1722d9b8c427fa195aa549f951071.jpg",
+      "sha256": "ec0236d9e49c134ce761aae6e00602bf93d903b9c4cfd750ef1f595743fad368",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/04d1722d9b8c427fa195aa549f951071.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/05890c5ec3300fd9c6b1daec27fc0ec9.bin",
+      "resource_sha256": "82c20674578b8d15a038d2736959e473c88142801a8ebafe88c0172d327298b9",
+      "resource_id": 4
+    },
+    {
+      "category": 2,
+      "scene": 5,
+      "file_name": "9395bd9828c98166fe6ce5c8c3f433a9.jpg",
+      "sha256": "267e66f435cc90f91a278525ed7415d94975567caab09da409556423660f91a5",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9395bd9828c98166fe6ce5c8c3f433a9.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/f8f729c3ae3689426b1a1054869e66aa.bin",
+      "resource_sha256": "b80a6f3b72a74bd9bb35626d2e733249c5bdd6e8f6d76938b62e4f12895cc384",
+      "resource_id": 5
+    },
+    {
+      "category": 2,
+      "scene": 6,
+      "file_name": "43e593807a7c31da9a5a8830e41ee4fe.jpg",
+      "sha256": "d8ecbf3c46a376b8a19f7bc11dc2c33b157de7ae826c2939039016c8f569f6a3",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/43e593807a7c31da9a5a8830e41ee4fe.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/6056c1ff73507c7ee2e17840c7ead876.bin",
+      "resource_sha256": "d939ebd00ec71a489022938e8438bdb13e5afaad993567271b576049559d5e3a",
+      "resource_id": 6
+    },
+    {
+      "category": 2,
+      "scene": 7,
+      "file_name": "1e005e21b45548fe7db2aa9ffdb177e0.jpg",
+      "sha256": "241f53160c4872c2cfda47e5a582d2934f152ccabb6ba8231738b967f17ddbdb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/1e005e21b45548fe7db2aa9ffdb177e0.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/b5594ed4ec52349aa19401b41a759d20.bin",
+      "resource_sha256": "ed83cc1d1afdaa8243ee5d3a095a8eb96410983208acc82f578f9e8133873311",
+      "resource_id": 7
+    },
+    {
+      "category": 2,
+      "scene": 8,
+      "file_name": "9f920a6ff7028c008af92b68363ee872.jpg",
+      "sha256": "9e4a6c56df84d104f7ee2a17c6d7fafe666478bbd76ce53d5926570367e4ea65",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9f920a6ff7028c008af92b68363ee872.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250512/87d7c4f4a034d58e7838dbcb17f72f5a.bin",
+      "resource_sha256": "48950eaad56772e2a17302add1a4cbb7f8de72a8ade1d04affc39ac3faea7746",
+      "resource_id": 8
+    },
+    {
+      "category": 2,
+      "scene": 9,
+      "file_name": "97d5b51f2e9da5d1520c77732ce77564.jpg",
+      "sha256": "bb8903118347683cef7c2ac555a49e374a6707d51b9a09d635d8a03616d81ea8",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/97d5b51f2e9da5d1520c77732ce77564.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250527/bf5a4cdbca8afd98e3807804fd9fc442.bin",
+      "resource_sha256": "80b18b253dbafa6efcb9b93e0ce28afc2e99b5b656ddb0b0ca93a23b6b389157",
+      "resource_id": 9
+    },
+    {
+      "category": 2,
+      "scene": 10,
+      "file_name": "7d30fd284778f73b7bd5eddb4bc0890e.jpg",
+      "sha256": "c47f965523d935ac9f9532ddf918e133f1c2785d4c2d1a777a10910d47bfe035",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/7d30fd284778f73b7bd5eddb4bc0890e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/6771690e566b7f0e7bc386fd80ea48eb.bin",
+      "resource_sha256": "d37f30b0f3d083ee07a556b19abed299a601fb4b6a8582a2397699785ac270fd",
+      "resource_id": 10
+    },
+    {
+      "category": 2,
+      "scene": 11,
+      "file_name": "31f8119b24d744c9486b1cae4ad2779f.jpg",
+      "sha256": "3e6407e0cb21bfbc3889faa6b0a115167b7c81b95a99dba3c348b64d96b09ffd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/31f8119b24d744c9486b1cae4ad2779f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/e27b886210953a94402cd78bf810470c.bin",
+      "resource_sha256": "8d3bc90f82eb28ddc033653fc7eeaa668c4f9b4499f0da8d0b2a99fa2b74e8c9",
+      "resource_id": 11
+    },
+    {
+      "category": 2,
+      "scene": 12,
+      "file_name": "c54be0d385c4142eb0dede80f31cd550.jpg",
+      "sha256": "1001b2846d4e32f05273610df1e558160c97654bd06da3dd0e8b285c94784c7d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/c54be0d385c4142eb0dede80f31cd550.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/4f9bfc95f7266a6702c733e9768209cc.bin",
+      "resource_sha256": "e393a518904cb1c8dfe68a844a35c208abae65c1c6dbd059a557feb4af120129",
+      "resource_id": 12
+    },
+    {
+      "category": 2,
+      "scene": 13,
+      "file_name": "5b2e156e526f19818ace9ca6d0b1adc5.jpg",
+      "sha256": "dc03bc6233871d9963653cac93a1af76d8860e45f084e34136b2023b7f41367a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/5b2e156e526f19818ace9ca6d0b1adc5.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/03aabc1e91c48cf25383213367de8a18.bin",
+      "resource_sha256": "88e639bb36fe54a986aef79f019e57ef618c4a3da189a3a810aefae504bd128b",
+      "resource_id": 13
+    },
+    {
+      "category": 2,
+      "scene": 14,
+      "file_name": "491e854cf5b6033f410f6dc19d76ca36.jpg",
+      "sha256": "e63d2c6776355d4bb3cc92daab270a66e54590230f3e2cbf88c2413b3047d544",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/491e854cf5b6033f410f6dc19d76ca36.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/6aaea7edcd808f15bacffa193c56c8f9.bin",
+      "resource_sha256": "5e763f9132f5d60743eb8bf6475b927e3bb994415e907e078cabf4e4fdb4d593",
+      "resource_id": 14
+    },
+    {
+      "category": 2,
+      "scene": 15,
+      "file_name": "ab724195e65fa4db727bc1d00a09b051.jpg",
+      "sha256": "71a3a611a3e18ba22d74705bfb5a7e98f9e59d4b26ce1b1625102d52bbbb884b",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/ab724195e65fa4db727bc1d00a09b051.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/16f8d5bac5d7867094d462f0a2481bdf.bin",
+      "resource_sha256": "d34217a117aa6ba53fe309768ae8b865b8e1395dc4ab75c46f0e90a6a18d152c",
+      "resource_id": 15
+    },
+    {
+      "category": 2,
+      "scene": 16,
+      "file_name": "974aa8d2491faade717caf08d41c4d7d.jpg",
+      "sha256": "b2450fb2d6d26c36025ac687d7983929779bbf37d7daef482eb6b7795b120354",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/974aa8d2491faade717caf08d41c4d7d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/2a7dd92e28550e544f350d853079db25.bin",
+      "resource_sha256": "48ca4ffec90cada9253cc2b7cdca864e3903064526e44b3120ee32f55b56fd0e",
+      "resource_id": 16
+    },
+    {
+      "category": 2,
+      "scene": 17,
+      "file_name": "9133e1daab1e51efe702dc36d093bd7c.jpg",
+      "sha256": "ce520058dbbf00dab26f856dc63c27b072c1fa7c5a10b81008af37792b6e38e2",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9133e1daab1e51efe702dc36d093bd7c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250329/75908ae1a64bb242d89f53108130385d.bin",
+      "resource_sha256": "5f0211dc6a6fd95afa44def9f98454fa266762fab93848b76a4b7e9e4f4fec34",
+      "resource_id": 17
+    },
+    {
+      "category": 2,
+      "scene": 18,
+      "file_name": "d29bea2509db076f6aee4f8c3118d9e3.jpg",
+      "sha256": "6ebaff84cc295eebdf9e5192241076b12b86c66c0912dab6ff7b9c7d44c2ae36",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/d29bea2509db076f6aee4f8c3118d9e3.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/49c8fd4f0da730c666b8691e1fae65e1.bin",
+      "resource_sha256": "927fe7877005b3f5f967f31649a50ea065634e37c828b0727756d1e2f16bf490",
+      "resource_id": 18
+    },
+    {
+      "category": 2,
+      "scene": 19,
+      "file_name": "11ae9bf115743e188a3c471a7e2d4072.jpg",
+      "sha256": "69f6dcc1310be005ff96bdcf2d0cb687bbde0ddf26f4a4295e828fd89a219eec",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/11ae9bf115743e188a3c471a7e2d4072.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/5e0e037c795a295dc697fb6154978ab1.bin",
+      "resource_sha256": "167889594b0e2adedbfc98f9537de9ac34a50d0ab9795568fc872df049bd34b0",
+      "resource_id": 19
+    },
+    {
+      "category": 2,
+      "scene": 20,
+      "file_name": "3b16d90ee89126fbd3143e6f5c429ac0.jpg",
+      "sha256": "9868786257c750ce24b358c5362e8d6396af3d89adf0ceef7eb086c1977e8435",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/3b16d90ee89126fbd3143e6f5c429ac0.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/88f7f43addba1087933de89c0a818c6d.bin",
+      "resource_sha256": "199e64fa08c6e1cf1e1d005af20f85876bcd57c03e9c41999d15e1823c52fc92",
+      "resource_id": 20
+    },
+    {
+      "category": 2,
+      "scene": 21,
+      "file_name": "d8e508874f70e0d2587484476a539c20.jpg",
+      "sha256": "7059d7de0b18aaaa2ea0d77f5b32e1e7cc4b14165a2d2b650117019f23c386fc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/d8e508874f70e0d2587484476a539c20.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/8c982f3e129a804aefd7844a369febdf.bin",
+      "resource_sha256": "032cbc621f27c3db16c4a8811e57e8ee12d5e46c8095a94a56188c31ddf82a2c",
+      "resource_id": 21
+    },
+    {
+      "category": 2,
+      "scene": 22,
+      "file_name": "95d9bca55981f8eb12187ac11ed11786.jpg",
+      "sha256": "6554da2a88a67eb7879c3ac323cebe6bb27d8252aced1a40d496b7e7b6e2287f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/95d9bca55981f8eb12187ac11ed11786.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/b5fbdb29428a4fd7e50c9562b7656ffe.bin",
+      "resource_sha256": "a5586c3b10feeeb9f096e21aff9b5822b26f6dcf9cef51cd6ac382a73c876339",
+      "resource_id": 22
+    },
+    {
+      "category": 2,
+      "scene": 23,
+      "file_name": "872832e89d4de95be608945536e1935d.jpg",
+      "sha256": "f2a5f77151f0507fd65e3691991e7a75e8ba88be668cec66534c5969d063a5ee",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/872832e89d4de95be608945536e1935d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/f84e2b8bd7c51f82e4e7e5669237e667.bin",
+      "resource_sha256": "bd987b7d88ef8612a7c980424b349f2fed8c1893c44d445344aa5577858fcf56",
+      "resource_id": 23
+    },
+    {
+      "category": 2,
+      "scene": 24,
+      "file_name": "8fb1c63ca04219bca9320138d4424060.jpg",
+      "sha256": "2190cce4b58365f0229f4eafc12c7f676ae91aac9f1ea07db6a66cdb09fc154d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/8fb1c63ca04219bca9320138d4424060.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/1a373f18a9cfa9a902f697e10541a5b1.bin",
+      "resource_sha256": "cb3657645923f0098b11177533d1b74437bec09dbcdcdf44a002a9c587cc88d6",
+      "resource_id": 24
+    },
+    {
+      "category": 2,
+      "scene": 25,
+      "file_name": "8c6cbfa9ddfb35a1f322d417bf47732f.jpg",
+      "sha256": "fd7104a49a889552e1a4ee62c7c0e7924348592540ce060e2f1e0ec104e723ab",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/8c6cbfa9ddfb35a1f322d417bf47732f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/e09fb3e3288fedbd72871a05d9ce6d54.bin",
+      "resource_sha256": "6991575aab421d63a545a0fd433c9570c803af10182237f091b8112902b372f5",
+      "resource_id": 25
+    },
+    {
+      "category": 2,
+      "scene": 26,
+      "file_name": "f3ae24fd7f8b485a8186ef209e48f594.jpg",
+      "sha256": "4f1361313a8f1881a2bafec0658683ae76f21d90e22a452797d4704e328c0556",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/f3ae24fd7f8b485a8186ef209e48f594.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251118/f47b019e492c62a6125de22f30c7e4ff.bin",
+      "resource_sha256": "1d29eb8e8c289281d677042a9be457a5cb6e181007fc2d0c015dde101bdb011f",
+      "resource_id": 26
+    },
+    {
+      "category": 2,
+      "scene": 27,
+      "file_name": "7e8a3619b97cd93ef738527d4457f038.jpg",
+      "sha256": "6db02e0f45f764be1965ae9ea34471c5fe07f660c596fbc21981d8fa0d706ab6",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/7e8a3619b97cd93ef738527d4457f038.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/08162701f629ab1e3abd74ef070c734f.bin",
+      "resource_sha256": "1790d53a106da683592c39cda2010a8b872e9aec4b0eb5d4b42b6d2fe604dbc7",
+      "resource_id": 27
+    },
+    {
+      "category": 2,
+      "scene": 28,
+      "file_name": "380ad1e656650ad82a62b9c30faa1d8e.jpg",
+      "sha256": "2aa8ae0878d97ea4162eaa6bc3f3f750ab43b0bf3cdd64f09276d502c52dca30",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/380ad1e656650ad82a62b9c30faa1d8e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/378ee90c87058fb766fb9f167b9fd341.bin",
+      "resource_sha256": "af1dca0b1df03e8cddd03fbcde555a776bb579f10c4bd1e039600201380f606d",
+      "resource_id": 28
+    },
+    {
+      "category": 2,
+      "scene": 29,
+      "file_name": "fdde73d222a811cf759cbb793bf03eea.jpg",
+      "sha256": "a6ec3e9ca6de381b3aecda4468c0bfe0c4e8a1d9ee703a65598233f100ab0031",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/fdde73d222a811cf759cbb793bf03eea.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/f49896d589362630b3db5cd79d30d8f6.bin",
+      "resource_sha256": "e1377f624bac601c86f9375bb61cf25c2d1e8885e95834cf806ad5b7f2ef8141",
+      "resource_id": 29
+    },
+    {
+      "category": 2,
+      "scene": 30,
+      "file_name": "4f6fcad3da76402f206371670b41d10a.jpg",
+      "sha256": "f400b9710c0783de3e3da1be6d26161a8e078d283da482b9972afef164995bfe",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/4f6fcad3da76402f206371670b41d10a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/b6f379db0b0f52869864650507a46590.bin",
+      "resource_sha256": "42f64185d281b56e6a3426bf7ccc5eda20cf0d1697fbd02bd5b5bf4fd2648804",
+      "resource_id": 30
+    },
+    {
+      "category": 2,
+      "scene": 31,
+      "file_name": "e1989115d34df9047c64d31f77beca98.jpg",
+      "sha256": "95436b911bdc1a1d6795ecf1542b06e264763df6ab02b1f4bc73b6a0293bceb6",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/e1989115d34df9047c64d31f77beca98.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/2dd672e0a04ab3d4e709ca7a50353075.bin",
+      "resource_sha256": "a81cbc57698c32fa8d6dccb4df34843462dae839b94b12f44e66d36ee6a1216d",
+      "resource_id": 31
+    },
+    {
+      "category": 2,
+      "scene": 32,
+      "file_name": "6f68b982f610da42e0be35490e969752.jpg",
+      "sha256": "7b61827a769078402c5af74e42ccb62aa764d49a47fc1d3450e1b1314bc9a89f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/6f68b982f610da42e0be35490e969752.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/4420817d5b3cf433c9db532e457fe899.bin",
+      "resource_sha256": "1634818abb728217eb8d1400d5506eb5a919207674fbb65982858472ecdad113",
+      "resource_id": 32
+    },
+    {
+      "category": 2,
+      "scene": 33,
+      "file_name": "bda3789ba3a57af3fd366c408964e43f.jpg",
+      "sha256": "5e2bc80f809808e6fb33742e6f0334d2a2bdde15e96346f631850a6a42b49155",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/bda3789ba3a57af3fd366c408964e43f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/0c0bfce928a021bac56eed7adcf29a5d.bin",
+      "resource_sha256": "e4b996dcd111242fd45a6ade59550480ef4c5d456b37cd75ad6c8ba1b5f97e6d",
+      "resource_id": 33
+    },
+    {
+      "category": 2,
+      "scene": 34,
+      "file_name": "37debb8c496286efc1162cd52d46d7aa.jpg",
+      "sha256": "ba39d3522fae391d2121ea63015573c2bdc55968a1163122fe52c16d5d334f86",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/37debb8c496286efc1162cd52d46d7aa.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/0a247beb4e4eafa71d5a728967cd3763.bin",
+      "resource_sha256": "625e8a438d105a7714cda1cd11bd286dc9cb588671c88b8b1d61ac4926502276",
+      "resource_id": 34
+    },
+    {
+      "category": 3,
+      "scene": 0,
+      "file_name": "759239003e3c1c52d2a23dec7bcc1d06.jpg",
+      "sha256": "88d34cd6dfe3e3d2cf6bd65a4266e2b9112952559d046ff2e597576b4e3bb899",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/759239003e3c1c52d2a23dec7bcc1d06.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/1169dd9a3e6c654af209745dd5456993.bin",
+      "resource_sha256": "3dc68f154e67e8c51b66cd6e131466dadd784ca37313b47362dd3447f5266990",
+      "resource_id": 0
+    },
+    {
+      "category": 3,
+      "scene": 1,
+      "file_name": "16965a9468e01b48face08598b7520af.jpg",
+      "sha256": "5c6399238085f3d689ec59aa60d5d748b2168e40bbee121dfd98df507e013e75",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/16965a9468e01b48face08598b7520af.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/eafa0a0f1562d07e48020541170eeab1.bin",
+      "resource_sha256": "78dff8e04c3794e9e35b392533f1f0914768c1c69ae53be54d253bebdbc3ebe7",
+      "resource_id": 1
+    },
+    {
+      "category": 3,
+      "scene": 2,
+      "file_name": "94708f2f7216b7c3c654a7cebe9cb293.jpg",
+      "sha256": "0632166472fe412518749ea28a2d59b573af866d2b38cf023581e406632047dd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/94708f2f7216b7c3c654a7cebe9cb293.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/e9aa3998d7619e18021a7e99169a38ec.bin",
+      "resource_sha256": "d49fb734c0abba685eae798bf9490d77301f8886ecc0668e6daef4a37f1d9bea",
+      "resource_id": 2
+    },
+    {
+      "category": 3,
+      "scene": 3,
+      "file_name": "2b6921f52f290e77b7352db2fa9b4789.jpg",
+      "sha256": "d9964f4cb0807645194921881f83b4abecce468c7e9bee07d686414112295a67",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/2b6921f52f290e77b7352db2fa9b4789.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/05294e443dc23b8f9baa580c416d67bf.bin",
+      "resource_sha256": "320ae4dfefd6efa265ee29643e7818e493f2fbc42bd248dbe8dd0d008a955d59",
+      "resource_id": 3
+    },
+    {
+      "category": 3,
+      "scene": 4,
+      "file_name": "6a7e5c7a5175f14d7afda12374bededa.jpg",
+      "sha256": "8beb73b1147cf20fcc99ee0a0f5163472c07c41f8bb9e9bdc4dd678468099487",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/6a7e5c7a5175f14d7afda12374bededa.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/af4a48e00f671117b41d7b1805dfe335.bin",
+      "resource_sha256": "9bb7589c8db113e0bc7e62b7a8283bb4dd9df2e0534c9ec221484d49f8167c6a",
+      "resource_id": 4
+    },
+    {
+      "category": 3,
+      "scene": 5,
+      "file_name": "55b9ef9b3d6d9182cdea73172a68f7b2.jpg",
+      "sha256": "9971c132d064fd5eedc29df923098cd980ded5557cee0d59f0b4fd34e16cad56",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/55b9ef9b3d6d9182cdea73172a68f7b2.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/9f2e0922dc3a121d07c7cba9a99da5d4.bin",
+      "resource_sha256": "7c2cfc726e48b6151784c9dfeac34f96e5032a2be384b6fd15d84132939b8485",
+      "resource_id": 5
+    },
+    {
+      "category": 3,
+      "scene": 6,
+      "file_name": "04f014f26b491ba4444ca2f50eda464e.jpg",
+      "sha256": "5a22ccb86c0914463c28fac5f05329bbf5666920374ee05685f8795ec76f4d53",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/04f014f26b491ba4444ca2f50eda464e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/1d621811d08393f59124b84895d6479f.bin",
+      "resource_sha256": "1647f01217da29f323dc825dc0c5532b1f67ded398aab8b9d2fbe9f6f32bdd6a",
+      "resource_id": 6
+    },
+    {
+      "category": 3,
+      "scene": 7,
+      "file_name": "912d1a911a8297b9ea01c2e2b5029b5e.jpg",
+      "sha256": "3054cd4da0da9b94df02f4d16c88e481f8ffe631717f913088a85de22173652b",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/912d1a911a8297b9ea01c2e2b5029b5e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/23e354f8ed8f7f4585b3cad8e76ffa61.bin",
+      "resource_sha256": "285a39eb63041ed697abefefba9cea44423ad137313ae161372eed9617381fad",
+      "resource_id": 7
+    },
+    {
+      "category": 3,
+      "scene": 8,
+      "file_name": "d9d2751330752f4cfa9739d9a2eea580.jpg",
+      "sha256": "fbf2e5ae01dff2f34887156df3518c265fd8b7f02fb6fb337adc27904ac2d988",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/d9d2751330752f4cfa9739d9a2eea580.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/d67a6367fbf67222cdeb9675f42f96ae.bin",
+      "resource_sha256": "8a746b3ada1e11f2985a14d90011ee7ab7483f4c089b064a19253c1e2121dfc9",
+      "resource_id": 8
+    },
+    {
+      "category": 3,
+      "scene": 9,
+      "file_name": "fea6106837aef1385d6c36bfdca716dc.jpg",
+      "sha256": "a412bf2d56d094efbc8514c8332391cf9af1a9329cea6bfc8f4de5d0cbbbb675",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/fea6106837aef1385d6c36bfdca716dc.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/220102ee69dfce2d9feb3ab18a92a78f.bin",
+      "resource_sha256": "51f67a525b23306178c9094d0c79e0fc45ec84fa086f543732cb78a80983dc0c",
+      "resource_id": 9
+    },
+    {
+      "category": 3,
+      "scene": 10,
+      "file_name": "9aca299fa9c45eeb0fce22c6ea740362.jpg",
+      "sha256": "3dc5004da9af7c2a8f1bd2e4bc7053ba8bce4d36a432367515e04bcdffa0ece7",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/9aca299fa9c45eeb0fce22c6ea740362.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/962a290981713d45f60fd65dbb5217e1.bin",
+      "resource_sha256": "69a5d044611a8b5343b24c708b7e291c8532aa0283e18b6831f937fd88181b41",
+      "resource_id": 10
+    },
+    {
+      "category": 3,
+      "scene": 11,
+      "file_name": "672b862da3a764f337aab60822a03a36.jpg",
+      "sha256": "985785914f6f7a96bb455569743e647fc40444874e691d2aad30b0b48ce20728",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/672b862da3a764f337aab60822a03a36.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/791c9fbadd6e94e831056f6fd7cc4026.bin",
+      "resource_sha256": "c358654caaad0c541450c674544799ac390175b22b4db9ae7b2786ed2f325ae7",
+      "resource_id": 11
+    },
+    {
+      "category": 3,
+      "scene": 12,
+      "file_name": "822938c11f7d3262e8b20f3fc9745643.jpg",
+      "sha256": "5b021c0680cdbd67bbea532437fca5449b5f5ab7e16994202a365239bd25ff06",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/822938c11f7d3262e8b20f3fc9745643.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/a3e2d126b1dc6d963182d2c868629f06.bin",
+      "resource_sha256": "f19c11cc6d316d9bbadba59794d12ea392afe22fad81a147f6fc031f17bbb2cd",
+      "resource_id": 12
+    },
+    {
+      "category": 3,
+      "scene": 13,
+      "file_name": "f3ac1aa25e14495e02b4f2ff0f8f260a.jpg",
+      "sha256": "16d3ee465f0a0491733cc962fe0f9f5bc135c34a81bf4d7f3fea6b41cb1db1ac",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/f3ac1aa25e14495e02b4f2ff0f8f260a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/ead804099598cc6061c37649f497a570.bin",
+      "resource_sha256": "8d18344a459cdd9617216174312cf051b60f220fde6c70f2562e5d4c24c8a237",
+      "resource_id": 13
+    },
+    {
+      "category": 3,
+      "scene": 14,
+      "file_name": "1145d6006c10f19ae2301f2504d8258b.jpg",
+      "sha256": "99f6a633b00bcde3abd3d8bc25dd4137655c07cef0e070c05f67824f9060c97f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/1145d6006c10f19ae2301f2504d8258b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/11a224c69a1bb02cec04edd588484aeb.bin",
+      "resource_sha256": "033a2534bb2aac2090292022042f68d837bc122cbc11d220955ec7dbb9b002c8",
+      "resource_id": 14
+    },
+    {
+      "category": 3,
+      "scene": 15,
+      "file_name": "e97d385e7f79040e129775e957883b06.jpg",
+      "sha256": "f4773a59fd103de5ae42e29b25d4b50e049eb53f74adb7c8b5d66d25451428a3",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/e97d385e7f79040e129775e957883b06.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/bb025a91e48be17927f6ceea836058a7.bin",
+      "resource_sha256": "f3d8ed19fd9c5d82c23396c7985cafa2028baea16da193317d13d25e48aae68d",
+      "resource_id": 15
+    },
+    {
+      "category": 4,
+      "scene": 0,
+      "file_name": "b1f7c447be269732a9248ee7e78ab0d3.jpg",
+      "sha256": "e7ed825151c713bf8c85b465f52a0bc8ab7393514cf942ecf0f7e7c5cc0f266b",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/b1f7c447be269732a9248ee7e78ab0d3.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/ce90303c6f706c63b9155e63ed598535.bin",
+      "resource_sha256": "7eb6cb45737457eb94e7439e35affba5a9cf7aee0246ef315daad98bb27b00d3",
+      "resource_id": 0
+    },
+    {
+      "category": 4,
+      "scene": 1,
+      "file_name": "852ed5b5115577dfc84c1abcdfe6d2da.jpg",
+      "sha256": "04202008d7c7b7465f9e9967e5ae75f70bc34ce67c19a0f59010d263da4111c0",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/852ed5b5115577dfc84c1abcdfe6d2da.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/92cbe63a42ddb76162d7b30767fa84f7.bin",
+      "resource_sha256": "469fe51a71b735442786134868671d22a5f545aa5c4091063810e7d800c3ad4f",
+      "resource_id": 1
+    },
+    {
+      "category": 4,
+      "scene": 2,
+      "file_name": "2a3d8a12d320e8363d5f5255f1eec5e3.jpg",
+      "sha256": "5446e9177409969d2bd08e739d98af8182302dc850bf0190d180aad8bb439051",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/2a3d8a12d320e8363d5f5255f1eec5e3.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/8659af7941763ad01eb9977d31a14bc7.bin",
+      "resource_sha256": "48c05088b880390ddbcccdeb09a91f8753a4dc0b27826a10729efa3145c36300",
+      "resource_id": 2
+    },
+    {
+      "category": 4,
+      "scene": 3,
+      "file_name": "455cc73b09c08a46f02c1c373b61389a.jpg",
+      "sha256": "cb0d9896c07fd2c8c1567646c7c76651f832947a6915da834987c1f0176d0264",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/455cc73b09c08a46f02c1c373b61389a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/910487e96a0c5e4be355c5bed6bc132a.bin",
+      "resource_sha256": "a71208655ad97718eb86310db6def8d07dc2580f42f7bdc44e0bfe28d564f808",
+      "resource_id": 3
+    },
+    {
+      "category": 4,
+      "scene": 4,
+      "file_name": "325e379a90cbde2ba8076949a75feba6.jpg",
+      "sha256": "c3e21b508ca866d599b628f32aa6b8833d9152cdccc7a8972cae284c4fdcbaa6",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/325e379a90cbde2ba8076949a75feba6.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/82efac6db7e7a38dc7a1fad3150173c1.bin",
+      "resource_sha256": "d4a7aebd8a0f55f83556473f1c668d1a25e780d586bf6ab1718ee0a571c780e4",
+      "resource_id": 4
+    },
+    {
+      "category": 4,
+      "scene": 5,
+      "file_name": "4367f2bfa9c4005cb506e95a73b62a66.jpg",
+      "sha256": "e1d5f7dfe316997cb81ee78feb6be78872e3d538d185c36303bded027939ca04",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/4367f2bfa9c4005cb506e95a73b62a66.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/c7c11fba419855da9a6d63be244bea23.bin",
+      "resource_sha256": "db85c168579ce516440ba15e39efcd1864f172561360ff140058642f8284b01f",
+      "resource_id": 5
+    },
+    {
+      "category": 4,
+      "scene": 6,
+      "file_name": "2ef8111377f01ffbc4d8a2bfda94395e.jpg",
+      "sha256": "5a72fe07b57ed0df0d50378d429607bc23b09a4543263a9017f1b9064e276c79",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/2ef8111377f01ffbc4d8a2bfda94395e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/3c2fe9a7c3fe0f3a7a15efb051704dfb.bin",
+      "resource_sha256": "b9319e37ab84ca88e8f69084995b72012de19c95d34dd0cae8d4eafa93a588e6",
+      "resource_id": 6
+    },
+    {
+      "category": 4,
+      "scene": 7,
+      "file_name": "fc1349bb65589e78b72cff43403d1bb7.jpg",
+      "sha256": "aeb9212f277ed9fcbe1b4e862b1b7de9c23c06061465deb574f7d388b0b7cfba",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/fc1349bb65589e78b72cff43403d1bb7.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/8dbeec18a46896efebe54f05026293ee.bin",
+      "resource_sha256": "13ba12cba01db4f2ebea97522f9bfc125f25d4dc7e6a4cb0e6e606f01e27fe91",
+      "resource_id": 7
+    },
+    {
+      "category": 4,
+      "scene": 8,
+      "file_name": "f933505802511d91f6f65dfaf77e8a0c.jpg",
+      "sha256": "6e145e1a2a07ef91e08d2b10f68b4f4701570e981331040eca0165fd679911d6",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/f933505802511d91f6f65dfaf77e8a0c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/c6d893f329e8b912bdf9a7b626ff0019.bin",
+      "resource_sha256": "5387a618a6aa17887b1fb06df0abb635865032bd020db6b8f566643f6d888b60",
+      "resource_id": 8
+    },
+    {
+      "category": 4,
+      "scene": 9,
+      "file_name": "d27ca79dd02018ecc8c9fa32c67c8c91.jpg",
+      "sha256": "2d02c0201298e23eb1f290e3be93885edaaf19567594bac688e35cfe5de1c000",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/d27ca79dd02018ecc8c9fa32c67c8c91.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/0eaa467a1aace2098207b31cd3444003.bin",
+      "resource_sha256": "bea3ae2a3cdf2d27ed44b6d8682a59ea0ba75ea19a596b39c69d4c9dc0cf1804",
+      "resource_id": 9
+    },
+    {
+      "category": 4,
+      "scene": 10,
+      "file_name": "bc8fb1cb1f2dbcd391016381c6fcd085.jpg",
+      "sha256": "f2ac604eec9efe5c2532ad8d7e6ab30187a2217272b1d2f681ffad73cf3c640a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/bc8fb1cb1f2dbcd391016381c6fcd085.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/098554feff9b302dcc1b1bd4389bfa91.bin",
+      "resource_sha256": "eeff556f41158d9d757147970450aa291b61060bc4b18467c810dc78fa13c806",
+      "resource_id": 10
+    },
+    {
+      "category": 4,
+      "scene": 11,
+      "file_name": "55629fc45e11075e6a919dd7a381841c.jpg",
+      "sha256": "1b21306f8aa6d86316895d3ffe42a390d4e3d0313314b455f11a223f4ecc2bda",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/55629fc45e11075e6a919dd7a381841c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/33dd0e3eae692a584adcb3b48e6a2c70.bin",
+      "resource_sha256": "3f9cc6bd777f8b5c523fe2ffbc7991fa97f89dd88f5dad96f0fc482318c60fa9",
+      "resource_id": 11
+    },
+    {
+      "category": 4,
+      "scene": 12,
+      "file_name": "7aad681f2d3cbe601d5a60d72f3eacf5.jpg",
+      "sha256": "75084e8d69ddf628835b5f3a2fa844f5d4c492c13d5be397261f546844612a2f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/7aad681f2d3cbe601d5a60d72f3eacf5.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/8d265f07fb96b40e1a1cd85de973f651.bin",
+      "resource_sha256": "238177e164ce69ad22a5483c4ba3035e65538364e8ef307f21ff5ef024ee33e5",
+      "resource_id": 12
+    },
+    {
+      "category": 4,
+      "scene": 13,
+      "file_name": "2876bd03661b4c6bf0f1d64a67845f84.jpg",
+      "sha256": "428a9f43a06beee8d1a302d6f1e1fe900167796b33bf4e8a3da48255d100dc94",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/2876bd03661b4c6bf0f1d64a67845f84.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/3948f96c73ae5a044fe411a5d145d62e.bin",
+      "resource_sha256": "e54d5c20842710532cdb9b796595bb10fe884f71668d1fb6e5fbd2e6af2d6c69",
+      "resource_id": 13
+    },
+    {
+      "category": 4,
+      "scene": 14,
+      "file_name": "5f2b85ed07d5f76d5c93f5bbf84a654b.jpg",
+      "sha256": "765c26d8d061f030c5a7fa7f6a79cf7ee026c7c93542db209b9910723f332c4d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/5f2b85ed07d5f76d5c93f5bbf84a654b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/1e6989f15ff806125d134e75a9397fa6.bin",
+      "resource_sha256": "a404f41a88b1edb8275e874ac57c2167f7430f13c2016e352a32aca837629b48",
+      "resource_id": 14
+    },
+    {
+      "category": 4,
+      "scene": 15,
+      "file_name": "fd969250a799f24f715d18906c8a746e.jpg",
+      "sha256": "a79606f86616ef26c817edb60e0fc899e2232c097c6fbc9a60ad27306d5ad9cb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/fd969250a799f24f715d18906c8a746e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/9610b01a32c4a328f5efae4b9fdc0728.bin",
+      "resource_sha256": "dabfb397802d19f45037c0fc5c355649f95316aba41e3b62a4f87628ce646484",
+      "resource_id": 15
+    },
+    {
+      "category": 4,
+      "scene": 16,
+      "file_name": "d1517096aaafa77d089436aebc522c0a.jpg",
+      "sha256": "bdb7100a06e03dd1b61eb8a69442c86c53b1a4b054a54856d68dfd23077774b9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/d1517096aaafa77d089436aebc522c0a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/4e427ad848285ad89212d026cba60926.bin",
+      "resource_sha256": "27cfc925431e4d8bc0dbe1e71e8d5214c005e55fc81ac538667f3cfe419ca531",
+      "resource_id": 16
+    },
+    {
+      "category": 4,
+      "scene": 17,
+      "file_name": "5be5b9402e89b316b1c26d75489e7423.jpg",
+      "sha256": "da6b5cbd32ee82674e1da2137d287e533b659b4fe145464c145704be751c13aa",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251117/5be5b9402e89b316b1c26d75489e7423.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251118/839459cea90d2f3e075fe41e54a843e7.bin",
+      "resource_sha256": "7188a3155860fa4fe57b2fc75d03a3ea574f8ceb302d6319af92a1d8bcb960cd",
+      "resource_id": 17
+    },
+    {
+      "category": 5,
+      "scene": 0,
+      "file_name": "51c5d5620a787df0d4ba7c9730faf552.jpg",
+      "sha256": "301932c414de7f38dd910e06fe2943558e36a238b73b6914c3ebd327b08ed87a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/51c5d5620a787df0d4ba7c9730faf552.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/139c3d7db7ffb7b2aca935247ab30d86.bin",
+      "resource_sha256": "7475b762fd1bbaaa4f692864ced24b5759e52356502015b8f76293a8240802a4",
+      "resource_id": 0
+    },
+    {
+      "category": 5,
+      "scene": 1,
+      "file_name": "1ebeebbdf56c264847333307b87e494d.jpg",
+      "sha256": "79cf40d9834f709b7d4a2603215e8101fd4952ff47e7d639575735236326de71",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/1ebeebbdf56c264847333307b87e494d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/bf18860f6468dc40a5ee0e7c9f02c0bd.bin",
+      "resource_sha256": "628cd5be848aaccd923fea2a9546732c5dbb743eaab7c28a5b7bf9e678959b11",
+      "resource_id": 1
+    },
+    {
+      "category": 5,
+      "scene": 2,
+      "file_name": "f5f8942c03c4da4614ee982e942ede18.jpg",
+      "sha256": "73e47f04c70d396e732b76e3c7c7dbba5188560f1d93780cb9f370419cb46b64",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/f5f8942c03c4da4614ee982e942ede18.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/8052cfb0aac30f0cdd0e993b6e05698a.bin",
+      "resource_sha256": "b5dc228c0c9fb2badca23339af363ec0f7a6ad2157cd58c863406116f6cc6541",
+      "resource_id": 2
+    },
+    {
+      "category": 5,
+      "scene": 3,
+      "file_name": "c2c1a186abc1f3d8c07e965ac8c1c336.jpg",
+      "sha256": "848171d2d52e5f92a87e76cf47a4fbaa02bee55544557397e4863f732f4e2b0a",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/c2c1a186abc1f3d8c07e965ac8c1c336.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/3f15cfe37af8722179eca6a90f217ec1.bin",
+      "resource_sha256": "c1f7cbe5dfeee835d4c0ceb36b41ac8547abc459c72cb80fb9419163765740e6",
+      "resource_id": 3
+    },
+    {
+      "category": 5,
+      "scene": 4,
+      "file_name": "0bfb49178ac4c8f41cf73c20e4c769d0.jpg",
+      "sha256": "cb220f9c0bf0f4cff5a0d584e684f741aef4b7d522045ae8912a8f09cf60b5af",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/0bfb49178ac4c8f41cf73c20e4c769d0.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/3d4cfdd2ef999273fa6afd818fee66f0.bin",
+      "resource_sha256": "ee16e1f86b658d7083ace66b13528163accadfda94b63f181582cac6d8a16590",
+      "resource_id": 4
+    },
+    {
+      "category": 5,
+      "scene": 5,
+      "file_name": "429c033978f2f297ffb06cd5340b2501.jpg",
+      "sha256": "f7dec8c8ef192953bc097b80565164cc9f062d63e9be977091ab78570e9ba638",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/429c033978f2f297ffb06cd5340b2501.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/a5d8e125373f549e0d88fceb139ee01b.bin",
+      "resource_sha256": "f8345dd5fde903d880950b6f53e2bfe8aa96d8684e967acf734452df843d2feb",
+      "resource_id": 5
+    },
+    {
+      "category": 5,
+      "scene": 6,
+      "file_name": "244d69899d72a5bcdaeaac2b477398d6.jpg",
+      "sha256": "152d3c01f58f279b14eafb6c5298770b9e2e808a0f3c16ec4fef4886e27fa0d6",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/244d69899d72a5bcdaeaac2b477398d6.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/90b5338e04b76a30ed107f8200649825.bin",
+      "resource_sha256": "1389b1c8545cd723090756068b169a03535c6f8637739f71ef88cee7f65e87e1",
+      "resource_id": 6
+    },
+    {
+      "category": 5,
+      "scene": 7,
+      "file_name": "860d4e0ec3a4eb7764e002c85af6165d.jpg",
+      "sha256": "614033a39ba88cefa4fa7c0be0bc73eb88b23bae3ac1a4cea7ca3c22f2149889",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/860d4e0ec3a4eb7764e002c85af6165d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/42eb16eeb219ef00c897e1b7746f6c9d.bin",
+      "resource_sha256": "c818aaf3dfed4e2c3ff1189dd7261740cc8e1acb44f9679e9042ddf44e0303b6",
+      "resource_id": 7
+    },
+    {
+      "category": 5,
+      "scene": 8,
+      "file_name": "483fa6bbd75a62c703d89eb8b7d60841.jpg",
+      "sha256": "66d9ce003fd95bbf06c81e010dccfa780c6ceb4e7278ad420f2f4a7e4334093f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/483fa6bbd75a62c703d89eb8b7d60841.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/3fe940581b5885e0c9bee291959cb86d.bin",
+      "resource_sha256": "26ba8d9e023a7eca6a146ee177295ca11958ec34747f4033d1f6aab331f5e4fe",
+      "resource_id": 8
+    },
+    {
+      "category": 5,
+      "scene": 9,
+      "file_name": "227431b5d1f340f675abb8955316265b.jpg",
+      "sha256": "3658fcb0055e4187fff58670c7f6a6a8c1428fd80207af7406b85904801d7bcf",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/227431b5d1f340f675abb8955316265b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/a3fab681a6e028b29a36c9b7d6b5ef7a.bin",
+      "resource_sha256": "839cb48babe6a960e79db363d5b4b169671a0218cd97352ea9766a481fe4c800",
+      "resource_id": 9
+    },
+    {
+      "category": 5,
+      "scene": 10,
+      "file_name": "2319fd6ecb909eb45a52897e41f101f1.jpg",
+      "sha256": "74a97fe0e0bc17a214f55f14adf5d69ed940c9b0872a9a7a1e1431c0e2f81960",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/2319fd6ecb909eb45a52897e41f101f1.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/2379cbab9f2d8ac5a2c12d69dd215628.bin",
+      "resource_sha256": "66d8ac8fca189ab703b06747c1649fce452f3537f96603822ac615d2a2ff67a7",
+      "resource_id": 10
+    },
+    {
+      "category": 5,
+      "scene": 11,
+      "file_name": "dbe997b83d10ad3fc618775034e1f2b9.jpg",
+      "sha256": "2ad3a265dc293967479b9618a31f1165279406201aed799aaa034eaec7b6fa0c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/dbe997b83d10ad3fc618775034e1f2b9.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/2f0e42f44d6c1fcc953e91a9684fd25d.bin",
+      "resource_sha256": "d5bae5d3043198d23791251302a6387bd861f935664b7c401c004f2a29a5bec3",
+      "resource_id": 11
+    },
+    {
+      "category": 5,
+      "scene": 12,
+      "file_name": "ee6af8ec9ab050dfe8f2b233b76309a3.jpg",
+      "sha256": "5818bddf647ee5fcd31f321725a56aeadf95b06a922f21e8f95226bb628aac95",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/ee6af8ec9ab050dfe8f2b233b76309a3.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/42897363e99e11f44db7f0ee8cdbf265.bin",
+      "resource_sha256": "0d20dda46ff9b7e25a6da724ce13c5a4219a188d3d92d50a06b57cdb65873d1f",
+      "resource_id": 12
+    },
+    {
+      "category": 7,
+      "scene": 0,
+      "file_name": "643895357bd082eb07bd49b00751fc9d.jpg",
+      "sha256": "2641623e9b8db091365ca3593f4f80e2e5f3ed19277d011bfb39ecf0523b1c58",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/643895357bd082eb07bd49b00751fc9d.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 0
+    },
+    {
+      "category": 7,
+      "scene": 1,
+      "file_name": "77a33d8812c157d78a6de02281299a94.jpg",
+      "sha256": "5e9283541ce622834c0cf4779a2dd71cbaab90721cb7176f75df7c3823bd1331",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/77a33d8812c157d78a6de02281299a94.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/ee1a3abd3bd0faa9019271d0f58d4d03.bin",
+      "resource_sha256": "3a82ed7f89120e44c0a40f9153d0a143f3fbdd761b2286164c2f35879618137d",
+      "resource_id": 1
+    },
+    {
+      "category": 7,
+      "scene": 2,
+      "file_name": "5db102f59ff1b29e60aaadbb7ebfc4fe.jpg",
+      "sha256": "54e747c00c195a9caf9749a72e9b3b606ec4a059836fc8b8298083bf07be6512",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/5db102f59ff1b29e60aaadbb7ebfc4fe.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/5cef708bdc6120604f138e229925954e.bin",
+      "resource_sha256": "1cc99182aeaac77c3d2545ab788ba94f76d45cf59df2a0b34d372b276b9bd37b",
+      "resource_id": 2
+    },
+    {
+      "category": 7,
+      "scene": 3,
+      "file_name": "8835617ffca2af4ec7a085524c14f08f.jpg",
+      "sha256": "6f674f01982e9dafee01277c04b40ce4f085e03e4dbce056cf02a78718f34ca3",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/8835617ffca2af4ec7a085524c14f08f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/e33c1bae2c60b1a892d0683bcd0399d6.bin",
+      "resource_sha256": "f36f9559013b87455e521f468cdc76c33762c5f25f27d8cc190568fe73fc9cc0",
+      "resource_id": 3
+    },
+    {
+      "category": 7,
+      "scene": 4,
+      "file_name": "82ffc023f7f3552933bf239b75c53cde.jpg",
+      "sha256": "1f36f5c9b689b6f7328b4db2ca4b2b5806eb44f21f0c0da77104b46703b2d1e2",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/82ffc023f7f3552933bf239b75c53cde.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/11ec66bc1210750e54d5186262485169.bin",
+      "resource_sha256": "fc58e40232a09822ab58a8cc3190bf1185af0e4e76e58451d67507b9c80797ef",
+      "resource_id": 4
+    },
+    {
+      "category": 7,
+      "scene": 5,
+      "file_name": "79a3b7d7f7b9ec5992b8c593383f3091.jpg",
+      "sha256": "cdac7c1a11d163274c8c6de776cc25e36489e4efcdb05e0f12431a9b3210e1c7",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/79a3b7d7f7b9ec5992b8c593383f3091.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/a0601665ebab58a52ce1f0b81160be30.bin",
+      "resource_sha256": "f76dbf3107205a5b432e090c6bc8461e5045575719791b59db2ea18500ceb0ac",
+      "resource_id": 5
+    },
+    {
+      "category": 7,
+      "scene": 6,
+      "file_name": "e6639690adacef069dc943f2106a922e.jpg",
+      "sha256": "b46d5332f61b55d2917f4b20b6e86d39a9c2bb1e71653e135056862a685dd706",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/e6639690adacef069dc943f2106a922e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/4ba3462b5522c38338317321a6bbbd4c.bin",
+      "resource_sha256": "6672da95eee75eded428fac920157569cb3c2f7f852959f21d5994b13686f2c3",
+      "resource_id": 6
+    },
+    {
+      "category": 7,
+      "scene": 7,
+      "file_name": "15422a069ee13cbced1224c789307e7c.jpg",
+      "sha256": "3e6303ee58f499bb799effd5e0f065216f6bdaa8b40a430096c70dd03cf19160",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/15422a069ee13cbced1224c789307e7c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/d600b28af293d65fb37c9f6d20fec610.bin",
+      "resource_sha256": "0905c09def4a51f16de953642a1f3879eaafa4fd20ff82d45e98527079d40c80",
+      "resource_id": 7
+    },
+    {
+      "category": 7,
+      "scene": 8,
+      "file_name": "6895e1b7400d39cf2cc4343670c68061.jpg",
+      "sha256": "b684016f4c67ad2f3cfd2656353ccfd095050a0aadf9edb3a3d488ef4982bd4f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250425/6895e1b7400d39cf2cc4343670c68061.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/9a95b4bafeffb8e8df923313babfbb72.bin",
+      "resource_sha256": "dd403bc507bd4751d4fade4386a7a673e9197c70dd5bdc6e19994322b4eb69fe",
+      "resource_id": 8
+    },
+    {
+      "category": 7,
+      "scene": 9,
+      "file_name": "8d3ffee25ae546f7aac7f859e74ec79f.jpg",
+      "sha256": "6d39e54ba533dcb20305aade6984bc2251f56ee8018e0d2c625e67d5e867c9e4",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/8d3ffee25ae546f7aac7f859e74ec79f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/3bc2e3deb8d508a0deadf9b3b454634c.bin",
+      "resource_sha256": "d6abb5037926c4be9232661005cd719209fb71f327f087fb2b8945578bac644b",
+      "resource_id": 9
+    },
+    {
+      "category": 7,
+      "scene": 10,
+      "file_name": "ee938fd1778b020c89d0ceea94cdd13d.jpg",
+      "sha256": "cdfebb6572b07c549f3f2d88d73315345be5f564d7669e8bb89064ff3e246cfd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/ee938fd1778b020c89d0ceea94cdd13d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/7588d25fce63ab22ac85430bf4bcb984.bin",
+      "resource_sha256": "afd117805e3b42302945737cce40c1194fb9363e29a5adbda9dd67881a4f26a9",
+      "resource_id": 10
+    },
+    {
+      "category": 7,
+      "scene": 11,
+      "file_name": "507fa486dbced24d34469e787d1c521c.jpg",
+      "sha256": "a705ddc6ae8b996a6df2bf559cec723b9bd3b5eab9cdd8dd3f4d2daf9671d24e",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/507fa486dbced24d34469e787d1c521c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/f94d8e36a5473152b1eb8fa440daf383.bin",
+      "resource_sha256": "dcd9450c4dfa7f7ef071d55c556630006425b0b7bc935221101dd11a65aada65",
+      "resource_id": 11
+    },
+    {
+      "category": 7,
+      "scene": 12,
+      "file_name": "53e210527c9e30b21ad119ff60cb3f21.jpg",
+      "sha256": "7fa69638851302fcce5e172743069fb058fb09e70d99abfdfcb63dd8410eaa2f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/53e210527c9e30b21ad119ff60cb3f21.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/cb0d9b77253c4fdf345987dc70d38871.bin",
+      "resource_sha256": "ada447ad7e254261199d5756a871e3bd775aca120e7808692a71b358670169ea",
+      "resource_id": 12
+    },
+    {
+      "category": 7,
+      "scene": 13,
+      "file_name": "4c0e53620b7b788df050e8404d6ee7cf.jpg",
+      "sha256": "1a543ebb6fc7a98b5726519b5ee88a15c0ec010ceb43f041caa91288b7a7f7dc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/4c0e53620b7b788df050e8404d6ee7cf.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/bdcefcca7fe525dfe21ea91c92c8d422.bin",
+      "resource_sha256": "9bd03a1aea9dc0c9cfd395dfbeac68cb53ad96c3d40a8d5ccc4093296248f728",
+      "resource_id": 13
+    },
+    {
+      "category": 7,
+      "scene": 14,
+      "file_name": "339afd9cc7ed9ad477460ec41be7541b.jpg",
+      "sha256": "5500902071f7604cf1a7f7a38df8d6cb2bb08b5019ad943b439a567d351be153",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/339afd9cc7ed9ad477460ec41be7541b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/58cc62a1cb47e02694b6e99df4d733c3.bin",
+      "resource_sha256": "0c743b80189509fdc2f3b9663e0e8cb6ee448de7e57b2fad70d54c1e42e77ff6",
+      "resource_id": 14
+    },
+    {
+      "category": 7,
+      "scene": 15,
+      "file_name": "8caaf71b7d9659e8334433ed79736b10.jpg",
+      "sha256": "6e9de1680a5af35a1a03732a5a8905af19b491391f657f97c4f54549dcc88fbe",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/8caaf71b7d9659e8334433ed79736b10.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/cdf787dd10345dc50c85dd1b3e68e469.bin",
+      "resource_sha256": "56297291681a4e0c8c3e1e06c3c7cdc3f6df56e0ac60d61a984e868cc6a829d0",
+      "resource_id": 15
+    },
+    {
+      "category": 8,
+      "scene": 0,
+      "file_name": "107730708245774cef26c6a9427120a2.jpg",
+      "sha256": "21f6b8a2e06cd2e0c045512010260927dbf07b6e02e2026d41b3051ea1f812fc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250522/107730708245774cef26c6a9427120a2.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 0
+    },
+    {
+      "category": 8,
+      "scene": 1,
+      "file_name": "f7bac974e3353674b7158088d55c79cf.jpg",
+      "sha256": "02694a14411291b3bd69369766a8835521efff18ae194dae51c05e8aee7dda36",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250522/f7bac974e3353674b7158088d55c79cf.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 1
+    },
+    {
+      "category": 8,
+      "scene": 2,
+      "file_name": "aa1261220d8011f99489973ef1d50517.jpg",
+      "sha256": "0c443ae7a03868626255dd599ab6f53d1a1841d400dcc8b2100c08172c322919",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250522/aa1261220d8011f99489973ef1d50517.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 2
+    },
+    {
+      "category": 8,
+      "scene": 3,
+      "file_name": "bbfe152534df995d140da7b36438f13f.jpg",
+      "sha256": "397978317821f0fa3e645773e61e6546095b874fd555e6e72ac5b70978127472",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250522/bbfe152534df995d140da7b36438f13f.jpg",
+      "resource_url": null,
+      "resource_sha256": null,
+      "resource_id": 3
+    },
+    {
+      "category": 6,
+      "scene": 0,
+      "file_name": "9dff4de8f265f68ce51b5ad347a49137.jpg",
+      "sha256": "650b1d5e34fec5d0780d0f7c19659de305b71bbdeeb71fb00c953d05b556cedc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9dff4de8f265f68ce51b5ad347a49137.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/d168214e068b93475c4127e4b8751119.bin",
+      "resource_sha256": "5134a555f7f81592fe267c2ee1ebb270bc5769327fda758e90202fe7a808d185",
+      "resource_id": 0
+    },
+    {
+      "category": 6,
+      "scene": 1,
+      "file_name": "45942e567f5e4565ef4368b81babe13d.jpg",
+      "sha256": "25c3c638576bf48253df4b4575c86b1e46f9c520c36b1ebc9a6ec09bdc7e405e",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/45942e567f5e4565ef4368b81babe13d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/b2aaabb205a8488bc4dffc286d4b3184.bin",
+      "resource_sha256": "53cdb52ccae98e65c4d3f95ea9ed82e74913f8cb9535ed6939b7ef719716c0bb",
+      "resource_id": 1
+    },
+    {
+      "category": 6,
+      "scene": 2,
+      "file_name": "8b8e336aad1897bc9e033541c2a83d0f.jpg",
+      "sha256": "3c5365b27eb8ad2f8a4bc5f53b3aba1666d809c961186bed96822daf49adda83",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/8b8e336aad1897bc9e033541c2a83d0f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/41833c6c82c89c502ebeb8d1568091ab.bin",
+      "resource_sha256": "c0418fcc48b003674a8176c2e8f64fed4a062230d6b4be502304081e6a18924c",
+      "resource_id": 2
+    },
+    {
+      "category": 6,
+      "scene": 3,
+      "file_name": "62561054bbade9a629d1a7212e10e2b4.jpg",
+      "sha256": "25f2db8a05344034669173c947bc6a4338862350019e9f1131819da4f418b9bc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/62561054bbade9a629d1a7212e10e2b4.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/f42a99f0af817138af923fd0a1509870.bin",
+      "resource_sha256": "2de4fb0d99aa40cdbf3561acb54198d290d45bb79c7205b2586ebb2b4e5ef321",
+      "resource_id": 3
+    },
+    {
+      "category": 6,
+      "scene": 4,
+      "file_name": "9932bd592840425b7e7d2d0c65bcf58b.jpg",
+      "sha256": "0b942b49fb974596c6e174836b2f324e6436e0d354f3a8ec4942bb00ed958992",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/9932bd592840425b7e7d2d0c65bcf58b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260810/6758c2236857a3dbb660aec04cbd8d0d.bin",
+      "resource_sha256": "53fc58ed8dc5cc46a77a89239c4bfc93d2250bd9ab9ab98fa9ae70c0a0c0787d",
+      "resource_id": 4
+    },
+    {
+      "category": 6,
+      "scene": 5,
+      "file_name": "acc942658e6b232b78a9925269ffaf01.jpg",
+      "sha256": "7f77d7a6ea3b412c619a8cc9e70068f3c72e5a359d8202725a009edc7b888007",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/acc942658e6b232b78a9925269ffaf01.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/191f7ae3659693e5a5212d22333dbcfb.bin",
+      "resource_sha256": "e69b5ba1ca11f3c1b174f4215dea462542f7f822458c89a0dd4405b212ca54a4",
+      "resource_id": 5
+    },
+    {
+      "category": 6,
+      "scene": 6,
+      "file_name": "865df4abe3a3f9b579f41bd45ac1185c.jpg",
+      "sha256": "e46ae83c1c0f3e6f131fe2521ed2a3449da5bc5cc7d0bf09a39b5b9b83f51b82",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/865df4abe3a3f9b579f41bd45ac1185c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/a294eafc183f277ce4d8b15ea54cd6d2.bin",
+      "resource_sha256": "4780e85ed009f13365cc9d23dca8512d02f7af1055a4963a19f7e45675f54d48",
+      "resource_id": 6
+    },
+    {
+      "category": 6,
+      "scene": 7,
+      "file_name": "c0db4b6b9f6044522f6644d99d13b733.jpg",
+      "sha256": "eda11b6bd46a7d5d2451b50ac967b50b931e47feff55ad7452b2f516864bf136",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/c0db4b6b9f6044522f6644d99d13b733.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250425/fc7809b5707783258e4bc4a5a96853b5.bin",
+      "resource_sha256": "e066e2dd1731740dd51684568f79fa31946a46e274311aa91d58bf1d811df28c",
+      "resource_id": 7
+    },
+    {
+      "category": 6,
+      "scene": 8,
+      "file_name": "47816bd402f5afe317a191af2a28fb76.jpg",
+      "sha256": "ce68fc36e689e8afb6b2de3a2139d716d36a58bf749ac24065b9642a53960e50",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/47816bd402f5afe317a191af2a28fb76.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/77b407b1f38240389e82215ef30ae590.bin",
+      "resource_sha256": "1b77ef5b9256943c3706d3d896a7b532a1f734b8780d9cc2647c9ff01caa3589",
+      "resource_id": 8
+    },
+    {
+      "category": 6,
+      "scene": 9,
+      "file_name": "d1606ac3065628b3779ed0ffa7fdf12f.jpg",
+      "sha256": "46694ebd9994f4fda78120a6711426c9d3008996a463ff03f388dcdfbfaeb88c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20250427/d1606ac3065628b3779ed0ffa7fdf12f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20250401/cfe599abc69905f849dfd68bc6e60c46.bin",
+      "resource_sha256": "494e8fa02256d34d5679dd723fe77a102a85f2df502864b81a81d951b57b4e3b",
+      "resource_id": 9
+    },
+    {
+      "category": 6,
+      "scene": 10,
+      "file_name": "9445f4eb8ae7333e7030e6b6c083d358.jpg",
+      "sha256": "fe127d48056ed18de3e81ba047fd9957c2d98ff27b9a408829786db21fc74e6c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/9445f4eb8ae7333e7030e6b6c083d358.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/d15aa1797432ab8929bdd62d80ebdb56.bin",
+      "resource_sha256": "f28d43bf123ea7e71163b0b07b5553a03859fe364205667b2d87c2fe62635907",
+      "resource_id": 10
+    },
+    {
+      "category": 6,
+      "scene": 11,
+      "file_name": "8d4d7c5649d163193a90348b452d862f.jpg",
+      "sha256": "fe3ab73480d8812cde8bb355b39fbf1be637c1fdf335a6b996b6b7e429f53398",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/8d4d7c5649d163193a90348b452d862f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/dd538fbc3a3051ff1eeca489733217d8.bin",
+      "resource_sha256": "b8da3e3f718f3c7511579e6c85d302c5711e3e3427e5f4f3855434e315a7ba2f",
+      "resource_id": 11
+    },
+    {
+      "category": 6,
+      "scene": 12,
+      "file_name": "c0816ad96228f81e0ed6c6bb0cb77af7.jpg",
+      "sha256": "6efd951820da472c2bfe59690fedd197a6bdda28500107e3f0be485b95fad56d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/c0816ad96228f81e0ed6c6bb0cb77af7.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/141c0461ed25d0b244ecb004c4cf9eb5.bin",
+      "resource_sha256": "9c0d05ad4d4550b4f76d5c7af89318f5ea4171a2eb4e14d1d85b9a1fb00ed9f1",
+      "resource_id": 12
+    },
+    {
+      "category": 6,
+      "scene": 13,
+      "file_name": "0888c419d3e85e8ee3b8ac81a919fbab.jpg",
+      "sha256": "51f9d24059e3a67bd3406586f6ff5b3138d9726f01f32a758fdfaf9f4766009c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/0888c419d3e85e8ee3b8ac81a919fbab.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/ef6727c6f2d90837bf4a502a8b68aaa9.bin",
+      "resource_sha256": "a3456d687946085dabb15ca42c0c27083b789048aea77ce0fa1fd34a2e2cfd94",
+      "resource_id": 13
+    },
+    {
+      "category": 6,
+      "scene": 14,
+      "file_name": "aea411b401890c6db240177483d1a668.jpg",
+      "sha256": "574f401125e9b7526d460c0cbeb418919ebee27d98514da2fed0a85950a5cd59",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/aea411b401890c6db240177483d1a668.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/9ced8d1035019b75587e728b9daa59d1.bin",
+      "resource_sha256": "b92725e05eeda615f652349087d62858e284272d352ce92700f73261ed04f692",
+      "resource_id": 14
+    },
+    {
+      "category": 6,
+      "scene": 15,
+      "file_name": "5f52da3e5b91ebb410178e6db95cd1a6.jpg",
+      "sha256": "365e4944295f3540fb03dc276a8b6ebf1255144d1592fc262300532de3d4f9bf",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/5f52da3e5b91ebb410178e6db95cd1a6.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/6ea707a04db59ae0ae770163776f1d75.bin",
+      "resource_sha256": "53ef7d1d3fe16d4ac145206deea05b04b2d685c7c364b638d194cb6a1ad72e90",
+      "resource_id": 15
+    },
+    {
+      "category": 6,
+      "scene": 16,
+      "file_name": "c9209217a1034191f87b7dd825af1bee.jpg",
+      "sha256": "8e177d01bd2aec8b48f74f154e9eb0ea08176fa8774c7a07bcf862a9c5e853dd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/c9209217a1034191f87b7dd825af1bee.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/d9d72300419dcb34e6e6e022160634b2.bin",
+      "resource_sha256": "6b49f6dcfb0e780da30c1e3374a2cc321d489387ccc80ad0fc63c167be33b7d0",
+      "resource_id": 16
+    },
+    {
+      "category": 6,
+      "scene": 17,
+      "file_name": "0a9a78f0f273f9c128ca9c67a2e7a65c.jpg",
+      "sha256": "57e24286d2a06105317cdc69c67cf88396cf41af316e221b0680d23218385974",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/0a9a78f0f273f9c128ca9c67a2e7a65c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/6696e5212d0bdc78fbda41e23b06ad6c.bin",
+      "resource_sha256": "2d6e1da0fb4dfd340fd8adb9cffe151311e93598dc9078b6533b286668a8c7ec",
+      "resource_id": 17
+    },
+    {
+      "category": 6,
+      "scene": 18,
+      "file_name": "71ea130434136219bd566f86d47418c7.jpg",
+      "sha256": "d4cb39ae36d6bd0941f9a35e9a2f8f9ccdc19b52af536deca1f85ffa38465622",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/71ea130434136219bd566f86d47418c7.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/b129b1c7a31ca0806d5ec3a188419a3b.bin",
+      "resource_sha256": "9acf98e6f764969535624de38390d5eb3330007199a2172251881d486a82c999",
+      "resource_id": 18
+    },
+    {
+      "category": 6,
+      "scene": 19,
+      "file_name": "43132398521d74459f54d337c3fc24ca.jpg",
+      "sha256": "ba0a6a3e912167208f1483f6ad8b842250e55f89bb8c9230dbf62a868f78446c",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/43132398521d74459f54d337c3fc24ca.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/6dfb96cab224d3a80752ca0594549d60.bin",
+      "resource_sha256": "03e73cb81020d4042e09042448c67827e85655c8676c1bd5d6408b62758fbe0e",
+      "resource_id": 19
+    },
+    {
+      "category": 6,
+      "scene": 20,
+      "file_name": "9efd9b0b385e68be096f7b4281fb33dc.jpg",
+      "sha256": "aaf2d70719c63f1be3efa6b77b25e90149af7df12f68b7016bc06f5fdd1e25cd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/9efd9b0b385e68be096f7b4281fb33dc.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/4a2cd715c1ade5e6adeb1711ef8202aa.bin",
+      "resource_sha256": "dce9d23c79725d36a72ea026b48c474bf15d86f23ef692115a15de022813e393",
+      "resource_id": 20
+    },
+    {
+      "category": 6,
+      "scene": 21,
+      "file_name": "80d3967e5d6cfa66f2ec4f46c46d474d.jpg",
+      "sha256": "76e52f527ccc5eb238da1e8a9edf047e44a1a99d8d726e89e91c5b9add298f0e",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/80d3967e5d6cfa66f2ec4f46c46d474d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/d488d8b2d928010b0a56c983153c6848.bin",
+      "resource_sha256": "16486c99532cc21972c6ee23348e1b0a3a51f14f7d31fd18183bad0d789825d7",
+      "resource_id": 21
+    },
+    {
+      "category": 6,
+      "scene": 22,
+      "file_name": "9025f3b06f65f6c3c9f4c7aa466d5c95.jpg",
+      "sha256": "f53cf2cf94e401a5cc38e36a984aabedc2d38b27775eaf7bc915559ea7c11126",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/9025f3b06f65f6c3c9f4c7aa466d5c95.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/2d2e4f6eaaff7e1b3b2e823939e08b15.bin",
+      "resource_sha256": "172fe7bdf47519b261120902643ee38e48b195e6843454df34a07f38e7f48212",
+      "resource_id": 22
+    },
+    {
+      "category": 6,
+      "scene": 23,
+      "file_name": "668230688ad578cbf9cfb33f22b9247b.jpg",
+      "sha256": "4e30e54fa62e3bdb619316167e675366900a3313daa73809b297eff1d4c44abd",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/668230688ad578cbf9cfb33f22b9247b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/ffd1a42a0bff112a37655fd337f0880e.bin",
+      "resource_sha256": "101e7edf39f712fe4e5f04f40914e86f9d716cc21a9ffda95032f228a12aff30",
+      "resource_id": 23
+    },
+    {
+      "category": 6,
+      "scene": 24,
+      "file_name": "629a90371d0748fca63d8f2ed9900d56.jpg",
+      "sha256": "d0a47bc6fe0a12f7098a7bf5ec2ac043022a3d83590336502712d5856ce8f4bb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/629a90371d0748fca63d8f2ed9900d56.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/9386eb9be4146e1757647b583e2625ac.bin",
+      "resource_sha256": "dd764a79d1035fbed09bc772c00decfa783b27129de0685e60919146b2a9a1c8",
+      "resource_id": 24
+    },
+    {
+      "category": 6,
+      "scene": 25,
+      "file_name": "dd289454ffcf97ef312d5684dc50424b.jpg",
+      "sha256": "f287b578683eec677599ca74476052513ce923e1f9628cfcf74d7ae2620ce1cb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/dd289454ffcf97ef312d5684dc50424b.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251110/bf91632d64219b59bab116f4aa7541ba.bin",
+      "resource_sha256": "efa0889477fd719a0f0381652f9043afbf28da2f371969c73b79c3c517734cbd",
+      "resource_id": 25
+    },
+    {
+      "category": 6,
+      "scene": 26,
+      "file_name": "16bf3c0927842c33649df30b04aa86ce.jpg",
+      "sha256": "31579be4c9047de1befdd168dc1adcb8139e2c2a950c20ade6729c3bd6abdb40",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/16bf3c0927842c33649df30b04aa86ce.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/ceefa914722bc3a785bb4f451cfdb108.bin",
+      "resource_sha256": "061670304b355e748114710f4a162882c59bce82b804c3f71d3f57a96e392a31",
+      "resource_id": 26
+    },
+    {
+      "category": 6,
+      "scene": 27,
+      "file_name": "cfd2ae00eff624ad50048881ca416b55.jpg",
+      "sha256": "c031e10fcc6023c828c1acbd9b37d514f28ef939c29b95b290479ab05126e084",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251110/cfd2ae00eff624ad50048881ca416b55.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251112/8b237ced70f353291a20987825cfd842.bin",
+      "resource_sha256": "8664bf11ed93d5899fc8fa64f298572f05e3504662eb721beac68287ada89ceb",
+      "resource_id": 27
+    },
+    {
+      "category": 6,
+      "scene": 28,
+      "file_name": "11618d6824372f1f1325cf5741647612.jpg",
+      "sha256": "687e1d3c463189010844e7e188100205fa7c508cf5c6031cae1c716d40e0747f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/11618d6824372f1f1325cf5741647612.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251224/993d4b646fc9f758ae6db2ea987c4ee2.bin",
+      "resource_sha256": "27f920719445c811e35effddd6fe3a70ffd2cf942296e232b14c2ed167fcffa9",
+      "resource_id": 28
+    },
+    {
+      "category": 6,
+      "scene": 29,
+      "file_name": "479573808a328e197cbb3e0e62c63c8d.jpg",
+      "sha256": "76008382454978eb5d913cc6f95d6275a78113912c77228e4c927731283745d9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/479573808a328e197cbb3e0e62c63c8d.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251224/e77e52c51b971ff2364c0b4daebf1c8f.bin",
+      "resource_sha256": "127f3885a5ea77f4911a789f1104eb26bc945c0bbf9429cf11d0875655274cb2",
+      "resource_id": 29
+    },
+    {
+      "category": 6,
+      "scene": 30,
+      "file_name": "f3ddd09bd4980ccead27396a4bb09cc1.jpg",
+      "sha256": "19106d751f100ca3a95169aade94bce3b5d750144d4e52ffdbe303917103a01f",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/f3ddd09bd4980ccead27396a4bb09cc1.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/e241c7d5858d6971191b88579b306060.bin",
+      "resource_sha256": "f4a4b41ed373a0a2317751bb4d641460550c58d7cd8a9a13f1b001dbb06118cd",
+      "resource_id": 30
+    },
+    {
+      "category": 6,
+      "scene": 31,
+      "file_name": "27824c34495ba6b246115c328d226779.jpg",
+      "sha256": "7cbe595315f417343dac549e6bc1969562a5b5f54782e662c4f827a4287ef5bc",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/27824c34495ba6b246115c328d226779.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251223/0115178957c549d55308003f7f61a5b2.bin",
+      "resource_sha256": "f46de23bfb72ccebc9c3f2e3737f9076b019884975a636a45781cd8fc834cf36",
+      "resource_id": 31
+    },
+    {
+      "category": 6,
+      "scene": 32,
+      "file_name": "03fddb65339bd2784c6ee3b61feae333.jpg",
+      "sha256": "b566e731d1e1337bf22939c6843b7f25ab2d776cd5f083ac0cdc402db3f1578e",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/03fddb65339bd2784c6ee3b61feae333.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251223/a04ab84e285be37b692a563198b18550.bin",
+      "resource_sha256": "c05b3007f30f20acde89d6860f5e7e3b4a5518e826aa768ad1d076551e2aab60",
+      "resource_id": 32
+    },
+    {
+      "category": 6,
+      "scene": 33,
+      "file_name": "c228e95fd130016d92dcc85fa27491c4.jpg",
+      "sha256": "226a4eb7f225140fecc195ca07e49e15d412065535df3d4549e0359ce61f3bbf",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/c228e95fd130016d92dcc85fa27491c4.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251223/1211fa600c069cd74e7558af63b5280d.bin",
+      "resource_sha256": "58e2ea6d2c5152d6f83e86e2056cd19417aa886c6959603e2d0a76050e46d7ae",
+      "resource_id": 33
+    },
+    {
+      "category": 6,
+      "scene": 34,
+      "file_name": "3129e2cd5aa44bcfbe1ca945a69ebf8a.jpg",
+      "sha256": "4cd881a929f66683db75ca2dd5e09f536dbe2f682d133ccea53603abcc2827fb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/3129e2cd5aa44bcfbe1ca945a69ebf8a.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251223/8f334129ca467f0e00c8df32c42b7320.bin",
+      "resource_sha256": "3c51b658c6b951abaadb655d37ebf2f01aece52e14b046faa2303b215ee5d405",
+      "resource_id": 34
+    },
+    {
+      "category": 6,
+      "scene": 35,
+      "file_name": "d17603a2724d5d0bc6c7732fc9240288.jpg",
+      "sha256": "4d12342bfe535316d200451b15f98bba97d7eedc253b71a955cccbbc99e96aea",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/d17603a2724d5d0bc6c7732fc9240288.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/47db61064ee073a3bae0e15ec42e423b.bin",
+      "resource_sha256": "6759cff018595e43e825bac05a38d08e9a0804ac5a78fd81f8aec129ad12d917",
+      "resource_id": 35
+    },
+    {
+      "category": 6,
+      "scene": 36,
+      "file_name": "040e00f6af0249a34861457da499b503.jpg",
+      "sha256": "1873a435a6adf64fb5bea0279c2f9614e7ffb08d164e656dfa1be8d402e2a0ff",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/040e00f6af0249a34861457da499b503.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/b6920f7a45fb13044e37a974784cbc80.bin",
+      "resource_sha256": "43ea8c405dbeeb2110aa17dfd629003165a8b4afeed400766335edf8e161000f",
+      "resource_id": 36
+    },
+    {
+      "category": 6,
+      "scene": 37,
+      "file_name": "d4f7ec01761b4e500bfcb5219a8b90f1.jpg",
+      "sha256": "69ef9a826f86b5153f1d6908235ad59cf01026b4bebf9470d67f0391fd4058ad",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/d4f7ec01761b4e500bfcb5219a8b90f1.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/a3ff0f655d1461ba79efe1c6513cccbf.bin",
+      "resource_sha256": "3d5243967a3134feda3e777b35b71c06f6a1f7a72440c6c96acab37bd327b3e4",
+      "resource_id": 37
+    },
+    {
+      "category": 6,
+      "scene": 38,
+      "file_name": "0d5876ef96de533ec0b6b96f71ed9bc9.jpg",
+      "sha256": "471e08b9eb051c876370e0b22b4bb5146a9721718905cc45727a8ea297f5772b",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/0d5876ef96de533ec0b6b96f71ed9bc9.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/223ad6ede5e08d9bf11a5e67d7b3533b.bin",
+      "resource_sha256": "44de93d19f7293a4bf9861acd1ed702bc8480612b3c1ab8797460c0979ac692f",
+      "resource_id": 38
+    },
+    {
+      "category": 6,
+      "scene": 39,
+      "file_name": "04f95350b52bf8ddf2e769672d58543f.jpg",
+      "sha256": "26c4880cb8def2c71324af61b1932630554eba5cc3f7f1700c12fdd9e197c4ce",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20251223/04f95350b52bf8ddf2e769672d58543f.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20251225/422f9019fe30d99f26f696d04dcb55ac.bin",
+      "resource_sha256": "cb9d5ce6439156ebefb475e0806c756cf74f4a639897f2cf852edefabdab072b",
+      "resource_id": 39
+    },
+    {
+      "category": 6,
+      "scene": 40,
+      "file_name": "895f8368a0ed66af5c51287278db9c11.jpg",
+      "sha256": "fd57f37599e14c613d2d5b897dc7822db958f733583a45c9e66efe254a076b75",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/895f8368a0ed66af5c51287278db9c11.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260511/b5d1597249f04b68552be52eb6c09eed.bin",
+      "resource_sha256": "f15c85632bb3b4677721e06e1823d78e74da0e17084ac96303fe24eaf1442603",
+      "resource_id": 40
+    },
+    {
+      "category": 6,
+      "scene": 41,
+      "file_name": "71331dd7d6f3d5ec9112a6545dfda048.jpg",
+      "sha256": "b080b1227023080e03f58a8266e0779cea2589dee1f8c8420634a6cd3ae9d443",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/71331dd7d6f3d5ec9112a6545dfda048.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260511/41e44e87039df9998a85d16caae71fc3.bin",
+      "resource_sha256": "a4e4ab6ac3045fcb3b9f99b8d94233d16b9becbb5472c356d21481beac56755e",
+      "resource_id": 41
+    },
+    {
+      "category": 6,
+      "scene": 42,
+      "file_name": "01f9ca9421bfcb8b7aa86aa91f495a0c.jpg",
+      "sha256": "5603acfb2030a60e3a22f29af0cbafd6e1139219ab4289c3c47e05b12fd0129d",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/01f9ca9421bfcb8b7aa86aa91f495a0c.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260511/bfc327bea9fce440451f38a2187fddaf.bin",
+      "resource_sha256": "889e1fbd51b3453b96d70523d8d3892eba59022bf9041cc79753ecf56bd531d8",
+      "resource_id": 42
+    },
+    {
+      "category": 6,
+      "scene": 43,
+      "file_name": "28f4414ccc7a8669fd37a6b952ef6a94.jpg",
+      "sha256": "e4776e1240603b15e7559c2fc7b3514df8a55878c19a4801ef35264653e1f0d9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/28f4414ccc7a8669fd37a6b952ef6a94.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260512/d77ef3099fa19fd78d0ab8d1378ec612.bin",
+      "resource_sha256": "e7828baaf82b75711af41ef8aa2606922c02d5c67024fbb29491f866c02ce515",
+      "resource_id": 43
+    },
+    {
+      "category": 6,
+      "scene": 44,
+      "file_name": "e5cb8de320e073bc2a8bfc0a9ab6ef21.jpg",
+      "sha256": "553d82ebe8219e90ff63819378b2e038e325050185dd71bc849a1018460503ad",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/e5cb8de320e073bc2a8bfc0a9ab6ef21.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260511/f7952bdfd5ed829f047caa8fcc1d0b4e.bin",
+      "resource_sha256": "ea1205ae5715b8686417b030f2509bee1c3aa63d2eb9b2de7d894f6f7e23936a",
+      "resource_id": 44
+    },
+    {
+      "category": 6,
+      "scene": 45,
+      "file_name": "c0005a792a3697230429026c8e594e81.jpg",
+      "sha256": "80df9951151daccb3e442f6f9cdc56f9f83dc1a2591b998bcd64173d2854d6bb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260511/c0005a792a3697230429026c8e594e81.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260511/3c7bbc4e2783aae137f92497c36e40b1.bin",
+      "resource_sha256": "c7a5cd08102827b2104d452b8db0684ee6544ee00bd118bc4cb9b5439888b9ca",
+      "resource_id": 45
+    },
+    {
+      "category": 6,
+      "scene": 46,
+      "file_name": "ff36bd600c1a2839f8563d9a65ad7c24.jpg",
+      "sha256": "57b7d516fcd4737419273bd34334d4e9302b69b70e53a38681fff7b812a02d01",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/ff36bd600c1a2839f8563d9a65ad7c24.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/bebe05a9cb356aaac2f24391f167107d.bin",
+      "resource_sha256": "627698000f0baccc53bd9c8175422d8dea3c320fd564ea4c9506b88efaf48bf0",
+      "resource_id": 46
+    },
+    {
+      "category": 6,
+      "scene": 47,
+      "file_name": "1f069235bb80886f8546a56ebd2d620e.jpg",
+      "sha256": "fa738c4839285f65ca80f3e410ed98c6484ded69dbc4e88e909807410d76d2b4",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/1f069235bb80886f8546a56ebd2d620e.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/32ed576b8867f2518e9a6b68c09f4dc7.bin",
+      "resource_sha256": "a30510c4d0e8373a8982a944813045c1d48316fca4eefd544d172e5b2ab4da50",
+      "resource_id": 47
+    },
+    {
+      "category": 6,
+      "scene": 48,
+      "file_name": "45e917b47727b4085f98a34a42a48925.jpg",
+      "sha256": "5d107e25a915ab2423300e786958ff46ac5d2b68daa59b2ed567aba6815597c9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/45e917b47727b4085f98a34a42a48925.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/9257a6c0a4a9062e2183706470dfa530.bin",
+      "resource_sha256": "dfce4947108500d4daa6a6eb844d28ed5d37576357dffc323f34939f2cf0cde3",
+      "resource_id": 48
+    },
+    {
+      "category": 6,
+      "scene": 49,
+      "file_name": "83be170beeacfbe2c322b4b656389ff4.jpg",
+      "sha256": "ba0e91afe3a1883665a1f9e07cd8188c4fcaa94f3ad6af5e6332080614802632",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/83be170beeacfbe2c322b4b656389ff4.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/56a7d697526b707512ad2dc03d685f17.bin",
+      "resource_sha256": "13ecb1616b5e9876e7dfbd75217c81a9dbe7f5b4e7357a634c43c0cb74eee9b2",
+      "resource_id": 49
+    },
+    {
+      "category": 6,
+      "scene": 50,
+      "file_name": "0132b6f391f4d0a176d377554848e5a4.jpg",
+      "sha256": "906207cfa1b444c624fdbe665ece61c7c9efe20e847ac9672fcaa336bf30fc59",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260731/0132b6f391f4d0a176d377554848e5a4.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/456abc146270bd4b57097ca266c52eee.bin",
+      "resource_sha256": "116e04edb4cdd3ff8688bfe24a982fe2b8bdf863b15d008dd8a5c6537d882442",
+      "resource_id": 50
+    },
+    {
+      "category": 6,
+      "scene": 51,
+      "file_name": "9b08dfb096bced52b6644358d1506a59.jpg",
+      "sha256": "cd1d3e34be59a6ea2d7c59aabd3d8ce82025e58e568e224e2d0cc8350bb830f9",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/9b08dfb096bced52b6644358d1506a59.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/2a0a78c122ad8bd533354c833f3ddccd.bin",
+      "resource_sha256": "fc3a4a7e96ff4dabc1e26a3be92ed0a0e10a846915e9094a7b0f3b4e3732b04a",
+      "resource_id": 51
+    },
+    {
+      "category": 6,
+      "scene": 52,
+      "file_name": "891e393914feea266b6ca280cd7d9386.jpg",
+      "sha256": "62dcbdab9023cce8f68f94a3334580e6365b893236fbc5799696984958566edb",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/891e393914feea266b6ca280cd7d9386.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/1f00819469b56fb7b761fbfd3cb3826d.bin",
+      "resource_sha256": "ecf02220de8a667b11bb51b2b007d150846790e239f562b084c494a0439abe35",
+      "resource_id": 52
+    },
+    {
+      "category": 6,
+      "scene": 53,
+      "file_name": "bac493a71004a13b2d585c13e8cb95bc.jpg",
+      "sha256": "2bbef4198f23be9cc9ac44ce3628e5dd89cbea2438fc0fb9a784723c0d040bac",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/bac493a71004a13b2d585c13e8cb95bc.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/7e679579291cd7e5000a59e96d730c13.bin",
+      "resource_sha256": "31959ce05eeef660992701b8ae1639c79e7af207de3de7da8d0d902916da6366",
+      "resource_id": 53
+    },
+    {
+      "category": 6,
+      "scene": 54,
+      "file_name": "3fcbf08332d50aaa9477a7245481a2d7.jpg",
+      "sha256": "98cc3be6f05396ab4fb549820f1f97ef170630c472227e1b7a4de0634d6eccd5",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/3fcbf08332d50aaa9477a7245481a2d7.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/1c59f34c1a437065bd9d140de37e58fb.bin",
+      "resource_sha256": "fc0684f750c4802cf450f5a52b22e93016f2b2f17e0b3b8cdcbff3165cec695a",
+      "resource_id": 54
+    },
+    {
+      "category": 6,
+      "scene": 55,
+      "file_name": "af45a53bf0bff55cdc8b0fd0e2652a22.jpg",
+      "sha256": "dba7e364d35733b8cef4e39c444610dd1b6d7709388b59dd5380d189eb841431",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/af45a53bf0bff55cdc8b0fd0e2652a22.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/ee5c127b208d09bc0ac8541883ed25e7.bin",
+      "resource_sha256": "e5ab736b01f8f3f0801398d419966442ac9a1e43f1f52308ed5159aec039655f",
+      "resource_id": 55
+    },
+    {
+      "category": 6,
+      "scene": 56,
+      "file_name": "8ac41bc357c004a9542b2264e1573ed1.jpg",
+      "sha256": "26940327305a41566daec778f2d89553b7f03720031f0b17165da62f92bf7063",
+      "preview_url": "https://edifier-provider-oss.edifier.com/pixel_screen_image/20260724/8ac41bc357c004a9542b2264e1573ed1.jpg",
+      "resource_url": "https://edifier-provider-oss.edifier.com/pixel_screen_file/20260625/798a3f1a1b24d7ae12155ee51fd8bbb6.bin",
+      "resource_sha256": "e1d16a5c41d7d093ed12ce7f62f10f200be3c2d7873dcb5669f741d0785ed0c9",
+      "resource_id": 56
+    }
+  ]
+}
