@@ -24,3 +24,5 @@
 | 2026-11-15 06:24 | 关闭到托盘 = 隐藏窗口不退出；托盘「退出」才 shutdown()（只发 Disconnect，不发 toggle） | §1.4 行为契约：退出只 pause/断开，不得切播放 | F03；controller::shutdown 幂等 |
 | 2026-11-15 07:10 | 三档截图按逻辑像素 1100/1280/1440 拍，脚本先 SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)，窗口按 GetDpiForWindow 放大（125% → 1375/1600/1800 物理像素） | 之前非 DPI-aware 的 PowerShell 把 125% 坐标虚拟化，PrintWindow 只截到窗口左上角，误判成布局溢出 | scripts/capture-pages.ps1；docs/ui/*.png |
 | 2026-11-15 07:10 | 截图用 EnumWindows 按 PID + 可见 + 尺寸>300 找 eframe 窗口，不用 Process.MainWindowHandle | 调试构建是控制台子系统，MainWindowHandle 会命中控制台窗口，截出黑屏 | scripts/capture-pages.ps1 |
+| 2026-11-15 07:35 | 两栏与网格统一走 widgets::columns / grid_row / grid_cell_width，列宽先扣 gap*(n-1) | egui 的 horizontal 自动插 item_spacing，手写 `(available-gap)*7/12 + add_space(gap)` 会让右卡溢出 16px、3 列网格溢出 24px 并被裁 | U4；widgets.rs:223/239/271/280 + 三列测试 |
+| 2026-11-15 07:35 | Monospace 族第 1 位补 halo-regular（msyh），仅当该字体已装才引用 | 日志正文用 theme::number()（Consolas），无 CJK 回退时中文全变豆腐块；引用未装字体会让 egui panic | U4；theme.rs:224-235；截图 logs-*.png |
