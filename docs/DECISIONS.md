@@ -15,4 +15,12 @@
 | 2026-11-15 05:55 | distribution.json 写 self_update=false / install_reporting=false（原版为 true） | 红线：不做联网更新与上报；如实反映能力，避免装载后伪装可用 | F19；Store 分支仅校验返回不支持 |
 | 2026-11-15 05:55 | GSMTC 降级按 AUMID 过滤会话，而不是 GetCurrentSession | 实测 GetCurrentSession 会拿到 MSEdge 的 B 站会话；按 AUMID 才能命中 QQMusic.exe/cloudmusic | F14/F15 降级路径；通用 windows 适配器仍用当前会话 |
 | 2026-11-15 05:55 | 真机验收拆成「本环境可验证」与「需桌面会话」两档 | 执行环境限制跨进程序内存/UIA（见 BLOCKERS B-ENV-1），不伪造结论 | F14 网易云内存读取需用户在桌面跑 --player-self-test |
+| 2026-11-15 05:44 | 歌词通道由 text_layout 决定：VerticalSwitch→歌词 lane，其余→原生文字通道并按 16/32 截断 | halo-device 的 route() 只认 VerticalSwitch 为 lane；不分流会每行被拒 | F15/F16 之后的歌词显示 |
 | 2026-11-15 05:55 | 图标与 distribution.json 放 crates/halo-app/assets/，打包时复制到 exe 同级 assets/ | 与场景索引资产同一位置；halo-app 尚无资源根函数，接线由 F06 负责 | F19/F20；窗口/托盘图标待 F03/F06 接线 |
+| 2026-11-15 06:24 | B1 自动连接按「精确 → 同型号唯一 → 序列号/标签唯一 → 多台拒绝」回退，成功后回写 selection_id | 旧 serial/新 path 不匹配是离线首因；多台盲连会把音量/灯效写到隔壁设备 | F00；device_worker::resolve_selection 四分支 + 10 单测 |
+| 2026-11-15 06:24 | 场景资源目录约定 `<dir>/<file_name>` + 可选 `<dir>/previews/<file_name>.png`，索引只认 scene-preview-index-a160.json 或唯一 *index*.json | 不联网、不改索引；多份索引直接报错不猜 | F13；scene_library.rs |
+| 2026-11-15 06:24 | 封面抓取用 WinHTTP 而不是 ureq+rustls | ring 的 C 构建在本环境被拦（cc-rs cl.exe exit 2）；windows crate 已在依赖中 | F07；artwork.rs |
+| 2026-11-15 06:24 | minimize_on_start 位于 AppSettings 根（config.rs:240），不在 window 下 | 任务书笔误；按仓库 schema 实现 | F06/F03；--autostart 合并该字段 |
+| 2026-11-15 06:24 | 关闭到托盘 = 隐藏窗口不退出；托盘「退出」才 shutdown()（只发 Disconnect，不发 toggle） | §1.4 行为契约：退出只 pause/断开，不得切播放 | F03；controller::shutdown 幂等 |
+| 2026-11-15 07:10 | 三档截图按逻辑像素 1100/1280/1440 拍，脚本先 SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)，窗口按 GetDpiForWindow 放大（125% → 1375/1600/1800 物理像素） | 之前非 DPI-aware 的 PowerShell 把 125% 坐标虚拟化，PrintWindow 只截到窗口左上角，误判成布局溢出 | scripts/capture-pages.ps1；docs/ui/*.png |
+| 2026-11-15 07:10 | 截图用 EnumWindows 按 PID + 可见 + 尺寸>300 找 eframe 窗口，不用 Process.MainWindowHandle | 调试构建是控制台子系统，MainWindowHandle 会命中控制台窗口，截出黑屏 | scripts/capture-pages.ps1 |
