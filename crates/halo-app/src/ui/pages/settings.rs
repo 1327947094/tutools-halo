@@ -6,6 +6,8 @@
 //! 每个控件都落在真实设置字段上（crates/halo-core/src/config.rs 的 AppSettings），
 //! 注释里写清「写哪个字段、调哪个系统接口」；做不到真实生效的控件不放。
 
+use std::path::{Path, PathBuf};
+
 use eframe::egui;
 
 use halo_core::config::AppSettings;
@@ -25,6 +27,8 @@ const LYRIC_ADD_ID: &str = "settings-lyric-add";
 const RESET_CONFIRM_ID: &str = "settings-reset-confirm";
 /// 重连间隔滑杆「拖动中、尚未落盘」的脏标记。
 const RECONNECT_DIRTY_ID: &str = "settings-reconnect-dirty";
+/// 卸载入口检测结果的缓存键（每 5 秒最多读一次盘，见 cached_uninstaller）。
+const UNINSTALL_CACHE_ID: &str = "settings-uninstall-cache";
 
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     // Night Console 是纯深色界面，但 eframe 会把系统主题原样交给 egui：系统设为浅色时
@@ -279,6 +283,50 @@ fn startup_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             commit(controller, format!("重连间隔：{value} 秒"));
             ui.data_mut(|data| data.insert_temp(reconnect_id, false));
         }
+
+        // 启动时最小化 → AppSettings::minimize_on_start。
+        // 注意：config.rs 把这个字段挂在设置根上（和 start_with_windows 一组），
+        // window 组里只有窗口几何与字体，所以写的是根字段而不是 window 下的同名字段。
+        // 它由窗口层在创建主窗口时读取，改完是「下次启动生效」。
+        let mut minimize_on_start = controller.settings().minimize_on_start;
+        row(
+            ui,
+            "启动时最小化",
+            Line::Muted("启动后只留在任务栏；下次启动生效"),
+            96.0,
+            |ui| {
+                if widgets::switch(ui, &mut minimize_on_start) {
+                    controller.settings_mut().minimize_on_start = minimize_on_start;
+                    let note = if minimize_on_start {
+                        "已开启启动时最小化：下次启动只留在任务栏"
+                    } else {
+                        "已关闭启动时最小化：下次启动正常展开窗口"
+                    };
+                    commit(controller, note);
+                }
+            },
+        );
+
+        // 关闭时收起到托盘 → window.close_to_tray。托盘由窗口层提供（F03），
+        // 托盘不可用时窗口层直接关窗口；这里只落用户偏好，不猜托盘是否已经起来。
+        let mut close_to_tray = controller.settings().window.close_to_tray;
+        row(
+            ui,
+            "关闭时收起到托盘",
+            Line::Muted("托盘不可用时窗口直接关闭"),
+            96.0,
+            |ui| {
+                if widgets::switch(ui, &mut close_to_tray) {
+                    controller.settings_mut().window.close_to_tray = close_to_tray;
+                    let note = if close_to_tray {
+                        "已开启关闭时收起：点关闭按钮后留在托盘"
+                    } else {
+                        "已关闭关闭时收起：点关闭按钮后退出程序"
+                    };
+                    commit(controller, note);
+                }
+            },
+        );
     });
 }
 
@@ -369,6 +417,47 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
                     )
                     .truncate(),
                 );
+            },
+        );
+
+        // 自定义字体的族名：window.custom_font_file 有值时显示族名。
+        // halo_win::fonts 目前只有 register_private（family_name 是 F04 的活），所以先退到
+        // 文件名主干并标「族名解析待 F04」—— 本文件不调用仓库里还不存在的 API。
+        let custom_font = controller.settings().window.custom_font_file.clone();
+        let family_label = font_family_label(&custom_font);
+        let font_line = if custom_font.trim().is_empty() {
+            Line::Muted("未设置自定义字体，当前用系统字体")
+        } else {
+            Line::Mono(&custom_font)
+        };
+        row(ui, "字体族名", font_line, 320.0, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&family_label)
+                        .font(theme::body(12.5))
+                        .color(colors::SOFT),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&family_label);
+        });
+
+        // 字体缩放：字段保留但本轮不应用 —— 三档截图验收的是 100% 下的逻辑尺寸，
+        // 真放大字号会让同一窗口宽度下的行高/换行全部变样。
+        let font_scale = controller.settings().window.font_scale_percent;
+        row(
+            ui,
+            "字体缩放",
+            Line::Muted("本轮不应用（会改变三档验收的逻辑尺寸）"),
+            160.0,
+            |ui| {
+                ui.label(number_with_unit(
+                    font_scale,
+                    " %",
+                    13.0,
+                    colors::SOFT,
+                    colors::MUTED,
+                ));
             },
         );
 
@@ -628,8 +717,168 @@ fn lyrics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
 }
 
 // ---------------------------------------------------------------------------
-// 诊断
+// 诊断：纯函数与系统调用
 // ---------------------------------------------------------------------------
+
+/// 自定义字体的族名展示文本。
+///
+/// halo-win 的 fonts 模块目前只导出 register_private（族名解析属 F04），所以这里退到
+/// 文件名主干，并在文本里注明「族名解析待 F04」；等 family_name 落地后替换这一段即可。
+fn font_family_label(custom_font_file: &str) -> String {
+    let trimmed = custom_font_file.trim();
+    if trimmed.is_empty() {
+        return "系统字体".to_string();
+    }
+    let stem = Path::new(trimmed)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| trimmed.to_string());
+    format!("{stem}（族名解析待 F04）")
+}
+
+/// 「复制诊断摘要」的多行文本：版本、数据目录、设备状态、固件、最近一条错误、日志路径。
+///
+/// 纯函数（不读盘、不碰 UI），单测直接比对内容。
+fn diagnostics_summary(
+    version: &str,
+    data_dir: &str,
+    log_path: &str,
+    status_text: &str,
+    firmware: Option<&str>,
+    last_error: Option<&str>,
+) -> String {
+    format!(
+        "Tutools-Halo {version}\n\
+         数据目录：{data_dir}\n\
+         日志文件：{log_path}\n\
+         连接状态：{status_text}\n\
+         固件版本：{}\n\
+         最近一条错误：{}",
+        firmware.unwrap_or("未知"),
+        last_error.unwrap_or("无"),
+    )
+}
+
+/// 安装器生成的卸载程序名：unins000.exe / unins001.exe / uninstall.exe（大小写不敏感）。
+fn is_uninstaller_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("unins") && lower.ends_with(".exe")
+}
+
+/// 在安装目录和数据目录的上一级里找卸载程序。
+///
+/// 安装器（installer/tutools-halo.iss）把 unins000.exe 放在 exe 同目录；历史布局把
+/// uninstall.exe 放在数据目录的上一级。两处都没有就返回 None —— 开发构建属于这种。
+fn find_uninstaller(exe_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
+    if let Some(parent) = data_dir.parent() {
+        let candidate = parent.join("uninstall.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir(exe_dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+        })
+        .filter(|entry| is_uninstaller_name(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.path())
+        .collect();
+    // 正常情况下只有一个 unins*.exe；多份时按名字取最小的那个，结果稳定。
+    found.sort();
+    found.into_iter().next()
+}
+
+/// 分发配置所在的 assets 目录。
+///
+/// 打包后是 exe 同级的 assets/（installer 脚本把 distribution.json 拷到 {app}\assets）；
+/// 直接跑 target/debug 的调试构建时回退到 crates/halo-app/assets，开发机读同一份配置。
+fn assets_dir(exe_dir: &Path) -> PathBuf {
+    let beside_exe = exe_dir.join("assets");
+    if beside_exe
+        .join(halo_services::distribution::CONFIG_FILE_NAME)
+        .is_file()
+    {
+        return beside_exe;
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    if repo
+        .join(halo_services::distribution::CONFIG_FILE_NAME)
+        .is_file()
+    {
+        return repo;
+    }
+    beside_exe
+}
+
+/// 真正读盘的卸载入口检测：分发配置说「不提供应用内卸载」就直接 None。
+///
+/// distribution::load 自己会在配置缺失/损坏时降级为官网默认值，不会 panic。
+fn detected_uninstaller(exe_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
+    let features = halo_services::distribution::load(&assets_dir(exe_dir));
+    if !features.show_uninstall() {
+        return None;
+    }
+    find_uninstaller(exe_dir, data_dir)
+}
+
+/// 卸载入口检测结果的 5 秒缓存。
+///
+/// 检测要 read_dir 一遍 exe 目录（target/debug 里有几十个文件）再读 distribution.json，
+/// 每帧都做没必要；用 egui 临时存储缓存 5 秒，开发时往目录里丢个 unins000.exe 也能很快出现。
+fn cached_uninstaller(ui: &egui::Ui, exe_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(5);
+    type Cache = (std::time::Instant, Option<PathBuf>);
+    let key = egui::Id::new(UNINSTALL_CACHE_ID);
+    let now = std::time::Instant::now();
+    if let Some((checked_at, cached)) = ui.data(|data| data.get_temp::<Cache>(key)) {
+        if now.duration_since(checked_at) < TTL {
+            return cached;
+        }
+    }
+    let found = detected_uninstaller(exe_dir, data_dir);
+    ui.data_mut(|data| data.insert_temp(key, (now, found.clone())));
+    found
+}
+
+/// 用系统文件管理器打开目录；目录不存在时先建出来（首次运行还没有 logs/）。
+#[cfg(windows)]
+#[allow(clippy::zombie_processes)] // explorer.exe 独立于本进程，不需要等它退出。
+fn open_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|err| format!("创建目录失败：{err}"))?;
+    std::process::Command::new("explorer")
+        .arg(path.as_os_str())
+        .spawn()
+        .map(|_child| ())
+        .map_err(|err| format!("调用资源管理器失败：{err}"))
+}
+
+#[cfg(not(windows))]
+fn open_directory(_path: &Path) -> Result<(), String> {
+    Err("当前平台没有打开文件管理器的实现".to_string())
+}
+
+/// 启动安装器自带的卸载程序（unins*.exe）。
+///
+/// 卸载器自己负责结束本进程并清理文件；这里只负责把它拉起来，失败写进状态栏。
+#[cfg(windows)]
+#[allow(clippy::zombie_processes)] // 卸载器会先要求本进程退出，不能等它。
+fn launch_uninstaller(path: &Path) -> Result<(), String> {
+    std::process::Command::new(path)
+        .spawn()
+        .map(|_child| ())
+        .map_err(|err| format!("启动卸载程序失败：{err}"))
+}
+
+#[cfg(not(windows))]
+fn launch_uninstaller(_path: &Path) -> Result<(), String> {
+    Err("当前平台没有卸载程序调用实现".to_string())
+}
 
 fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
     widgets::panel(ui, |ui| {
@@ -657,6 +906,114 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
                 controller.set_status(format!("已复制配置文件路径：{config_text}"));
             }
         });
+
+        // 连接状态：只读设备快照（connected / status_text / firmware / last_error）。
+        // 「刷新状态」才发一次 RefreshState，不自动重连，也不改任何设置。
+        let (connected, status_text, firmware, last_error) = {
+            let device = controller.device();
+            (
+                device.connected,
+                device.status_text.clone(),
+                device.firmware.clone(),
+                device.last_error.clone(),
+            )
+        };
+        let device_detail = format!(
+            "固件 {} · 最近错误：{}",
+            firmware.as_deref().unwrap_or("未知"),
+            last_error.as_deref().unwrap_or("无")
+        );
+        row(
+            ui,
+            "连接状态",
+            Line::Muted(&device_detail),
+            240.0,
+            |ui| {
+                if widgets::small_button(ui, "刷新状态") {
+                    controller.refresh_device();
+                    controller.set_status("已请求刷新设备状态");
+                }
+                widgets::status_chip(
+                    ui,
+                    &status_text,
+                    if connected {
+                        widgets::Chip::Online
+                    } else {
+                        widgets::Chip::Offline
+                    },
+                );
+            },
+        );
+
+        // 日志文件：main.rs 固定写 <data_dir>/logs/halo.log；目录可能还没建，打开前补建。
+        let logs_dir = data_dir.join("logs");
+        let log_path = logs_dir.join("halo.log");
+        let log_text = log_path.display().to_string();
+        row(ui, "日志文件", Line::Mono(&log_text), 200.0, |ui| {
+            if widgets::small_button(ui, "打开日志目录") {
+                match open_directory(&logs_dir) {
+                    Ok(()) => {
+                        controller.set_status(format!("已打开日志目录：{}", logs_dir.display()))
+                    }
+                    Err(err) => controller.set_status(format!("打开日志目录失败：{err}")),
+                }
+            }
+        });
+
+        // 诊断摘要：版本 / 数据目录 / 设备状态 / 最近错误 / 日志路径，一次性进剪贴板。
+        let summary = diagnostics_summary(
+            halo_core::APP_VERSION,
+            &data_text,
+            &log_text,
+            &status_text,
+            firmware.as_deref(),
+            last_error.as_deref(),
+        );
+        row(
+            ui,
+            "诊断摘要",
+            Line::Muted("版本、数据目录、设备状态、最近错误与日志路径"),
+            180.0,
+            |ui| {
+                if widgets::small_button(ui, "复制诊断摘要") {
+                    ui.ctx().copy_text(summary.clone());
+                    controller.set_status("已复制诊断摘要");
+                }
+            },
+        );
+
+        // 卸载入口：只有「分发配置允许应用内卸载」且真的找到 unins*.exe 才出现。
+        // 开发构建（target/debug）没有安装器，这里只留一行 muted 说明。
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        let uninstaller = exe_dir
+            .as_deref()
+            .and_then(|dir| cached_uninstaller(ui, dir, &data_dir));
+        match uninstaller {
+            Some(uninstaller) => row(
+                ui,
+                "卸载",
+                Line::Muted("运行安装器自带的卸载程序"),
+                220.0,
+                |ui| {
+                    if widgets::danger_button(ui, "卸载 Tutools-Halo") {
+                        match launch_uninstaller(&uninstaller) {
+                            Ok(()) => controller
+                                .set_status(format!("已启动卸载程序：{}", uninstaller.display())),
+                            Err(err) => controller.set_status(err),
+                        }
+                    }
+                },
+            ),
+            None => row(
+                ui,
+                "卸载",
+                Line::Muted("未检测到安装器，开发构建不提供卸载"),
+                0.0,
+                |_ui| {},
+            ),
+        }
 
         // 版本：程序版本 + 界面框架说明。egui / eframe 没有导出运行时版本常量，
         // 这里的 0.29 与 crates/halo-app/Cargo.toml 的依赖版本保持一致，升级时同步改这行。
@@ -686,7 +1043,7 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         row(
             ui,
             "恢复默认设置",
-            Line::Muted("清空全部偏好；字体立即复位，窗口尺寸下次启动生效"),
+            Line::Muted("清空全部偏好；字体立即复位，窗口尺寸与窗口行为下次启动生效"),
             260.0,
             |ui| {
                 if confirming {
@@ -710,6 +1067,8 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         }
         if restore {
             *controller.settings_mut() = AppSettings::default();
+            // default 同时写回 window.close_to_tray=true 与 minimize_on_start=false，
+            // 窗口层下次启动按新值走，不需要再单独复原这两个开关。
             // 默认是「不随机启动」：注册表 Run 键要一起清掉，否则设置与实际行为不一致。
             if let Err(err) = apply_startup(false) {
                 controller.set_status(format!("已恢复默认设置，但清理开机自启失败：{err}"));
@@ -721,10 +1080,111 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             for key in [ARTWORK_PATH_ID, FONT_PATH_ID, SCENE_DIR_ID, LYRIC_ADD_ID] {
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(key), String::new()));
             }
-            commit(controller, "已恢复默认设置：字体已复位，窗口尺寸下次启动生效");
+            commit(
+                controller,
+                "已恢复默认设置：字体已复位，窗口尺寸与窗口行为下次启动生效",
+            );
             confirming = false;
             ui.ctx().request_repaint();
         }
         ui.memory_mut(|memory| memory.data.insert_temp(confirm_id, confirming));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_summary_lists_every_fact() {
+        let text = diagnostics_summary(
+            "0.1.0",
+            "C:\\Users\\me\\AppData\\Roaming\\Tutools-Halo",
+            "C:\\Users\\me\\AppData\\Roaming\\Tutools-Halo\\logs\\halo.log",
+            "未连接",
+            None,
+            None,
+        );
+        assert!(text.contains("Tutools-Halo 0.1.0"));
+        assert!(text.contains("数据目录：C:\\Users\\me\\AppData\\Roaming\\Tutools-Halo"));
+        assert!(text.contains("日志文件："));
+        assert!(text.contains("连接状态：未连接"));
+        assert!(text.contains("固件版本：未知"));
+        assert!(text.contains("最近一条错误：无"));
+        assert_eq!(text.lines().count(), 6);
+    }
+
+    #[test]
+    fn diagnostics_summary_keeps_firmware_and_last_error() {
+        let text = diagnostics_summary(
+            "9.9.9",
+            "D:\\data",
+            "D:\\data\\logs\\halo.log",
+            "已连接",
+            Some("1.2.3"),
+            Some("下发歌词超时"),
+        );
+        assert!(text.contains("Tutools-Halo 9.9.9"));
+        assert!(text.contains("固件版本：1.2.3"));
+        assert!(text.contains("最近一条错误：下发歌词超时"));
+        assert_eq!(text.lines().count(), 6);
+    }
+
+    #[test]
+    fn font_family_label_falls_back_to_file_stem() {
+        assert_eq!(font_family_label("  "), "系统字体");
+        assert_eq!(
+            font_family_label("C:/Windows/Fonts/MyFont-Bold.otf"),
+            "MyFont-Bold（族名解析待 F04）"
+        );
+    }
+
+    #[test]
+    fn uninstaller_names_are_recognised() {
+        assert!(is_uninstaller_name("unins000.exe"));
+        assert!(is_uninstaller_name("UNINSTALL.EXE"));
+        assert!(!is_uninstaller_name("halo.exe"));
+        assert!(!is_uninstaller_name("unins000.exe.bak"));
+    }
+
+    /// 建一个只属于本测试的临时目录（和 distribution.rs 的测试同一套做法）。
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock is after the unix epoch")
+            .as_nanos();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("target")
+            .join("f06-settings-test-tmp")
+            .join(format!("{}-{nanos}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn find_uninstaller_ignores_plain_build_dirs() {
+        let dir = temp_dir("plain");
+        let data_dir = dir.join("data");
+        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        // 开发构建：exe 目录只有构建产物，数据目录上一级也没有 uninstall.exe。
+        std::fs::write(dir.join("halo.exe"), b"fake").expect("write fake exe");
+        assert_eq!(find_uninstaller(&dir, &data_dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_uninstaller_picks_unins_exe_beside_exe() {
+        let dir = temp_dir("unins");
+        let data_dir = dir.join("data");
+        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        std::fs::write(dir.join("halo.exe"), b"fake").expect("write fake exe");
+        std::fs::write(dir.join("unins000.exe"), b"fake").expect("write fake uninstaller");
+        assert_eq!(
+            find_uninstaller(&dir, &data_dir),
+            Some(dir.join("unins000.exe"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
