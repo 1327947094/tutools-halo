@@ -1,6 +1,8 @@
 //! 纯逻辑层：协议编解码、LRC 解析、播放时钟、配置迁移、场景存储。
 //!
-//! 本 crate 不允许依赖任何 Windows API，以便在 Linux CI 上跑单元测试。
+//! 本 crate 不得依赖任何 Windows API，以便在 Linux CI 上跑单元测试；
+//! 唯一例外是 `text::encoding` 的 GB18030 严格解码（只有 `cfg(windows)` 下才编译
+//! 那个依赖，非 Windows 目标自动退化为有损解码）。
 //! 所有面向用户的中文文案都集中在这里，逐条对齐原版 PySide6 版本。
 
 pub mod audio;
@@ -10,9 +12,13 @@ pub mod error;
 pub mod lyrics;
 pub mod playback;
 pub mod protocol;
+pub mod scene_index;
 pub mod scene_restore;
+pub mod text;
 
 pub use error::{HaloError, HaloResult};
+pub use scene_index::SceneIndex;
+pub use text::{decode_gb18030, decode_text, decode_utf8_or_gb18030};
 
 /// 版本号，仅用于展示，不参与任何网络比较（计划 §8.1）。
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

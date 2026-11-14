@@ -13,3 +13,8 @@ log = { workspace = true }
 sha2 = { workspace = true }
 base64 = { workspace = true }
 parking_lot = { workspace = true }
+
+# F09：GB18030 严格解码走 Win32 MultiByteToWideChar（CP_54936）。
+# 只挂在 cfg(windows) 下，Linux CI 不编译、不依赖，crate 其余部分仍是纯逻辑。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Globalization", "Win32_Foundation"] }

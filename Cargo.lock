@@ -833,6 +833,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]
@@ -852,10 +853,12 @@ dependencies = [
 name = "halo-players"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "halo-core",
  "log",
  "parking_lot",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "ureq",
  "windows",

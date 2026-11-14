@@ -276,8 +276,10 @@ pub fn parse_lrc(text: &str) -> LrcDocument {
 
 /// 读取 LRC 文件：依次尝试 utf-8-sig / utf-8 / gb18030 / utf-16，最后兜底替换字符。
 ///
-/// 本 crate 不引入编码转换依赖，gb18030 与 utf-16 用内置解码器处理：
-/// utf-16 按 BOM 判定字节序，无 BOM 时按小端解码。
+/// 前三种与 [`crate::text::encoding::decode_utf8_or_gb18030`] 完全一致（对照原版
+/// `read_lrc` 的 `('utf-8-sig', 'utf-8', 'gb18030', 'utf-16')`）；gb18030 交给
+/// Win32 CP_54936 严格解码。utf-16 额外用「可打印字符占比」判据兜底：
+/// 原版没有这道判据，GBK 字节偶尔会被 UTF-16 解成合法 CJK 乱码。
 pub fn read_lrc(path: &Path) -> HaloResult<(String, LrcDocument)> {
     let raw = std::fs::read(path)
         .map_err(|err| HaloError::Other(format!("读取歌词文件失败：{err}")))?;
@@ -293,11 +295,11 @@ pub fn decode_with_fallback(raw: &[u8]) -> (&'static str, String) {
         }
         return ("utf-8", text.to_string());
     }
+    if let Some(text) = crate::text::encoding::decode_gb18030(strip_bom(raw)) {
+        return ("gb18030", text);
+    }
     if let Some(text) = decode_utf16(raw) {
         return ("utf-16", text);
-    }
-    if let Some(text) = decode_gb18030(raw) {
-        return ("gb18030", text);
     }
     ("utf-8(replace)", String::from_utf8_lossy(raw).into_owned())
 }
@@ -343,13 +345,3 @@ fn decode_utf16(raw: &[u8]) -> Option<String> {
     Some(text)
 }
 
-fn decode_gb18030(raw: &[u8]) -> Option<String> {
-    // 仅覆盖 GB18030 与 Unicode 的必需映射子集，使用内置表会在后续阶段补全；
-    // 这里先用 UTF-8 替换解码结果做占位，避免引入第三方编码库。
-    let lossy = String::from_utf8_lossy(raw);
-    if lossy.contains('\u{FFFD}') {
-        None
-    } else {
-        Some(lossy.into_owned())
-    }
-}
