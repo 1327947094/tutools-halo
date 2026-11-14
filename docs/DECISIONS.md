@@ -26,3 +26,4 @@
 | 2026-11-15 07:10 | 截图用 EnumWindows 按 PID + 可见 + 尺寸>300 找 eframe 窗口，不用 Process.MainWindowHandle | 调试构建是控制台子系统，MainWindowHandle 会命中控制台窗口，截出黑屏 | scripts/capture-pages.ps1 |
 | 2026-11-15 07:35 | 两栏与网格统一走 widgets::columns / grid_row / grid_cell_width，列宽先扣 gap*(n-1) | egui 的 horizontal 自动插 item_spacing，手写 `(available-gap)*7/12 + add_space(gap)` 会让右卡溢出 16px、3 列网格溢出 24px 并被裁 | U4；widgets.rs:223/239/271/280 + 三列测试 |
 | 2026-11-15 07:35 | Monospace 族第 1 位补 halo-regular（msyh），仅当该字体已装才引用 | 日志正文用 theme::number()（Consolas），无 CJK 回退时中文全变豆腐块；引用未装字体会让 egui panic | U4；theme.rs:224-235；截图 logs-*.png |
+| 2026-11-15 07:45 | 真机自检新增 `--self-test-readonly`：只扫描/连接/读/断开，不做音量写读回 | 红线要求设备测试期间音量保持 0，而写读回必须临时改到 7；默认 --self-test 仍保留完整写读回供桌面会话用 | F21；main.rs run_self_test(write_allowed) |

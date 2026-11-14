@@ -81,6 +81,8 @@ pub struct CliOptions {
     pub diagnose: bool,
     /// 无窗口自检：走 GUI 用的那条 DeviceClient 路径，验证接线而不是库。
     pub self_test: bool,
+    /// `--self-test-readonly`：真机自检只读（扫描/连接/读状态/断开），不改音量。
+    pub self_test_read_only: bool,
     /// 无窗口自检：只验「播放器 → 歌词流水线」这一段（不需要设备）。
     pub player_self_test: bool,
     /// 无窗口自检：真机全链路（demo → 流水线 → 单槽 → HID → 还原）。
@@ -106,6 +108,10 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             "--demo" => options.demo = true,
             "--diagnose" | "diag" => options.diagnose = true,
             "--self-test" => options.self_test = true,
+            "--self-test-readonly" => {
+                options.self_test = true;
+                options.self_test_read_only = true;
+            }
             "--player-self-test" => options.player_self_test = true,
             "--lyric-self-test" => options.lyric_self_test = true,
             "--tray-self-test" => options.tray_self_test = true,
@@ -137,8 +143,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             "help" | "--help" | "-h" => {
                 println!(
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
-[--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--player-self-test] \
-[--lyric-self-test] [--tray-self-test] [--startup-self-test] [--version]"
+[--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--self-test-readonly] \
+[--player-self-test] [--lyric-self-test] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -202,7 +208,7 @@ fn main() {
     }
 
     if options.self_test {
-        std::process::exit(run_self_test(&data_dir));
+        std::process::exit(run_self_test(&data_dir, !options.self_test_read_only));
     }
 
     if options.player_self_test {
@@ -475,7 +481,7 @@ fn initial_window_size(app: &controller::HaloController) -> [f32; 2] {
 /// 因此它验证的是**接线**，而不是 halo-device 库本身（后者另有真机验收）。
 ///
 /// 返回进程退出码：0 全部通过，1 有失败项。
-fn run_self_test(data_dir: &std::path::Path) -> i32 {
+fn run_self_test(data_dir: &std::path::Path, write_allowed: bool) -> i32 {
     println!("Tutools-Halo {} 自检", halo_core::APP_VERSION);
     let mut failures = 0;
     report_fonts(data_dir);
@@ -542,6 +548,23 @@ fn run_self_test(data_dir: &std::path::Path) -> i32 {
     }
 
     // 3. 写命令：音量走「写 + 回读」，必须回到同一个值；随后恢复原值。
+    // `--self-test-readonly` 跳过这一段：红线要求设备测试期间音量保持 0，
+    // 而写读回必须临时改成 7 才能证明回读一致。
+    if !write_allowed {
+        println!("[跳过] 音量写入（只读自检，音量保持当前值）");
+        log::info!("音量设置：跳过（--self-test-readonly，音量保持不变）");
+        client.send(device_worker::DeviceCommand::Disconnect);
+        let _ = wait_for(&mut client, 5.0, |s| !s.connected);
+        println!("[完成] 断开连接，设备未收到写命令");
+        println!();
+        if failures == 0 {
+            println!("只读自检全部通过");
+            return 0;
+        }
+        println!("只读自检失败 {failures} 项");
+        return 1;
+    }
+
     let original = client.snapshot().volume.unwrap_or(6);
     let target = if original == 7 { 6 } else { 7 };
     client.send(device_worker::DeviceCommand::SetVolume(target));
