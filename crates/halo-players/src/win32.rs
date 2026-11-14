@@ -1,0 +1,324 @@
+//! Windows 只读探测的系统调用封装。
+//!
+//! 来源：`reports/spec_players.md` §6（网易云读进程内存）、§9（汽水 LMDB 文件）、
+//! §10（酷我命名共享内存与窗口消息）、§5（QQ 音乐窗口枚举），以及原版
+//! `players/netease.py`、`players/kuwo.py`、`players/desktop.py` 里对应片段。
+//!
+//! 三条纪律：
+//!
+//! 1. **只读**：这里只有 `PROCESS_VM_READ` 与 `FILE_MAP_READ`，没有任何写内存/写文件入口；
+//! 2. 每个句柄都有 RAII 的 `Drop`，失败路径返回 `None`/`false`，不 panic；
+//! 3. 枚举窗口只按类名过滤，绝不激活、移动或关闭别人的窗口。
+
+use std::ffi::c_void;
+use std::mem::size_of;
+
+use parking_lot::Mutex;
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Globalization::MultiByteToWideChar;
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
+    MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Memory::{
+    MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_READ,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
+};
+
+/// Windows 消息常量（不在 windows crate 的公共常量里，按 WinUser.h 抄写）。
+pub const WM_COPYDATA: u32 = 0x004A;
+pub const WM_HOTKEY: u32 = 0x0312;
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn utf16_to_string(buffer: &[u16]) -> String {
+    let end = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
+}
+
+/// 一个进程的只读句柄；`Drop` 自动 `CloseHandle`。
+#[derive(Debug)]
+pub struct Process {
+    handle: HANDLE,
+    pub pid: u32,
+}
+
+impl Process {
+    /// 打开进程。只请求读权限（`PROCESS_VM_READ`），绝不请求写权限。
+    pub fn open(pid: u32) -> Option<Self> {
+        let access: PROCESS_ACCESS_RIGHTS = PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION;
+        let handle = unsafe { OpenProcess(access, false, pid) }.ok()?;
+        Some(Self { handle, pid })
+    }
+
+    /// 精确读取 `buffer.len()` 字节；读不全就算失败（与原版一致）。
+    pub fn read(&self, address: usize, buffer: &mut [u8]) -> bool {
+        let mut read = 0usize;
+        let result = unsafe {
+            ReadProcessMemory(
+                self.handle,
+                address as *const c_void,
+                buffer.as_mut_ptr() as *mut c_void,
+                buffer.len(),
+                Some(&mut read),
+            )
+        };
+        result.is_ok() && read == buffer.len()
+    }
+
+    pub fn read_u64(&self, address: usize) -> Option<u64> {
+        let mut buffer = [0u8; 8];
+        self.read(address, &mut buffer)
+            .then(|| u64::from_le_bytes(buffer))
+    }
+
+    pub fn read_f64(&self, address: usize) -> Option<f64> {
+        let mut buffer = [0u8; 8];
+        self.read(address, &mut buffer)
+            .then(|| f64::from_le_bytes(buffer))
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+/// 按可执行文件名（大小写不敏感）找进程 id。
+pub fn process_ids(exe_name: &str) -> Vec<u32> {
+    let mut result = Vec::new();
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return result;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    while ok {
+        if utf16_to_string(&entry.szExeFile).eq_ignore_ascii_case(exe_name) {
+            result.push(entry.th32ProcessID);
+        }
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    result
+}
+
+/// 已加载模块：基址、大小、磁盘路径。
+#[derive(Debug, Clone)]
+pub struct ModuleInfo {
+    pub base: usize,
+    pub size: u32,
+    pub path: String,
+}
+
+/// 在指定进程里查一个模块（例如网易云的 `cloudmusic.dll`）。
+pub fn module_info(pid: u32, module_name: &str) -> Option<ModuleInfo> {
+    let snapshot =
+        unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) }.ok()?;
+    let mut entry = MODULEENTRY32W {
+        dwSize: size_of::<MODULEENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = None;
+    let mut ok = unsafe { Module32FirstW(snapshot, &mut entry) }.is_ok();
+    while ok {
+        if utf16_to_string(&entry.szModule).eq_ignore_ascii_case(module_name) {
+            found = Some(ModuleInfo {
+                base: entry.modBaseAddr as usize,
+                size: entry.modBaseSize,
+                path: utf16_to_string(&entry.szExePath),
+            });
+            break;
+        }
+        entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+        ok = unsafe { Module32NextW(snapshot, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    found
+}
+
+/// 顶层窗口。
+#[derive(Debug, Clone)]
+pub struct WindowInfo {
+    /// 句柄按整数保存：`HWND` 内含裸指针，不能放进跨线程的静态缓冲。
+    pub raw: usize,
+    pub pid: u32,
+    pub class: String,
+    pub title: String,
+    pub visible: bool,
+}
+
+impl WindowInfo {
+    pub fn hwnd(&self) -> HWND {
+        HWND(self.raw as *mut c_void)
+    }
+}
+
+static WINDOW_SINK: Mutex<Vec<WindowInfo>> = Mutex::new(Vec::new());
+
+unsafe extern "system" fn collect_window(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+    let mut class_buffer = [0u16; 256];
+    let mut title_buffer = [0u16; 512];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buffer) };
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buffer) };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let window = WindowInfo {
+        raw: hwnd.0 as usize,
+        pid,
+        class: utf16_to_string(&class_buffer[..class_len.max(0) as usize]),
+        title: utf16_to_string(&title_buffer[..title_len.max(0) as usize]),
+        visible: unsafe { IsWindowVisible(hwnd) }.as_bool(),
+    };
+    WINDOW_SINK.lock().push(window);
+    BOOL(1)
+}
+
+/// 枚举当前所有顶层窗口（只读标题/类名/进程 id，不碰窗口状态）。
+pub fn top_level_windows() -> Vec<WindowInfo> {
+    let mut sink = WINDOW_SINK.lock();
+    sink.clear();
+    drop(sink);
+    let _ = unsafe { EnumWindows(Some(collect_window), LPARAM(0)) };
+    std::mem::take(&mut *WINDOW_SINK.lock())
+}
+
+/// 按窗口类名（大小写不敏感）筛顶层窗口。
+pub fn windows_of_class(class_name: &str) -> Vec<WindowInfo> {
+    top_level_windows()
+        .into_iter()
+        .filter(|window| window.class.eq_ignore_ascii_case(class_name))
+        .collect()
+}
+
+/// 在指定进程集合里挑第一个匹配类名的顶层窗口。
+pub fn window_of_class_for_pids(class_name: &str, pids: &[u32]) -> Option<WindowInfo> {
+    windows_of_class(class_name)
+        .into_iter()
+        .find(|window| pids.contains(&window.pid))
+}
+
+/// 窗口矩形 `(left, top, right, bottom)`。
+pub fn window_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
+    Some((rect.left, rect.top, rect.right, rect.bottom))
+}
+
+/// `SendMessageTimeoutW`：带超时，目标无响应时返回 false 而不是卡住。
+pub fn send_message_timeout(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> bool {
+    let flags = SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT;
+    let mut result = 0usize;
+    let delivered = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            message,
+            WPARAM(wparam),
+            LPARAM(lparam),
+            flags,
+            250,
+            Some(&mut result),
+        )
+    };
+    delivered.0 != 0
+}
+
+/// `WM_COPYDATA`：酷我暂停用的窄指令通道。
+pub fn send_copy_data(hwnd: HWND, command: usize, payload: &[u8]) -> bool {
+    #[repr(C)]
+    struct CopyData {
+        data: usize,
+        bytes: u32,
+        pointer: *mut c_void,
+    }
+    let mut block = CopyData {
+        data: command,
+        bytes: payload.len() as u32,
+        pointer: payload.as_ptr() as *mut c_void,
+    };
+    let mut result = 0usize;
+    let delivered = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&mut block as *mut CopyData as isize),
+            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            250,
+            Some(&mut result),
+        )
+    };
+    delivered.0 != 0
+}
+
+/// `WM_HOTKEY`：把播放器自己注册的快捷键投递给它的窗口。
+///
+/// `lparam` 的高 16 位是虚拟键码（原版 `lParam = vk << 16`）。
+pub fn send_hotkey(hwnd: HWND, hotkey_id: usize, virtual_key: u32) -> bool {
+    send_message_timeout(
+        hwnd,
+        WM_HOTKEY,
+        hotkey_id,
+        (virtual_key as isize) << 16,
+    )
+}
+
+/// 打开命名共享内存并复制前 `len` 字节（酷我 `kwplayobject.section`）。
+pub fn named_shared_bytes(name: &str, len: usize) -> Option<Vec<u8>> {
+    let name = wide(name);
+    let handle = unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, PCWSTR(name.as_ptr())) }.ok()?;
+    let view = unsafe { MapViewOfFile(handle, FILE_MAP_READ, 0, 0, len) };
+    if view.Value.is_null() {
+        let _ = unsafe { CloseHandle(handle) };
+        return None;
+    }
+    let mut buffer = vec![0u8; len];
+    unsafe {
+        std::ptr::copy_nonoverlapping(view.Value as *const u8, buffer.as_mut_ptr(), len);
+        let _ = UnmapViewOfFile(view);
+        let _ = CloseHandle(handle);
+    }
+    Some(buffer)
+}
+
+/// GB18030（代码页 54936）→ UTF-8；失败返回 `None`。
+pub fn decode_gb18030(bytes: &[u8]) -> Option<String> {
+    const GB18030: u32 = 54936;
+    let flags = windows::Win32::Globalization::MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
+    let needed = unsafe { MultiByteToWideChar(GB18030, flags, bytes, None) };
+    if needed <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; needed as usize];
+    let written = unsafe { MultiByteToWideChar(GB18030, flags, bytes, Some(&mut buffer)) };
+    if written <= 0 {
+        return None;
+    }
+    buffer.truncate(written as usize);
+    Some(String::from_utf16_lossy(&buffer))
+}
+
+/// `(`[`UTF-16`]`)` 字符串 → 窄字节（酷我 `WM_COPYDATA` 的 payload）。
+pub fn utf16le_bytes(value: &str) -> Vec<u8> {
+    value
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
+}

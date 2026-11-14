@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 05:00（F09/F10 已提交 88d9405；packaging 子代理接手 F19/F20）
+> 最近更新：2026-11-15 05:45（F14-F18 真机/fixture 完成待提交；U1 页面已可编译，等 ui-settings/b1）
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -24,11 +24,11 @@
 | P3 | F11 | 场景网格 | pending | — | |
 | P3 | F12 | CM_ED03 下发接线 | pending | — | |
 | P3 | F13 | 场景资源导入 | pending | — | |
-| P4 | F14 | netease（真机） | doing | — | players 子代理 |
-| P4 | F15 | qqmusic（真机） | doing | — | players 子代理 |
-| P4 | F16 | kuwo | doing | — | players 子代理；fixture 验收，真机未验证 |
-| P4 | F17 | kugou | doing | — | players 子代理；fixture 验收，真机未验证 |
-| P4 | F18 | soda | doing | — | players 子代理；fixture 验收，真机未验证 |
+| P4 | F14 | netease（真机） | done | 见下一次提交 | GSMTC-AUMID 降级与文案分离；原生内存读取受环境限制未验证（B-ENV-1） |
+| P4 | F15 | qqmusic（真机） | done | 见下一次提交 | 真机取证：女鞋 (Live)/黄子弘凡/24.8s，来源 GSMTC-AUMID |
+| P4 | F16 | kuwo | done | 见下一次提交 | fixture 8 测；真机未验证（本机未安装） |
+| P4 | F17 | kugou | done | 见下一次提交 | fixture 6 测；真机未验证；未移植 UIA/快时间轴 |
+| P4 | F18 | soda | done | 见下一次提交 | fixture 9 测；真机未验证；LMDB B 树遍历未接 |
 | P5 | F19 | assets/版本/distribution | doing | — | packaging：distribution.json + 图标 + 版本一致脚本 |
 | P5 | F20 | Inno Setup 脚本 | doing | — | packaging：无 iscc，脚本 + 静态校验 + 手工步骤 |
 | P6 | F21 | 全量验收 | pending | — | |

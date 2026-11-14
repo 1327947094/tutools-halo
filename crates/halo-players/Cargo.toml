@@ -11,6 +11,12 @@ log = { workspace = true }
 thiserror = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
+sha2 = { workspace = true }
+
+# KRC / QRC / 汽水歌词缓存都要解 zlib 压缩块。
+# 只用纯 Rust 后端（miniz_oxide），避免离线环境找不到 C 工具链；
+# 该 crate 已在 Cargo.lock 中（eframe → image 的传递依赖），无需新下载。
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 # 洛雪音乐走本地 HTTP Open API（127.0.0.1，无 TLS 需求），因此关掉默认 feature：
 # 默认会拉 rustls + gzip，本轮纯 loopback 场景用不到，少一层依赖与编译时间。
@@ -25,4 +31,19 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_WinRT",
+    # 进程 / 模块枚举（网易云读 cloudmusic.dll、各适配器判断播放器是否在跑）
+    "Win32_System_Diagnostics_ToolHelp",
+    # OpenProcess / QueryFullProcessImageNameW
+    "Win32_System_Threading",
+    # ReadProcessMemory / OpenFileMappingW / MapViewOfFile（酷我命名共享内存）
+    "Win32_System_Memory",
+    # EnumWindows / GetClassNameW / SendMessageTimeoutW / GetWindowRect
+    "Win32_UI_WindowsAndMessaging",
+    # 读网易云 cloudmusic.dll 里的 f64 播放位置 / u64 曲目指针
+    "Win32_System_Diagnostics_Debug",
+    # 共享内存字段的 GB18030 兜底解码（酷我 / 酷狗旧版本会写本地编码）
+    "Win32_Globalization",
+    # QQ 音乐：UI Automation 遍历播放条上的按钮与两个时间标签
+    "Win32_UI_Accessibility",
+    "Win32_System_Variant",
 ] }

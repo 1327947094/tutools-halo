@@ -6,9 +6,21 @@
 pub mod base;
 pub mod demo;
 pub mod gsmtc;
+pub mod kugou;
+pub mod kuwo;
 pub mod lxmusic;
+pub mod netease;
+pub mod qqmusic;
 pub mod registry;
+pub mod soda;
+pub mod support;
 pub mod throttle;
+pub mod tracker;
+pub mod uia_qq;
+
+/// Windows 专属的只读探测封装；非 Windows 构建不编译。
+#[cfg(windows)]
+pub mod win32;
 
 pub use base::{ConflictPolicy, PlaybackStatus, PlayerAdapter, PlayerSnapshot, TrackInfo};
 pub use registry::{create_player, PlayerOption, DEFAULT_PLAYER_KEY, PLAYER_OPTIONS};

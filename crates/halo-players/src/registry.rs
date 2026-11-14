@@ -1,7 +1,8 @@
 //! 播放器注册表：可选项、中文文案与按 key 创建适配器。
 //!
-//! `PLAYER_OPTIONS` 的取值与顺序对齐原版 `controller.py:24-31`，只保留本轮实现的三个；
-//! 原版的 `qqmusic / cloudmusic / kugou / soda / kuwo` 待后续里程碑按同一张表追加即可。
+//! `PLAYER_OPTIONS` 的取值与顺序对齐原版 `controller.py:24-31`：demo、qqmusic、cloudmusic、
+//! kugou、lxmusic、soda、kuwo；本项目的 `windows`（GSMTC）追加在末尾，见下方说明。
+//! 网易云在原版里的 key 是 `cloudmusic`，本项目统一用 `netease`（更贴近玩家账号体系与菜单位置）。
 //!
 //! 一处**有意的偏离**：原版没有把 GSMTC 放进可选列表（它只作为其它适配器的回退源）。
 //! 本项目的 `windows` 是可选项 —— 理由是本轮先交付「任何 Windows 播放器都能滚歌词」
@@ -16,15 +17,35 @@ pub struct PlayerOption {
     pub label: &'static str,
 }
 
-/// 下拉顺序即原版顺序（去掉本轮不做的五个）。
-pub const PLAYER_OPTIONS: [PlayerOption; 3] = [
+/// 下拉顺序即原版 controller.py 的顺序，末尾追加 GSMTC。
+pub const PLAYER_OPTIONS: [PlayerOption; 8] = [
     PlayerOption {
         key: "demo",
         label: "内置演示",
     },
     PlayerOption {
+        key: "qqmusic",
+        label: "QQ 音乐",
+    },
+    PlayerOption {
+        key: "netease",
+        label: "网易云音乐",
+    },
+    PlayerOption {
+        key: "kugou",
+        label: "酷狗音乐",
+    },
+    PlayerOption {
         key: "lxmusic",
         label: "LX Music（洛雪音乐）",
+    },
+    PlayerOption {
+        key: "soda",
+        label: "汽水音乐",
+    },
+    PlayerOption {
+        key: "kuwo",
+        label: "酷我音乐",
     },
     PlayerOption {
         key: "windows",
@@ -49,7 +70,12 @@ pub fn resolve_key(key: &str) -> &'static str {
 /// `lxmusic_port` 来自 `settings.lyrics.lxmusic_port`（原版同名字段，默认 23330）。
 pub fn create_player(key: &str, lxmusic_port: u16) -> Box<dyn PlayerAdapter> {
     match resolve_key(key) {
+        "qqmusic" => Box::new(crate::qqmusic::QqMusicPlayer::new()),
+        "netease" => Box::new(crate::netease::NeteasePlayer::new()),
+        "kugou" => Box::new(crate::kugou::KugouPlayer::new()),
         "lxmusic" => Box::new(crate::lxmusic::LxMusicPlayer::new(lxmusic_port)),
+        "soda" => Box::new(crate::soda::SodaPlayer::new()),
+        "kuwo" => Box::new(crate::kuwo::KuwoPlayer::new()),
         "windows" => crate::platform_player(),
         _ => Box::new(crate::demo::DemoPlayer::default()),
     }
@@ -70,7 +96,7 @@ mod tests {
 
     #[test]
     fn unknown_key_falls_back_to_default() {
-        assert_eq!(resolve_key("qqmusic"), DEFAULT_PLAYER_KEY);
+        assert_eq!(resolve_key("cloudmusic"), DEFAULT_PLAYER_KEY);
         assert_eq!(resolve_key(""), DEFAULT_PLAYER_KEY);
     }
 
@@ -78,11 +104,21 @@ mod tests {
     fn known_key_is_preserved() {
         assert_eq!(resolve_key("lxmusic"), "lxmusic");
         assert_eq!(resolve_key("windows"), "windows");
+        assert_eq!(resolve_key("netease"), "netease");
+        assert_eq!(resolve_key("qqmusic"), "qqmusic");
+        assert_eq!(resolve_key("kuwo"), "kuwo");
+        assert_eq!(resolve_key("kugou"), "kugou");
+        assert_eq!(resolve_key("soda"), "soda");
     }
 
     #[test]
     fn create_player_uses_requested_adapter_id() {
         assert_eq!(create_player("demo", 23330).id(), "demo");
         assert_eq!(create_player("lxmusic", 23330).id(), "lxmusic");
+        assert_eq!(create_player("netease", 23330).id(), "netease");
+        assert_eq!(create_player("qqmusic", 23330).id(), "qqmusic");
+        assert_eq!(create_player("kuwo", 23330).id(), "kuwo");
+        assert_eq!(create_player("kugou", 23330).id(), "kugou");
+        assert_eq!(create_player("soda", 23330).id(), "soda");
     }
 }

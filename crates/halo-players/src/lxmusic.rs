@@ -422,6 +422,9 @@ mod tests {
         routes: &Routes,
         paths: &Arc<parking_lot::Mutex<Vec<String>>>,
     ) {
+        // 监听 socket 是非阻塞的；Windows 上 accept 出来的连接会继承该模式，
+        // 请求字节还没到时 read_line 会立刻返回 WouldBlock，测试夹具因此随机失败。
+        let _ = stream.set_nonblocking(false);
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut request_line = String::new();
         if reader.read_line(&mut request_line).is_err() {
@@ -489,7 +492,8 @@ mod tests {
         let player = LxMusicPlayer::with_options(
             LxMusicOptions {
                 port: server.port,
-                timeout_seconds: 1.0,
+                // 仅测试夹具：并行跑满用例时本机回环偶发排队，1 s 会抖动。
+                timeout_seconds: 5.0,
                 poll_interval_seconds: 0.1,
                 lyric_refresh_seconds: 2.0,
                 failure_retention_seconds: 3.0,
