@@ -195,8 +195,8 @@ fn main() {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([settings_width(&app), 820.0])
-            .with_min_inner_size([1100.0, 700.0])
+            .with_inner_size(initial_window_size(&app))
+            .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
             .with_decorations(false)
             .with_transparent(true),
         ..Default::default()
@@ -317,8 +317,18 @@ fn run_diagnose(data_dir: &std::path::Path, log_path: &std::path::Path) {
     }
 }
 
-fn settings_width(app: &controller::HaloController) -> f32 {
-    app.settings().window.width.max(1280) as f32
+/// 设计方向 §3 的最小可用内尺寸：再窄左侧导航就会压到内容区，再矮放不下卡片标题。
+const MIN_WINDOW_WIDTH: f32 = 1040.0;
+const MIN_WINDOW_HEIGHT: f32 = 680.0;
+
+/// 初始内尺寸：仍取 `settings.window`（默认 1280×820），但不小于设计最小尺寸 ——
+/// 旧配置文件里更小的尺寸不该让首屏挤成一团。
+fn initial_window_size(app: &controller::HaloController) -> [f32; 2] {
+    let window = &app.settings().window;
+    [
+        (window.width as f32).max(MIN_WINDOW_WIDTH),
+        (window.height as f32).max(MIN_WINDOW_HEIGHT),
+    ]
 }
 
 /// 无窗口自检：全程走 GUI 实际使用的那条路径（DeviceClient + 工作线程），

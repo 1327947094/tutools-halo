@@ -21,6 +21,7 @@ use halo_core::protocol::constants::{SoundMode, TextColor, TextLayout, UiPreset}
 use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
+use halo_win::hid::DeviceInfo;
 use parking_lot::Mutex;
 
 /// 歌词槽的轮询周期。原版发送循环的等待超时就是 0.25 s（spec §4.5），此处等价。
@@ -67,6 +68,199 @@ impl DeviceSnapshot {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 设备选择回退链（纯函数：只看候选列表，不碰 HID，便于单测）
+// ---------------------------------------------------------------------------
+
+/// 身份串（序列号 / 标签）参与匹配的最短长度。
+///
+/// 太短的串（例如序列号只剩 "A"）会把每台候选都算成命中，反而把「分不清」变成
+/// 「都能匹配」—— 所以宁可放弃回退，也不靠短串猜。
+const IDENTITY_HINT_MIN_LEN: usize = 4;
+
+/// 从 `selection_id` 里取 `VID:PID` 前缀（`2D99:A160:serial:...` → `2D99:A160`）。
+///
+/// 前缀是「同一型号」的唯一判据：序列号读不到之后，id 会从 `serial:` 退化成
+/// `path:`，但 `VID:PID` 前缀不变 —— 这是回退链能接回同一台音响的根本原因。
+pub fn vid_pid_prefix(selection_id: &str) -> Option<&str> {
+    let mut parts = selection_id.splitn(3, ':');
+    let vendor = parts.next()?;
+    let product = parts.next()?;
+    if vendor.is_empty() || product.is_empty() {
+        return None;
+    }
+    let end = vendor.len() + 1 + product.len();
+    selection_id.get(..end)
+}
+
+/// 回退链的解析结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceSelection {
+    /// a. 与持久化 id 完全一致（回写之后永远走这一支）。
+    Exact(usize),
+    /// b. 同 `VID:PID` 只有一台候选。
+    UniquePrefix(usize),
+    /// c. 同型号多台，但序列号 / 标签串只为其中一台作证。
+    SerialHit(usize),
+    /// d. 同型号多台且无法区分 —— 绝不盲连。
+    Ambiguous { prefix: String, count: usize },
+    /// 没有任何候选能对上。
+    NotFound { prefix: Option<String> },
+}
+
+impl DeviceSelection {
+    /// 命中候选在本次枚举结果里的下标；`None` = 不能连。
+    pub fn index(&self) -> Option<usize> {
+        match self {
+            Self::Exact(index) | Self::UniquePrefix(index) | Self::SerialHit(index) => Some(*index),
+            Self::Ambiguous { .. } | Self::NotFound { .. } => None,
+        }
+    }
+
+    /// 连不上时给用户看的一行中文（概览页卡片第二行与 toast 共用同一句话）。
+    pub fn failure_message(&self) -> Option<String> {
+        match self {
+            Self::Ambiguous { count, .. } => {
+                Some(format!("找到 {count} 台同型号音响，请在概览页选择"))
+            }
+            Self::NotFound { .. } => Some("没有找到所选音响，请重新扫描".to_string()),
+            Self::Exact(_) | Self::UniquePrefix(_) | Self::SerialHit(_) => None,
+        }
+    }
+}
+
+/// 回退链：精确 → 同型号唯一 → 序列号/标签唯一 → 多台不盲连。
+///
+/// 为什么不能盲连（d 分支）：同型号多台时随手挑一台，可能把用户在这一台上做的
+/// 音量/灯效写到隔壁那台，而两台的指令回读都「正常」—— 用户没有任何线索发现串台。
+/// 所以只要分不清就停下来，把候选留在快照里让人自己选，并把停下来的原因写进状态。
+pub fn resolve_selection(selection_id: &str, candidates: &[DeviceInfo]) -> DeviceSelection {
+    // a. 精确匹配：回写之后的 id 永远命中这里，回退只发生一次。
+    if let Some(index) = candidates
+        .iter()
+        .position(|candidate| candidate.selection_id == selection_id)
+    {
+        return DeviceSelection::Exact(index);
+    }
+    let Some(prefix) = vid_pid_prefix(selection_id) else {
+        return DeviceSelection::NotFound { prefix: None };
+    };
+    let same_model: Vec<usize> = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| vid_pid_prefix(candidate.selection_id.as_str()) == Some(prefix))
+        .map(|(index, _)| index)
+        .collect();
+    match same_model.len() {
+        0 => DeviceSelection::NotFound {
+            prefix: Some(prefix.to_string()),
+        },
+        // b. 型号唯一：序列号从 hidapi 里消失、id 退化成 path 时就走这里（B1 现场）。
+        1 => DeviceSelection::UniquePrefix(same_model[0]),
+        _ => {
+            // c. 同型号多台时才动用序列号/标签，而且必须唯一命中。
+            let hints = serial_hints(selection_id);
+            let hits: Vec<usize> = same_model
+                .iter()
+                .copied()
+                .filter(|index| {
+                    hints
+                        .iter()
+                        .any(|hint| identity_matches(hint, &candidates[*index]))
+                })
+                .collect();
+            match hits.len() {
+                1 => DeviceSelection::SerialHit(hits[0]),
+                // d. 0 台或 2 台以上 —— 都算分不清，一律不连。
+                _ => DeviceSelection::Ambiguous {
+                    prefix: prefix.to_string(),
+                    count: same_model.len(),
+                },
+            }
+        }
+    }
+}
+
+/// 旧版 `selection_id` 里的序列号是 UTF-8 字节的十六进制；解不出来就返回 `None`。
+fn hex_decode(text: &str) -> Option<String> {
+    if text.is_empty() || text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().chunks(2) {
+        let pair = std::str::from_utf8(pair).ok()?;
+        bytes.push(u8::from_str_radix(pair, 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// `halo_core::device_identity::percent_encode` 的逆操作（非法 `%` 序列返回 `None`）。
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = text.get(index + 1..index + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// 从持久化 id 的 `:serial:<tail>` 取出可比较的序列号串。
+///
+/// 三种历史写法都要认：现在的 `percent_encode(serial)`、早期的 UTF-8 十六进制
+/// （`415035453737350A` → `AP5E775`），以及原样未编码的序列号。
+fn serial_hints(selection_id: &str) -> Vec<String> {
+    let Some((_, tail)) = selection_id.split_once(":serial:") else {
+        return Vec::new();
+    };
+    let mut hints = vec![tail.to_string()];
+    if let Some(decoded) = percent_decode(tail).filter(|decoded| decoded != tail) {
+        hints.push(decoded);
+    }
+    if let Some(decoded) = hex_decode(tail).map(|decoded| decoded.trim().to_string()) {
+        if !decoded.is_empty() && !hints.contains(&decoded) {
+            hints.push(decoded);
+        }
+    }
+    hints.retain(|hint| hint.trim().len() >= IDENTITY_HINT_MIN_LEN);
+    hints
+}
+
+/// 序列号 / 标签串能不能为这台候选作证（大小写不敏感，按子串双向包含）。
+fn identity_matches(hint: &str, device: &DeviceInfo) -> bool {
+    let hint = hint.trim();
+    if hint.len() < IDENTITY_HINT_MIN_LEN {
+        return false;
+    }
+    let lowered_hint = hint.to_ascii_lowercase();
+    if let Some(serial) = device
+        .serial_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|serial| !serial.is_empty())
+    {
+        let lowered_serial = serial.to_ascii_lowercase();
+        if lowered_serial == lowered_hint
+            || lowered_serial.contains(&lowered_hint)
+            || (lowered_serial.len() >= IDENTITY_HINT_MIN_LEN
+                && lowered_hint.contains(&lowered_serial))
+        {
+            return true;
+        }
+    }
+    device
+        .display_label()
+        .to_ascii_lowercase()
+        .contains(&lowered_hint)
+}
+
 /// GUI 发往工作线程的命令。
 #[derive(Debug, Clone)]
 pub enum DeviceCommand {
@@ -94,6 +288,7 @@ pub enum DeviceCommand {
     },
     /// 恢复设备自己的文字显示（原版 `leave_lyric_mode`）。
     LeaveLyricMode,
+    #[allow(dead_code)] // F12 接入 CM_ED03 场景下发后构造
     SelectPreset(UiPreset, u8),
     Shutdown,
 }
@@ -354,14 +549,7 @@ impl DevicePool {
         self.snapshot.scanning = false;
         match devices {
             Ok(devices) => {
-                self.snapshot.devices = devices
-                    .iter()
-                    .map(|device| DeviceEntry {
-                        selection_id: device.selection_id.clone(),
-                        label: device.display_label(),
-                        product_id: device.product_id,
-                    })
-                    .collect();
+                self.snapshot.devices = device_entries(&devices);
                 if self.snapshot.devices.is_empty() {
                     self.snapshot.detail_text = "没有发现 Halo HID 接口".to_string();
                 }
@@ -375,23 +563,32 @@ impl DevicePool {
         if self.manager.is_connected() {
             self.disconnect();
         }
-        // 扫描结果还没进快照时（比如直接用持久化的 selection_id 自动连接），先补一次。
-        if self.snapshot.devices.is_empty() {
-            self.scan()?;
-        }
+        // 候选只枚举一次：既喂给回退链，也刷新概览页的下拉框 ——
+        // 回退失败时用户要能直接在列表里手动点一台。
         let devices = enumerate_candidates()?;
-        let Some(device) = devices
-            .into_iter()
-            .find(|device| device.selection_id == selection_id)
-        else {
+        self.snapshot.devices = device_entries(&devices);
+
+        // 回退链：精确 → 同型号唯一 → 序列号/标签唯一 → 多台不盲连。
+        let resolution = resolve_selection(selection_id, &devices);
+        let Some(index) = resolution.index() else {
+            let message = if devices.is_empty() {
+                "没有发现 Halo HID 接口，请检查 USB 数据线与电源".to_string()
+            } else {
+                resolution
+                    .failure_message()
+                    .unwrap_or_else(|| "没有找到所选音响，请重新扫描".to_string())
+            };
             self.manager.fail_no_candidates();
-            return Err("没有找到所选音响，请重新扫描".to_string());
+            // 卡片第二行写「为什么没连上」，而不是笼统的「等待连接」。
+            self.snapshot.detail_text = message.clone();
+            return Err(message);
         };
+        let device = &devices[index];
 
         self.manager.begin_connect();
         let mut backend = halo_win::hid::create_backend();
         backend
-            .open(&device)
+            .open(device)
             .map_err(|err| format!("打开设备失败：{err}"))?;
 
         let shared = Arc::new(Mutex::new(backend));
@@ -414,7 +611,7 @@ impl DevicePool {
         );
 
         let label = device.display_label();
-        self.manager.finish_connect(
+        let _ = self.manager.finish_connect(
             device.selection_id.clone(),
             label.clone(),
             device.product_id,
@@ -465,11 +662,190 @@ impl DevicePool {
     }
 }
 
-fn enumerate_candidates() -> Result<Vec<halo_win::hid::DeviceInfo>, String> {
+fn enumerate_candidates() -> Result<Vec<DeviceInfo>, String> {
     Ok(halo_win::enumerate::enumerate_halo_devices())
+}
+
+/// 枚举结果 → 概览页下拉框的条目（扫描与连接共用同一份映射）。
+fn device_entries(devices: &[DeviceInfo]) -> Vec<DeviceEntry> {
+    devices
+        .iter()
+        .map(|device| DeviceEntry {
+            selection_id: device.selection_id.clone(),
+            label: device.display_label(),
+            product_id: device.product_id,
+        })
+        .collect()
 }
 
 /// 把领域错误翻成卡片上能读的一行中文。
 fn show(error: HaloError) -> String {
     error.to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 一台候选：路径不同 = 同型号的不同物理口。
+    fn device_of_model(product_id: u16, serial: Option<&str>, path: &str) -> DeviceInfo {
+        let selection_id =
+            halo_core::device_identity::selection_id(0x2D99, product_id, serial, path);
+        DeviceInfo {
+            path: path.to_string(),
+            vendor_id: 0x2D99,
+            product_id,
+            serial_number: serial.map(str::to_string),
+            product_string: Some("EDIFIER Halo".to_string()),
+            usage_page: 0xFF14,
+            usage: 0x0001,
+            interface_number: 4,
+            input_report_length: 64,
+            output_report_length: 64,
+            feature_report_length: 0,
+            selection_id,
+        }
+    }
+
+    fn device(serial: Option<&str>, path: &str) -> DeviceInfo {
+        device_of_model(0xA160, serial, path)
+    }
+
+    /// B1 现场：settings 里还是早期枚举写下的 serial id，当前枚举只剩 path。
+    const LEGACY_SERIAL_ID: &str = "2D99:A160:serial:415035453737350A";
+
+    #[test]
+    fn vid_pid_prefix_needs_two_components() {
+        assert_eq!(vid_pid_prefix("2D99:A160:serial:4150"), Some("2D99:A160"));
+        assert_eq!(vid_pid_prefix("2D99:A160"), Some("2D99:A160"));
+        assert_eq!(vid_pid_prefix("garbage"), None);
+        assert_eq!(vid_pid_prefix("2D99::x"), None);
+    }
+
+    #[test]
+    fn resolve_prefers_exact_match() {
+        // 注意：有序列号时 selection_id 不含 path，两台同序列号会得到同一个 id ——
+        // 所以这里用两个不同序列号，才谈得上「精确命中第 2 台」。
+        let candidates = vec![
+            device(Some("37350A"), "hid#port_a"),
+            device(Some("37350B"), "hid#port_b"),
+        ];
+        let stored = candidates[1].selection_id.clone();
+        assert_eq!(
+            resolve_selection(&stored, &candidates),
+            DeviceSelection::Exact(1)
+        );
+    }
+
+    #[test]
+    fn resolve_falls_back_to_unique_prefix() {
+        // 序列号读不到时 id 从 serial: 退化成 path:（B1 的直接原因）。
+        let candidates = vec![device(None, "hid#vid_2d99&pid_a160&mi_04")];
+        assert_eq!(
+            resolve_selection(LEGACY_SERIAL_ID, &candidates),
+            DeviceSelection::UniquePrefix(0)
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_to_connect_two_same_model_devices() {
+        let candidates = vec![device(None, "hid#port_a"), device(None, "hid#port_b")];
+        let resolution = resolve_selection(LEGACY_SERIAL_ID, &candidates);
+        assert_eq!(
+            resolution,
+            DeviceSelection::Ambiguous {
+                prefix: "2D99:A160".to_string(),
+                count: 2
+            }
+        );
+        assert_eq!(resolution.index(), None);
+        assert!(resolution
+            .failure_message()
+            .unwrap()
+            .contains("请在概览页选择"));
+    }
+
+    #[test]
+    fn resolve_picks_the_only_serial_hit() {
+        // 同型号两台：只有第一台的序列号能对上旧 id 里的十六进制序列号。
+        let candidates = vec![
+            device(Some("AP5E775"), "hid#port_a"),
+            device(Some("ZZ0001"), "hid#port_b"),
+        ];
+        assert_eq!(
+            resolve_selection(LEGACY_SERIAL_ID, &candidates),
+            DeviceSelection::SerialHit(0)
+        );
+    }
+
+    #[test]
+    fn resolve_matches_percent_encoded_serial() {
+        // hidapi 的序列号有时带着结尾换行，早期版本会把它一起 percent 编码 ——
+        // 于是持久化 id 与本次枚举的 id 不完全相等，只能靠解码后的串对上。
+        let stored = "2D99:A160:serial:AP%205E775%0A";
+        let candidates = vec![
+            device(Some("AP 5E775"), "hid#port_a"),
+            device(Some("ZZ0001"), "hid#port_b"),
+        ];
+        assert_eq!(
+            resolve_selection(stored, &candidates),
+            DeviceSelection::SerialHit(0)
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_when_two_candidates_share_the_serial() {
+        let candidates = vec![
+            device(Some("AP5E775"), "hid#port_a"),
+            device(Some("AP5E775"), "hid#port_b"),
+        ];
+        let resolution = resolve_selection(LEGACY_SERIAL_ID, &candidates);
+        assert!(matches!(
+            resolution,
+            DeviceSelection::Ambiguous { count: 2, .. }
+        ));
+        assert_eq!(resolution.index(), None);
+    }
+
+    #[test]
+    fn resolve_reports_not_found() {
+        assert_eq!(
+            resolve_selection(LEGACY_SERIAL_ID, &[]),
+            DeviceSelection::NotFound {
+                prefix: Some("2D99:A160".to_string())
+            }
+        );
+        // 别的型号插着、用户上次那台不在：同样不能乱连。
+        let candidates = vec![device_of_model(0xA161, None, "hid#other")];
+        assert_eq!(
+            resolve_selection(LEGACY_SERIAL_ID, &candidates),
+            DeviceSelection::NotFound {
+                prefix: Some("2D99:A160".to_string())
+            }
+        );
+    }
+
+    #[test]
+    fn resolved_id_is_stable_after_writeback() {
+        let candidates = vec![device(None, "hid#port_a")];
+        let resolved = match resolve_selection(LEGACY_SERIAL_ID, &candidates) {
+            DeviceSelection::UniquePrefix(index) => candidates[index].selection_id.clone(),
+            other => panic!("期望前缀回退，实际 {other:?}"),
+        };
+        // 回写后的 id 必须精确命中 —— 否则每次启动都会再走一次回退链。
+        assert_eq!(
+            resolve_selection(&resolved, &candidates),
+            DeviceSelection::Exact(0)
+        );
+    }
+
+    #[test]
+    fn serial_hints_accept_hex_and_plain_tails() {
+        assert_eq!(
+            serial_hints(LEGACY_SERIAL_ID),
+            vec!["415035453737350A".to_string(), "AP5E775".to_string()]
+        );
+        assert!(serial_hints("2D99:A160:path:6162").is_empty());
+    }
+}
+

@@ -3,12 +3,12 @@
 //! GUI 线程**永远不直接持有** `DeviceManager` 或播放器适配器：所有命令都投递给
 //! 各自的单工作线程，这里只保存它们回传的最新快照（计划 §3.2 / 风险 R4）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use halo_core::config::{AppSettings, SettingsStore};
 use halo_core::protocol::constants::{SoundMode, TextColor, TextLayout, UiPreset};
-use halo_services::logging::LogRing;
+use halo_services::logging::{LogRing, RollingFile};
 
 use crate::device_worker::{DeviceClient, DeviceCommand, DeviceSnapshot};
 use crate::player_worker::{PlayerClient, PlayerConfig, PlayerView};
@@ -58,6 +58,13 @@ pub struct HaloController {
     device: DeviceClient,
     player: PlayerClient,
     draft: UiDraft,
+    /// 落盘日志：和 main 启动时写同一个 `logs/halo.log`（append 同时进 UI 环）。
+    log_file: RollingFile,
+    /// 已经处理过的那次连接（selection_id）。连接成功后的收尾（写日志 + 回写设置）
+    /// 只在它变化时做一次，而不是每帧都写盘；断开时清空，重连同一台还能再记一条。
+    last_connection: Option<String>,
+    /// 上一次已经落盘的设备错误，避免同一条错误每帧重复写日志。
+    last_error_seen: Option<String>,
 }
 
 impl HaloController {
@@ -74,6 +81,7 @@ impl HaloController {
             device.lyric_slot(),
             device.sender(),
         );
+        let log_file = RollingFile::new(log_file_path(&store), ring.clone());
         let mut controller = Self {
             settings,
             store,
@@ -83,6 +91,9 @@ impl HaloController {
             device,
             player,
             draft: UiDraft::default(),
+            log_file,
+            last_connection: None,
+            last_error_seen: None,
         };
         controller.autoconnect();
         controller
@@ -98,6 +109,8 @@ impl HaloController {
             self.device.send(DeviceCommand::Scan);
             return;
         }
+        // 记下请求的是哪个 id：万一回退也失败，日志里能一眼看出是它过期了。
+        self.log_line(&format!("[info] 自动连接：selection_id={remembered}"));
         self.device.send(DeviceCommand::Connect(remembered));
     }
 
@@ -160,7 +173,11 @@ impl HaloController {
 
     /// 每帧调用一次：取回设备线程的事件。返回 true 表示快照变了、需要重画。
     pub fn poll_device(&mut self) -> bool {
-        self.device.poll()
+        let changed = self.device.poll();
+        // 连接成功后的收尾挂在每帧路径上：快照每帧都在变，但收尾只在
+        // 「连接身份变化」时做一次 —— 不会每帧写设置、写日志。
+        self.settle_connection();
+        changed
     }
 
     /// 每帧调用一次：取回播放器线程的快照。
@@ -330,8 +347,63 @@ impl HaloController {
         self.device.send(DeviceCommand::LeaveLyricMode);
     }
 
+    #[allow(dead_code)] // F11/F12 接入场景下发后调用（当前 UI 重写把旧调用点删了）
     pub fn select_preset(&mut self, preset: UiPreset, scene: u8) {
         self.device.send(DeviceCommand::SelectPreset(preset, scene));
+    }
+
+    /// 连接成功后的收尾：把设备线程实际选中的 id 回写进设置，并记一条落盘日志。
+    ///
+    /// B1 的现场：settings 里存的是早期枚举的 `serial:` id，当前枚举已经退化成
+    /// `path:` id —— 设备线程用回退链连上之后，这里把新 id 写回去，下次启动就走
+    /// 精确匹配，不再触发回退。`last_connection` 保证只在连接身份变化时动作。
+    fn settle_connection(&mut self) {
+        let (connected, selected, detail, error) = {
+            let snapshot = self.device.snapshot();
+            (
+                snapshot.connected,
+                snapshot.selected.clone(),
+                snapshot.detail_text.clone(),
+                snapshot.last_error.clone(),
+            )
+        };
+
+        // 设备报的错误也落一份盘：这类「启动就连不上」的现场，用户截不到 toast，
+        // 但日志里必须留得下。
+        if error != self.last_error_seen {
+            self.last_error_seen = error.clone();
+            if let Some(message) = error {
+                self.log_line(&format!("[warn] 设备：{message}"));
+            }
+        }
+
+        if !connected {
+            self.last_connection = None;
+            return;
+        }
+        let Some(selected) = selected else {
+            return;
+        };
+        if self.last_connection.as_deref() == Some(selected.as_str()) {
+            return;
+        }
+        self.last_connection = Some(selected.clone());
+
+        let previous = self.settings.device.selection_id.clone();
+        if previous == selected {
+            self.log_line(&format!("[info] {detail}；selection_id={selected}"));
+            return;
+        }
+        self.settings.device.selection_id = selected.clone();
+        self.save_settings();
+        self.log_line(&format!(
+            "[info] {detail}；selection_id 已回写（{previous} -> {selected}）"
+        ));
+    }
+
+    /// 写一行日志：同一个文件、同一份 UI 环（`RollingFile::append` 两件事一起做）。
+    fn log_line(&self, line: &str) {
+        let _ = self.log_file.append(line);
     }
 
     /// 保存设置（失败只记录状态，不 panic）。
@@ -350,6 +422,15 @@ impl HaloController {
             }
         }
     }
+}
+
+/// 日志文件位置：`<data_dir>/settings.json` 旁边的 `logs/halo.log`。
+///
+/// 和 main 启动时那个 `RollingFile` 指向同一个文件是对的：它每次 append 都重新
+/// 打开文件、不维持句柄，天然可以多实例。
+fn log_file_path(store: &SettingsStore) -> PathBuf {
+    let data_dir = store.path().parent().unwrap_or_else(|| Path::new("."));
+    data_dir.join("logs").join("halo.log")
 }
 
 /// 从设置构造播放器线程的配置。
