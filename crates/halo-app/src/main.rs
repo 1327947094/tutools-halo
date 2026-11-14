@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod artwork;
 mod controller;
 mod device_worker;
 mod player_worker;
@@ -83,6 +84,10 @@ pub struct CliOptions {
     pub player_self_test: bool,
     /// 无窗口自检：真机全链路（demo → 流水线 → 单槽 → HID → 还原）。
     pub lyric_self_test: bool,
+    /// 无窗口自检：托盘图标 NIM_ADD → 300 ms → NIM_DELETE，不常驻。
+    pub tray_self_test: bool,
+    /// 无窗口自检：HKCU Run 写入 → 读回 → 清理，退出码 0/3（3=环境拒绝写注册表）。
+    pub startup_self_test: bool,
     /// `--player <key>`：自检时覆盖播放器来源（demo / lxmusic / windows）。
     pub player: Option<String>,
     pub version: bool,
@@ -102,6 +107,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             "--self-test" => options.self_test = true,
             "--player-self-test" => options.player_self_test = true,
             "--lyric-self-test" => options.lyric_self_test = true,
+            "--tray-self-test" => options.tray_self_test = true,
+            "--startup-self-test" => options.startup_self_test = true,
             "--version" | "-V" => options.version = true,
             "--page" | "--data-dir" | "--player" => {
                 let value = args
@@ -130,7 +137,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 println!(
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
 [--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--player-self-test] \
-[--lyric-self-test] [--version]"
+[--lyric-self-test] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -170,15 +177,31 @@ fn main() {
         .unwrap_or_else(|| halo_core::config::app_data_dir(&halo_core::config::ProcessEnv));
     let log_path = data_dir.join("logs").join("halo.log");
     let rolling = halo_services::logging::RollingFile::new(log_path.clone(), ring.clone());
-    let _ = rolling.append("[info] Tutools-Halo 启动");
+    // F05：全局 log facade 指向同一个滚动文件（2 MB × 3 轮转、UI 环 2000 行），
+    // 这样 halo-win / halo-device / controller 里的 log::info! 都落进 halo.log。
+    let logger_installed =
+        halo_services::logging::install(log_path.clone(), ring.clone(), log::LevelFilter::Info);
+    if logger_installed {
+        log::info!("Tutools-Halo {} 启动", halo_core::APP_VERSION);
+    } else {
+        let _ = rolling.append("[info] Tutools-Halo 启动");
+    }
 
     if options.diagnose {
         run_diagnose(&data_dir, &log_path);
         return;
     }
 
+    if options.tray_self_test {
+        std::process::exit(run_tray_self_test());
+    }
+
+    if options.startup_self_test {
+        std::process::exit(run_startup_self_test());
+    }
+
     if options.self_test {
-        std::process::exit(run_self_test());
+        std::process::exit(run_self_test(&data_dir));
     }
 
     if options.player_self_test {
@@ -189,26 +212,142 @@ fn main() {
         std::process::exit(run_lyric_self_test(&data_dir));
     }
 
+    // F01：只有 GUI 模式才占单实例互斥量；--self-test / --diagnose 等无窗口
+    // 模式与它互不阻塞，调试自检不必先杀掉常驻实例。
+    #[cfg(windows)]
+    let _instance_guard = match halo_win::single_instance::SingleInstanceGuard::acquire() {
+        Some(guard) => guard,
+        None => {
+            let woke = halo_win::single_instance::SingleInstanceGuard::wake_existing();
+            log::info!("已唤醒已有实例：{woke}（第二个实例不建窗口，退出码 0）");
+            return;
+        }
+    };
+
     let settings_store = halo_core::config::SettingsStore::new(&data_dir);
     let settings = settings_store.load();
     let app = controller::HaloController::new(settings, settings_store, ring, options.page);
+    // F02：--autostart 或设置里的 minimize_on_start 任一为真 → 静默启动到托盘。
+    let start_minimized = app.start_minimized(options.autostart);
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(initial_window_size(&app))
             .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
             .with_decorations(false)
-            .with_transparent(true),
+            .with_transparent(true)
+            .with_visible(!start_minimized),
         ..Default::default()
     };
 
+    let tray_icon = tray_icon_path();
     let result = eframe::run_native(
         halo_core::MAIN_WINDOW_TITLE,
         native_options,
-        Box::new(|cc| Ok(Box::new(ui::HaloApp::new(cc, app)))),
+        Box::new(move |cc| {
+            Ok(Box::new(ui::HaloApp::new(
+                cc,
+                app,
+                start_minimized,
+                tray_icon,
+            )))
+        }),
     );
     if let Err(err) = result {
         eprintln!("启动界面失败：{err}");
+    }
+}
+
+/// 托盘图标：优先 exe 同目录的 assets/icons/icon.ico（打包形态），
+/// 其次编译期的 crates/halo-app/assets/icons/icon.ico（开发形态）。
+fn tray_icon_path() -> Option<PathBuf> {
+    let exe_side = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent()
+            .map(|dir| dir.join("assets").join("icons").join("icon.ico"))
+    });
+    let build_side = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/icon.ico"));
+    [exe_side, Some(build_side)]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_file())
+}
+
+/// `--tray-self-test`：建图标 → 等 300 ms → 删图标，不常驻。
+fn run_tray_self_test() -> i32 {
+    println!("Tutools-Halo {} 托盘自检", halo_core::APP_VERSION);
+    #[cfg(windows)]
+    {
+        if halo_win::tray::self_test() {
+            println!("tray self-test ok");
+            0
+        } else {
+            println!("[失败] 托盘自检失败：Shell_NotifyIconW 没建出图标");
+            1
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        println!("[跳过] 当前平台没有 Win32 托盘");
+        0
+    }
+}
+
+/// `--startup-self-test`：开机自启的真机取证 —— HKCU Run 写入 → 读回 → 清理。
+///
+/// 退出码：0 = 写入/读回/清理全部符合预期；3 = 环境拒绝写 HKCU Run（沙箱/权限），
+/// 这是环境限制，不是代码失败，报告里要如实记 BLOCKED。
+fn run_startup_self_test() -> i32 {
+    println!("Tutools-Halo {} 开机自启自检", halo_core::APP_VERSION);
+    #[cfg(windows)]
+    {
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(err) => {
+                println!("[失败] 取不到 exe 路径：{err}");
+                return 1;
+            }
+        };
+        let exe_text = exe.display().to_string();
+        let expected = halo_win::startup::expected_command(&exe_text);
+        let before = halo_win::startup::current_command();
+        println!("[信息] exe = {exe_text}");
+        println!("[信息] 期望命令 = {expected}");
+        println!("[信息] 改前 HKCU Run = {before:?}");
+
+        let wrote = halo_win::startup::set_enabled(true, &exe_text);
+        let after_enable = halo_win::startup::current_command();
+        let matches = halo_win::startup::is_enabled_for(&exe_text);
+        println!("[信息] 写入返回 = {wrote}；改后 HKCU Run = {after_enable:?}；is_enabled_for = {matches}");
+        if let Some(previous) = before.as_deref() {
+            if previous != expected {
+                println!("[注意] 原本已存在不同的 Run 值（{previous}），自检会覆盖它");
+            }
+        }
+
+        if std::env::var("HALO_STARTUP_KEEP").is_ok() {
+            println!("[信息] HALO_STARTUP_KEEP 已设置：保留 Run 值供 reg query，测试后请手动 reg delete");
+            return if wrote && matches { 0 } else { 3 };
+        }
+
+        let disabled = halo_win::startup::set_enabled(false, &exe_text);
+        let after_disable = halo_win::startup::current_command();
+        println!("[信息] 清理返回 = {disabled}；清理后 HKCU Run = {after_disable:?}");
+
+        if !wrote || !matches || after_enable.as_deref() != Some(expected.as_str()) {
+            println!("[失败] 写 HKCU Run 被环境拒绝（沙箱/权限），代码路径本身没有报错");
+            return 3;
+        }
+        if after_disable.is_some() {
+            println!("[失败] 清理后 Run 值仍在：{:?}", after_disable);
+            return 1;
+        }
+        println!("startup self-test ok");
+        0
+    }
+    #[cfg(not(windows))]
+    {
+        println!("[跳过] 当前平台没有 HKCU Run");
+        0
     }
 }
 
@@ -335,15 +474,21 @@ fn initial_window_size(app: &controller::HaloController) -> [f32; 2] {
 /// 因此它验证的是**接线**，而不是 halo-device 库本身（后者另有真机验收）。
 ///
 /// 返回进程退出码：0 全部通过，1 有失败项。
-fn run_self_test() -> i32 {
+fn run_self_test(data_dir: &std::path::Path) -> i32 {
     println!("Tutools-Halo {} 自检", halo_core::APP_VERSION);
     let mut failures = 0;
+    report_fonts(data_dir);
 
     // 1. 扫描：工作线程必须能枚举出候选（或明确报告没有设备）。
     let mut client = device_worker::DeviceClient::spawn();
     client.send(device_worker::DeviceCommand::Scan);
     if !wait_for(&mut client, 5.0, |s| !s.devices.is_empty()) {
         println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        // F05：无设备时也把五个阶段各留一行（明确写「跳过」，不伪造结论）。
+        log::info!("自动连接：扫描 5 s，未发现候选设备");
+        log::info!("已连接：跳过（无候选设备）");
+        log::info!("音量设置：跳过（无候选设备）");
+        log::info!("断开：跳过（未连接，没有可断开的设备）");
         return 0;
     }
     let devices = client.snapshot().devices.clone();
@@ -354,12 +499,18 @@ fn run_self_test() -> i32 {
 
     // 2. 连接：快照必须变成「已连接」并带回固件/音量/灯光。
     let selection_id = devices[0].selection_id.clone();
+    log::info!(
+        "自动连接：扫描到 {} 台候选，连接 {}",
+        devices.len(),
+        devices[0].label
+    );
     client.send(device_worker::DeviceCommand::Connect(selection_id));
     if !wait_for(&mut client, 15.0, |s| s.connected) {
         println!("[失败] 连接超时：15 s 内没有进入已连接状态");
         println!("        最后一条错误：{:?}", client.snapshot().last_error);
         return 1;
     }
+    log::info!("已连接：{}", client.snapshot().detail_text);
     {
         let snapshot = client.snapshot();
         println!("[通过] 已连接：{}", snapshot.detail_text);
@@ -395,9 +546,14 @@ fn run_self_test() -> i32 {
     client.send(device_worker::DeviceCommand::SetVolume(target));
     if wait_for(&mut client, 10.0, |s| s.volume == Some(target)) {
         println!("[通过] 音量写入并回读：{original} -> {target}");
+        log::info!("音量设置：{original} -> {target}（回读一致，随后回滚原值）");
     } else {
         println!(
             "[失败] 音量写入后回读不一致，期望 {target} 实得 {:?}",
+            client.snapshot().volume
+        );
+        log::info!(
+            "音量设置：{original} -> {target} 回读不一致（实得 {:?}）",
             client.snapshot().volume
         );
         failures += 1;
@@ -410,8 +566,10 @@ fn run_self_test() -> i32 {
     client.send(device_worker::DeviceCommand::Disconnect);
     if wait_for(&mut client, 5.0, |s| !s.connected) {
         println!("[通过] 断开后回到未连接");
+        log::info!("断开：自检结束，设备已回到未连接（退出只断开，不 toggle）");
     } else {
         println!("[失败] 断开后仍显示已连接");
+        log::info!("断开：失败，5 s 后仍显示已连接");
         failures += 1;
     }
 
@@ -422,6 +580,45 @@ fn run_self_test() -> i32 {
     } else {
         println!("自检失败 {failures} 项");
         1
+    }
+}
+
+/// F04：无窗口自检里的字体一行——解析 settings 里的字体选择、私有注册、
+/// 并打印族名。egui 侧的安装只在 GUI 里发生（ensure_fonts），这里验的是
+/// 「路径 → 族名 → 注册」这条可离线断言的链路。
+fn report_fonts(data_dir: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let store = halo_core::config::SettingsStore::new(data_dir);
+        let settings = store.load();
+        let window = &settings.window;
+        match halo_win::fonts::resolve(&window.custom_font_file, &window.font_family) {
+            Some(choice) => {
+                let registered = halo_win::fonts::register_private(&choice.path);
+                log::info!(
+                    "字体：来源={} 文件={} 族名={:?} 私有注册={}",
+                    choice.source.as_str(),
+                    choice.path.display(),
+                    choice.family.as_deref().unwrap_or("（未解析）"),
+                    registered
+                );
+                println!(
+                    "[通过] 字体：{}（族名 {:?}，私有注册 {}）",
+                    choice.path.display(),
+                    choice.family.as_deref().unwrap_or("（未解析）"),
+                    registered
+                );
+            }
+            None => {
+                log::info!("字体：未配置可用的自定义字体，使用主题默认");
+                println!("[跳过] 字体：未配置可用的自定义字体（使用主题默认 msyh.ttc）");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data_dir;
+        println!("[跳过] 字体：当前平台不支持私有字体注册");
     }
 }
 

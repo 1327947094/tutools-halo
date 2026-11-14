@@ -2,12 +2,13 @@
 //!
 //! 布局与尺寸来自 docs/ui/DESIGN_DIRECTION.md §3；页面只负责内容区，
 //! 外壳（拖动、窗口按钮、导航、设备状态）在这里一次性接好。
+//!
+//! 基础设施接线也在这里：托盘事件轮询（F03）、关闭到托盘 / 启动最小化（F02/F03）、
+//! 自定义字体族（F04）、深色主题（egui 0.29 的 Theme 切换）。
 
 pub mod pages;
 pub mod theme;
 pub mod widgets;
-
-use std::path::PathBuf;
 
 use eframe::egui;
 
@@ -18,29 +19,138 @@ use crate::Page;
 pub struct HaloApp {
     controller: HaloController,
     fonts_loaded: bool,
+    /// 启动最小化：首帧补一次隐藏（ViewportBuilder 的 with_visible 会被 eframe 首帧覆盖）。
+    hide_on_next_frame: bool,
+    #[cfg(windows)]
+    tray: Option<halo_win::tray::Tray>,
 }
 
 impl HaloApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, controller: HaloController) -> Self {
-        theme::install(&cc.egui_ctx);
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        controller: HaloController,
+        start_minimized: bool,
+        tray_icon: Option<std::path::PathBuf>,
+    ) -> Self {
+        let ctx = &cc.egui_ctx;
+        // egui 0.29 的主题偏好：显式跟随深色，避免系统浅色下自绘配色被反色。
+        ctx.set_theme(egui::Theme::Dark);
+        theme::install(ctx);
+        #[cfg(windows)]
+        let tray = halo_win::tray::Tray::spawn(tray_icon.as_deref());
+        #[cfg(not(windows))]
+        {
+            let _ = tray_icon;
+        }
         Self {
             controller,
             fonts_loaded: false,
+            hide_on_next_frame: start_minimized,
+            #[cfg(windows)]
+            tray,
         }
     }
 
     /// 自定义字体只在启动时装载一次（用户换字体需重启，与设置页文案一致）。
+    ///
+    /// F04：优先级 = settings.window.custom_font_file → font_family 命中的系统族 →
+    /// 主题默认（msyh.ttc / simhei.ttf 那条既有链路）。注册结果同时落到
+    /// FontFamily::Proportional 与 FontFamily::Name("halo-display")。
     fn ensure_fonts(&mut self, ctx: &egui::Context) {
         if self.fonts_loaded {
             return;
         }
         self.fonts_loaded = true;
-        let custom = self.controller.settings().window.custom_font_file.clone();
-        if !custom.is_empty() {
-            let path = PathBuf::from(&custom);
-            if let Ok(bytes) = std::fs::read(&path) {
-                theme::install_custom_font(ctx, "custom-font", &bytes);
+
+        #[cfg(windows)]
+        {
+            let (custom_file, family_name) = {
+                let window = &self.controller.settings().window;
+                (window.custom_font_file.clone(), window.font_family.clone())
+            };
+            let Some(choice) = halo_win::fonts::resolve(&custom_file, &family_name) else {
+                log::info!(
+                    "字体：使用主题默认字体（custom_font_file 为空或文件不存在，font_family={family_name} 未命中系统族）"
+                );
+                return;
+            };
+            let bytes = match std::fs::read(&choice.path) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    log::warn!("字体：读取失败 {}：{err}", choice.path.display());
+                    return;
+                }
+            };
+            let registered = halo_win::fonts::register_private(&choice.path);
+            // 先走既有链路（把字节放进 Proportional 首位），保持主题的其余字体不动。
+            theme::install_custom_font(ctx, "custom-font", &bytes);
+            let display = apply_display_family(ctx, &bytes);
+            log::info!(
+                "字体：来源={} 文件={} 族名={:?} 私有注册={} halo-display={}",
+                choice.source.as_str(),
+                choice.path.display(),
+                choice.family.as_deref().unwrap_or("（未解析）"),
+                registered,
+                display
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let custom = self.controller.settings().window.custom_font_file.clone();
+            if !custom.is_empty() {
+                if let Ok(bytes) = std::fs::read(&custom) {
+                    theme::install_custom_font(ctx, "custom-font", &bytes);
+                }
             }
+        }
+    }
+
+    /// F03：每帧 drain 托盘事件。托盘线程只发事件，不碰 controller。
+    #[cfg(windows)]
+    fn poll_tray(&mut self, ctx: &egui::Context) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        let snapshot = self.controller.device();
+        let connected = snapshot.connected;
+        let label = if connected {
+            snapshot.detail_text.clone()
+        } else {
+            "未连接".to_string()
+        };
+        tray.update_state(&label, connected);
+        let events: Vec<halo_win::tray::TrayEvent> = std::iter::from_fn(|| tray.try_recv()).collect();
+        for event in events {
+            match event {
+                halo_win::tray::TrayEvent::ShowWindow => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                halo_win::tray::TrayEvent::ToggleConnection => self.controller.toggle_connection(),
+                halo_win::tray::TrayEvent::Quit => {
+                    // 托盘退出：先断开设备（只发 Disconnect，不 toggle），再关窗口。
+                    self.controller.shutdown();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn poll_tray(&mut self, _ctx: &egui::Context) {}
+
+    /// F03：关闭到托盘。close_to_tray 为真时取消关闭并隐藏窗口；
+    /// 否则走正常退出（离开前只断开设备）。
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            return;
+        }
+        if self.controller.close_to_tray() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            log::info!("关闭到托盘：窗口已隐藏，设备保持连接（托盘「退出」才断开）");
+        } else {
+            self.controller.shutdown();
         }
     }
 }
@@ -51,6 +161,13 @@ impl eframe::App for HaloApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.hide_on_next_frame {
+            self.hide_on_next_frame = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            log::info!("启动最小化：已隐藏主窗口，托盘图标可唤回");
+        }
+        self.handle_close_request(ctx);
+        self.poll_tray(ctx);
         self.ensure_fonts(ctx);
         theme::paint_background(ctx);
 
@@ -96,4 +213,32 @@ impl eframe::App for HaloApp {
                     });
             });
     }
+
+    /// 任何退出路径都会经过这里：设备只断开（不 toggle、不发 HID 写）。
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.controller.shutdown();
+        log::info!("退出：eframe 窗口已关闭");
+    }
+}
+
+/// 把自定义字体字节也装进显示族（halo-display），返回是否装上了。
+///
+/// 主题里的 halo-display 原本指 msyhbd.ttc（标题字重）；这里把用户选的字体插到首位，
+/// 只是「优先用用户的族」，后面的中文回退链保持不变。
+#[cfg(windows)]
+fn apply_display_family(ctx: &egui::Context, bytes: &[u8]) -> bool {
+    let name = "custom-display".to_string();
+    let mut definitions = ctx.fonts(|fonts| fonts.lock().fonts.definitions().clone());
+    definitions
+        .font_data
+        .insert(name.clone(), egui::FontData::from_owned(bytes.to_vec()));
+    let display = egui::FontFamily::Name(theme::DISPLAY_FAMILY.into());
+    let families = &mut definitions.families;
+    families.entry(display).or_default().insert(0, name.clone());
+    families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, name);
+    ctx.set_fonts(definitions);
+    true
 }

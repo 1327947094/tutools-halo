@@ -2,8 +2,9 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use log::{LevelFilter, Log, Metadata, Record};
 use parking_lot::Mutex;
 
 /// 单个日志文件上限。
@@ -104,3 +105,114 @@ impl RollingFile {
         files
     }
 }
+
+/// 全局 logger：把 log facade 的每一行写进同一个滚动文件，并同步进 UI 环。
+///
+/// 行格式沿用既有的 `[info] ...`（main 与 controller 手写的日志同格式），
+/// 所以 UI 日志页与 grep 验收不需要区分来源；不带时间戳是为了不引日期库。
+pub struct HaloLogger {
+    file: RollingFile,
+    level: LevelFilter,
+}
+
+impl HaloLogger {
+    pub fn new(path: PathBuf, ring: Arc<LogRing>, level: LevelFilter) -> Self {
+        Self {
+            file: RollingFile::new(path, ring),
+            level,
+        }
+    }
+
+    /// 按 log 级别写一行；写盘失败不 panic（日志不能反过来弄崩应用）。
+    pub fn write(&self, level: log::Level, args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+        let prefix = match level {
+            log::Level::Error => "[error]",
+            log::Level::Warn => "[warn]",
+            log::Level::Info => "[info]",
+            log::Level::Debug => "[debug]",
+            log::Level::Trace => "[trace]",
+        };
+        self.file.append(&format!("{prefix} {args}"))
+    }
+}
+
+impl Log for HaloLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= self.level
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let _ = self.write(record.level(), *record.args());
+    }
+
+    fn flush(&self) {}
+}
+
+static GLOBAL: OnceLock<HaloLogger> = OnceLock::new();
+
+/// 安装全局日志（进程内只能装一次）。返回 false 表示已经装过。
+///
+/// 必须在创建工作线程与 controller 之前调用，否则早期的 log 行会被丢弃。
+pub fn install(path: PathBuf, ring: Arc<LogRing>, level: LevelFilter) -> bool {
+    let logger = GLOBAL.get_or_init(|| HaloLogger::new(path, ring, level));
+    log::set_max_level(level);
+    log::set_logger(logger).is_ok()
+}
+
+/// 全局日志是否已安装。
+pub fn installed() -> bool {
+    GLOBAL.get().is_some()
+}
+
+#[cfg(test)]
+mod logger_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.subsec_nanos())
+            .unwrap_or(0);
+        // 测试目录必须落在工作区内的 target/ 下：本机沙箱只允许被测进程写工作区，
+        // 写 %TEMP% 会拿到 PermissionDenied（已实测，见 docs/steps/F05-logging.md）。
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-logs")
+            .join(format!("{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn facade_writes_the_same_line_to_file_and_ring() {
+        let dir = temp_dir("facade");
+        let ring = Arc::new(LogRing::default());
+        let logger = HaloLogger::new(dir.join("halo.log"), ring.clone(), LevelFilter::Info);
+        let record = Record::builder()
+            .args(format_args!("测试 42"))
+            .level(log::Level::Info)
+            .target("halo-test")
+            .build();
+        logger.log(&record);
+        let text = std::fs::read_to_string(dir.join("halo.log")).expect("日志文件必须存在");
+        assert_eq!(text.trim(), "[info] 测试 42");
+        assert_eq!(ring.snapshot(), vec!["[info] 测试 42".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn facade_filters_below_the_configured_level() {
+        let dir = temp_dir("level");
+        let ring = Arc::new(LogRing::default());
+        let logger = HaloLogger::new(dir.join("halo.log"), ring.clone(), LevelFilter::Info);
+        let record = Record::builder()
+            .args(format_args!("调试点"))
+            .level(log::Level::Debug)
+            .target("halo-test")
+            .build();
+        logger.log(&record);
+        assert!(ring.snapshot().is_empty(), "debug 行不该进 Info 级别日志");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+

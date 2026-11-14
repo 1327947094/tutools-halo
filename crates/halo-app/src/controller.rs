@@ -65,6 +65,8 @@ pub struct HaloController {
     last_connection: Option<String>,
     /// 上一次已经落盘的设备错误，避免同一条错误每帧重复写日志。
     last_error_seen: Option<String>,
+    /// 退出收尾只做一次：托盘退出与 eframe on_exit 可能先后各触发一遍。
+    shutdown_done: bool,
 }
 
 impl HaloController {
@@ -94,6 +96,7 @@ impl HaloController {
             log_file,
             last_connection: None,
             last_error_seen: None,
+            shutdown_done: false,
         };
         controller.autoconnect();
         controller
@@ -404,6 +407,69 @@ impl HaloController {
     /// 写一行日志：同一个文件、同一份 UI 环（`RollingFile::append` 两件事一起做）。
     fn log_line(&self, line: &str) {
         let _ = self.log_file.append(line);
+    }
+
+    // -----------------------------------------------------------------
+    // 窗口 / 托盘 / 开机自启（F01-F03 的最小接口，设置页 F06 直接调）
+    // -----------------------------------------------------------------
+
+    /// 退出前收尾：设备只断开，播放器线程停表；重复调用无副作用。
+    ///
+    /// 契约：退出路径不得用 toggle 切换设备状态。这里发的
+    /// `DeviceCommand::Disconnect` 在 device_worker 里只做 io.shutdown()，
+    /// 等价于原版「先 pause 再关设备」，且不发任何 HID 写命令。
+    pub fn shutdown(&mut self) {
+        if self.shutdown_done {
+            return;
+        }
+        self.shutdown_done = true;
+        self.device.send(DeviceCommand::Disconnect);
+        // 播放器线程只停表，不写 HID；Drop 里还会再兜底发一次 Shutdown。
+        self.player.send(crate::player_worker::PlayerCommand::Shutdown);
+        self.log_line("[info] 退出：已断开设备（只断开，不发切换命令）");
+    }
+
+    /// 「关闭到托盘」是否开启。
+    pub fn close_to_tray(&self) -> bool {
+        self.settings.window.close_to_tray
+    }
+
+    /// 启动时是否直接最小化：`--autostart` 与 minimize_on_start 任一为真。
+    pub fn start_minimized(&self, autostart: bool) -> bool {
+        autostart || self.settings.minimize_on_start
+    }
+
+    /// 开机自启开关：先写 HKCU Run，成功后再落盘 start_with_windows。
+    ///
+    /// 注册表失败时不改设置、不留半截状态，把错误交给调用方显示。
+    /// F06 设置页接线后调用（本轮只有 halo-win 单测与界面静态开关）。
+    #[allow(dead_code)]
+    pub fn set_start_with_windows(&mut self, enabled: bool) -> Result<(), String> {
+        let exe = std::env::current_exe()
+            .map_err(|err| format!("取当前程序路径失败：{err}"))?
+            .to_string_lossy()
+            .to_string();
+        #[cfg(windows)]
+        {
+            if !halo_win::startup::set_enabled(enabled, &exe) {
+                return Err("写 HKCU Run 失败（注册表拒绝访问？）".to_string());
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &exe;
+            return Err("当前平台没有注册表自启".to_string());
+        }
+        self.settings.start_with_windows = enabled;
+        self.save_settings();
+        if enabled {
+            self.log_line(&format!(
+                "[info] 开机自启：已写入 HKCU Run（\"{exe}\" --autostart）"
+            ));
+        } else {
+            self.log_line("[info] 开机自启：已删除 HKCU Run 项");
+        }
+        Ok(())
     }
 
     /// 保存设置（失败只记录状态，不 panic）。
