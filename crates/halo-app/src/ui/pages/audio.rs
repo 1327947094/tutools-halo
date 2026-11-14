@@ -1,86 +1,184 @@
-//! 音效与音量页：音效模式（音乐/游戏/电影）+ 音量 0..16。
+//! 音效与音量页：设备音量 0–16 与三种音效模式。
 //!
-//! 数值全部来自设备快照，不再是写死的 8；改动后由设备工作线程
-//! 写命令 + 回读确认，回读结果再回到这里（计划 M2 验收）。
+//! 设备安静/活动是设备本体的状态，与系统音量无关；夜间验收期间音量必须保持 0。
 
 use eframe::egui;
 
+use halo_core::protocol::constants::{model, SoundMode};
+
 use crate::controller::HaloController;
 use crate::ui::pages::page_title;
-use crate::ui::theme::colors;
-use crate::ui::widgets;
-use halo_core::protocol::constants::{SoundMode, VOLUME_MAX};
+use crate::ui::theme::{self, colors};
+use crate::ui::widgets::{self, Chip};
 
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
-    page_title(ui, "音效与音量", "音效模式 • 音量");
+    page_title(ui, "音效与音量", "音量与音效由音响本体执行，与系统音量无关");
 
     let connected = controller.device().connected;
-    let current_mode = controller.device().sound_mode;
-    let current_volume = controller.device().volume.unwrap_or(0);
-    let firmware = controller.device().firmware.clone();
+    let volume = controller.device().volume;
+    let mode = controller.device().sound_mode;
 
-    widgets::glass_card(ui, false, |ui| {
-        widgets::card_title(ui, "音效模式", Some((state_label(connected), connected)));
-        ui.add_space(8.0);
+    let gap = theme::PAGE_SPACING;
+    let left = (ui.available_width() - gap) * 7.0 / 12.0;
+    let right = (ui.available_width() - gap) - left;
+
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(left, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| volume_card(ui, controller, connected, volume),
+        );
+        ui.add_space(gap);
+        ui.allocate_ui_with_layout(
+            egui::vec2(right, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| mode_card(ui, controller, connected, mode),
+        );
+    });
+
+    ui.add_space(theme::PAGE_SPACING);
+    info_card(ui, controller);
+}
+
+fn volume_card(
+    ui: &mut egui::Ui,
+    controller: &mut HaloController,
+    connected: bool,
+    volume: Option<u8>,
+) {
+    widgets::panel(ui, |ui| {
+        let chip = if connected {
+            ("已连接", Chip::Online)
+        } else {
+            ("设备离线", Chip::Offline)
+        };
+        widgets::card_header(ui, "音量", Some(chip));
+        ui.add_space(theme::space::L);
+
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(
+                    volume
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "—".to_string()),
+                )
+                .font(theme::number(56.0))
+                .color(if connected { colors::TEXT } else { colors::MUTED }),
+            );
+            ui.label(
+                egui::RichText::new("/ 16")
+                    .font(theme::number(13.0))
+                    .color(colors::MUTED),
+            );
+        });
+        ui.add_space(theme::space::S);
+
+        let mut level = volume.map(|value| value as i64).unwrap_or(0);
+        let changed = ui
+            .add_enabled_ui(connected, |ui| {
+                widgets::slider(ui, &mut level, 0..=16, ui.available_width())
+            })
+            .inner;
+        if changed {
+            controller.set_volume(level.clamp(0, 16) as u8);
+        }
+
+        ui.add_space(theme::space::M);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(connected, |ui| {
-                for mode in [SoundMode::Music, SoundMode::Game, SoundMode::Movie] {
-                    let label = if current_mode == Some(mode) {
-                        format!("● {}", mode.label())
+                for preset in [0i64, 4, 8, 12, 16] {
+                    let label = if Some(preset as u8) == volume {
+                        format!("· {preset}")
                     } else {
-                        mode.label().to_string()
+                        preset.to_string()
                     };
-                    if widgets::button(ui, &label) {
-                        controller.set_sound_mode(mode);
+                    if widgets::small_button(ui, &label) {
+                        controller.set_volume(preset as u8);
                     }
                 }
             });
         });
-        if let Some(mode) = current_mode {
-            ui.add_space(6.0);
+
+        ui.add_space(theme::space::M);
+        if volume == Some(0) && connected {
             ui.label(
-                egui::RichText::new(format!("当前：{}", mode.label()))
+                egui::RichText::new("静音（0）—— 夜间与设备测试期间保持此值")
                     .size(12.0)
-                    .color(colors::MUTED),
+                    .color(colors::SUCCESS),
             );
-        }
-    });
-
-    ui.add_space(16.0);
-
-    widgets::glass_card(ui, false, |ui| {
-        widgets::card_title(ui, "音量", None);
-        ui.add_space(8.0);
-        let mut volume = current_volume as i64;
-        let width = ui.available_width().min(420.0);
-        let changed = ui
-            .add_enabled_ui(connected, |ui| {
-                widgets::slider(ui, &mut volume, 0..=VOLUME_MAX as i64, width)
-            })
-            .inner;
-        if changed {
-            controller.set_volume(volume.clamp(0, VOLUME_MAX as i64) as u8);
-        }
-        ui.label(
-            egui::RichText::new(format!("{volume} / {VOLUME_MAX}"))
-                .size(12.0)
-                .color(colors::MUTED),
-        );
-        if let Some(version) = firmware {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(format!("固件版本 {version}"))
-                    .size(11.0)
-                    .color(colors::MUTED),
-            );
+        } else {
+            widgets::muted(ui, "写入后立即生效；设备测试前请置 0 并保持。");
         }
     });
 }
 
-fn state_label(connected: bool) -> &'static str {
-    if connected {
-        "已连接"
-    } else {
-        "未连接"
+fn mode_card(
+    ui: &mut egui::Ui,
+    controller: &mut HaloController,
+    connected: bool,
+    mode: Option<SoundMode>,
+) {
+    widgets::panel(ui, |ui| {
+        widgets::card_header(ui, "音效模式", None);
+        ui.add_space(theme::space::M);
+        ui.add_enabled_ui(connected, |ui| {
+            for option in [SoundMode::Music, SoundMode::Game, SoundMode::Movie] {
+                if widgets::selectable_tile(ui, option.label(), mode_hint(option), mode == Some(option))
+                {
+                    controller.set_sound_mode(option);
+                }
+                ui.add_space(theme::space::S);
+            }
+        });
+        if !connected {
+            ui.add_space(theme::space::S);
+            widgets::muted(ui, "连接音响后可切换");
+        }
+    });
+}
+
+fn info_card(ui: &mut egui::Ui, controller: &mut HaloController) {
+    let connected = controller.device().connected;
+    let device = controller.device().clone();
+    widgets::panel(ui, |ui| {
+        let chip = if connected {
+            ("在线", Chip::Online)
+        } else {
+            ("离线", Chip::Offline)
+        };
+        widgets::card_header(ui, "设备信息", Some(chip));
+        ui.add_space(theme::space::S);
+        let model_name = device
+            .product_id
+            .and_then(model::display_name)
+            .unwrap_or("—");
+        widgets::key_value_row(ui, "型号", model_name);
+        widgets::key_value_row(
+            ui,
+            "序列号",
+            device.selected.as_deref().unwrap_or("—"),
+        );
+        widgets::key_value_row(ui, "固件", device.firmware.as_deref().unwrap_or("—"));
+        let lighting = device
+            .lighting
+            .as_ref()
+            .map(|state| {
+                format!(
+                    "array {} · 当前效果 {} · {} 组",
+                    state.array_index,
+                    state.current_effect,
+                    state.effects.len()
+                )
+            })
+            .unwrap_or_else(|| "未读取".to_string());
+        widgets::key_value_row(ui, "灯光", &lighting);
+    });
+}
+
+fn mode_hint(mode: SoundMode) -> &'static str {
+    match mode {
+        SoundMode::Music => "人声与低频更靠前",
+        SoundMode::Game => "定位清晰，脚步声更明显",
+        SoundMode::Movie => "对白抬升，环境声铺开",
     }
 }

@@ -1,38 +1,42 @@
-//! 概览页：播放器卡 + 设备卡 + 歌词预览 + 进度条。
+//! 概览页：3 秒内回答「设备在不在、在放什么、灯是什么状态」。
+//!
+//! 布局（设计方向 §4）：中左 7/12 播放器卡 + 中右 5/12 设备卡，下通栏两行歌词预览。
+//! 卡片内容由 widgets::panel 强制纵向布局，这是 B3 的修复点。
 
 use eframe::egui;
 
 use crate::controller::HaloController;
 use crate::ui::pages::page_title;
-use crate::ui::theme::colors;
-use crate::ui::widgets;
+use crate::ui::theme::{self, colors};
+use crate::ui::widgets::{self, Chip};
 
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
-    page_title(ui, "概览", "播放器 • 设备 • 歌词");
+    page_title(ui, "概览", "设备 · 播放器 · 歌词");
 
     let available = ui.available_width();
-    let gap = 16.0;
-    let device_width = (available - gap) * 5.0 / 12.0;
-    let player_width = (available - gap) * 7.0 / 12.0;
+    let gap = theme::PAGE_SPACING;
+    let left = (available - gap) * 7.0 / 12.0;
+    let right = (available - gap) - left;
 
     ui.horizontal_top(|ui| {
-        ui.allocate_ui(egui::vec2(player_width, 0.0), |ui| {
-            player_card(ui, controller);
-            ui.add_space(16.0);
-            lyrics_preview_card(ui, controller);
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(left, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| player_panel(ui, controller),
+        );
         ui.add_space(gap);
-        ui.allocate_ui(egui::vec2(device_width, 0.0), |ui| {
-            device_card(ui, controller);
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(right, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| device_panel(ui, controller),
+        );
     });
+
+    ui.add_space(theme::PAGE_SPACING);
+    lyrics_panel(ui, controller);
 }
 
-/// 播放器卡：标题/歌手/进度/封面位 + 三个真按钮。
-///
-/// 快照来自播放器线程（100 ms 一次），进度条在两次采样之间用「快照落地时刻」外推，
-/// 否则播放中会看到进度每 100 ms 跳一下。
-fn player_card(ui: &mut egui::Ui, controller: &mut HaloController) {
+fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
     let view = controller.player().clone();
     let elapsed_ms = controller.player_view_at().elapsed().as_millis() as i64;
     let position = if view.playing && view.duration_ms > 0 {
@@ -40,67 +44,99 @@ fn player_card(ui: &mut egui::Ui, controller: &mut HaloController) {
     } else {
         view.position_ms
     };
+    let has_track = view.has_track();
 
-    widgets::glass_card(ui, false, |ui| {
-        widgets::card_title(ui, "正在播放", Some((&view.player_label, view.playing)));
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            // 封面位：本轮只画品牌字标（封面管线在后续里程碑）。
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 120.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(rect, egui::Rounding::same(14.0), colors::PANEL_ALT);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "♪",
-                egui::FontId::proportional(42.0),
-                colors::PURPLE,
-            );
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(view.display_title())
-                        .size(20.0)
-                        .color(colors::TEXT)
-                        .strong(),
-                );
-                let artist = if view.artist.is_empty() {
-                    "—".to_string()
-                } else {
-                    view.artist.clone()
-                };
-                ui.label(egui::RichText::new(artist).size(13.0).color(colors::SOFT));
-                if !view.album.is_empty() {
-                    ui.label(
-                        egui::RichText::new(view.album.clone())
-                            .size(11.0)
-                            .color(colors::MUTED),
+    widgets::panel(ui, |ui| {
+        let chip = if view.playing {
+            ("播放中", Chip::Online)
+        } else if has_track {
+            ("已暂停", Chip::Accent)
+        } else {
+            ("未连接播放器", Chip::Offline)
+        };
+        widgets::card_header(ui, "正在播放", Some(chip));
+        ui.add_space(theme::space::L);
+
+        if has_track {
+            ui.horizontal_top(|ui| {
+                cover(ui, 132.0);
+                ui.add_space(theme::space::L);
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(view.display_title())
+                                .font(theme::display(22.0))
+                                .color(colors::TEXT),
+                        )
+                        .truncate(),
                     );
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} · {}",
-                        status_label(view.status),
-                        controller.status()
-                    ))
-                    .size(12.0)
+                    ui.add_space(theme::space::XS);
+                    let artist = if view.artist.is_empty() {
+                        "未知艺术家".to_string()
+                    } else {
+                        view.artist.clone()
+                    };
+                    ui.label(egui::RichText::new(artist).size(14.0).color(colors::SOFT));
+                    if !view.album.is_empty() {
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(view.album.clone())
+                                    .size(12.0)
+                                    .color(colors::MUTED),
+                            )
+                            .truncate(),
+                        );
+                    }
+                    ui.add_space(theme::space::S);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · {}",
+                            status_label(view.status),
+                            if controller.device().connected {
+                                "歌词同步中"
+                            } else {
+                                "设备未连接"
+                            }
+                        ))
+                        .size(12.0)
+                        .color(colors::MUTED),
+                    );
+                });
+            });
+        } else {
+            widgets::empty_state(
+                ui,
+                "未检测到播放器",
+                "到「歌词」页切换来源，或先播放一首歌",
+            );
+        }
+
+        ui.add_space(theme::space::L);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format_time(position))
+                    .font(theme::number(12.0))
                     .color(colors::MUTED),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format_time(view.duration_ms))
+                        .font(theme::number(12.0))
+                        .color(colors::MUTED),
                 );
             });
         });
-
-        ui.add_space(14.0);
-        // 进度条可点击/拖拽跳转（走适配器的 seek，不是伪造位置）。
-        if let Some(target) = progress_bar(ui, position, view.duration_ms) {
+        if let Some(target) = widgets::media_progress(ui, position, view.duration_ms) {
             controller.player_seek(target);
         }
-        ui.add_space(10.0);
+        ui.add_space(theme::space::M);
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(view.has_track(), |ui| {
+            ui.add_enabled_ui(has_track, |ui| {
                 if widgets::button(ui, "上一首") {
                     controller.player_previous();
                 }
-                if widgets::button(ui, if view.playing { "暂停" } else { "播放" }) {
+                if widgets::primary_button(ui, if view.playing { "暂停" } else { "播放" }) {
                     controller.player_play_pause();
                 }
                 if widgets::button(ui, "下一首") {
@@ -108,161 +144,117 @@ fn player_card(ui: &mut egui::Ui, controller: &mut HaloController) {
                 }
             });
         });
-        if let Some(error) = &view.error {
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(error.clone())
-                    .size(11.0)
-                    .color(colors::WARNING),
-            );
+        if let Some(error) = view.error.as_deref() {
+            ui.add_space(theme::space::M);
+            widgets::inline_error(ui, error);
         }
     });
 }
 
-fn status_label(status: halo_players::PlaybackStatus) -> &'static str {
-    if status.is_playing() {
-        "播放中"
-    } else {
-        match status {
-            halo_players::PlaybackStatus::Paused => "已暂停",
-            halo_players::PlaybackStatus::Stopped => "已停止",
-            halo_players::PlaybackStatus::Unavailable => "未检测到播放器",
-            halo_players::PlaybackStatus::Playing => "播放中",
-        }
-    }
-}
-
-/// 进度条：6 px 轨道 + 青色填充 + 左右时间文本。
-///
-/// 返回点击/拖拽落点对应的目标毫秒数（调用方决定要不要 seek）。
-fn progress_bar(ui: &mut egui::Ui, position_ms: i64, duration_ms: i64) -> Option<u64> {
-    let ratio = if duration_ms > 0 {
-        (position_ms as f32 / duration_ms as f32).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let width = ui.available_width().max(60.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::click_and_drag());
-    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 6.0));
-    ui.painter().rect_filled(
-        track,
-        egui::Rounding::same(3.0),
-        egui::Color32::from_rgb(0x20, 0x36, 0x53),
+/// 封面位：真实封面管线（F07）接入前先画品牌占位块。
+fn cover(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS + 2.0),
+        colors::RAISED,
     );
-    if ratio > 0.0 {
-        let filled = egui::Rect::from_min_size(
-            track.min,
-            egui::vec2(track.width() * ratio, track.height()),
-        );
-        ui.painter()
-            .rect_filled(filled, egui::Rounding::same(3.0), colors::CYAN);
-    }
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format_time(position_ms))
-                .size(11.0)
-                .color(colors::MUTED),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format_time(duration_ms))
-                    .size(11.0)
-                    .color(colors::MUTED),
-            );
-        });
-    });
-
-    if duration_ms > 0 && (response.clicked() || response.dragged()) {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let ratio = ((pointer.x - track.min.x) / track.width()).clamp(0.0, 1.0);
-            return Some((ratio as f64 * duration_ms as f64) as u64);
-        }
-    }
-    None
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS + 2.0),
+        theme::hairline(),
+    );
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "♪",
+        theme::display(34.0),
+        colors::MUTED,
+    );
 }
 
-fn format_time(milliseconds: i64) -> String {
-    let seconds = (milliseconds.max(0)) / 1000;
-    format!("{:02}:{:02}", seconds / 60, seconds % 60)
-}
-
-fn lyrics_preview_card(ui: &mut egui::Ui, controller: &mut HaloController) {
-    let view = controller.player().clone();
-    let sent = controller.device().lyric_text.clone();
-    widgets::glass_card(ui, false, |ui| {
-        widgets::card_title(ui, "歌词预览", None);
-        ui.add_space(10.0);
-        let current = if view.current_text.is_empty() {
-            "等待歌词…".to_string()
-        } else {
-            view.current_text.clone()
-        };
-        ui.label(
-            egui::RichText::new(current)
-                .size(22.0)
-                .color(colors::TEXT)
-                .strong(),
-        );
-        let next = if view.next_text.is_empty() {
-            "（没有下一行）".to_string()
-        } else {
-            view.next_text.clone()
-        };
-        ui.label(
-            egui::RichText::new(format!("下一行  {next}"))
-                .size(13.0)
-                .color(colors::MUTED),
-        );
-        ui.add_space(8.0);
-        // 「设备侧确认」：这一行来自设备线程回传，证明写真的落地了，而不只是算出来。
-        match sent {
-            Some(text) => ui.label(
-                egui::RichText::new(format!("已下发到设备：{text}"))
-                    .size(11.0)
-                    .color(colors::GREEN),
-            ),
-            None => ui.label(
-                egui::RichText::new("尚未下发到设备")
-                    .size(11.0)
-                    .color(colors::MUTED),
-            ),
-        };
-    });
-}
-
-/// 设备卡：控件树与文案严格按计划 §1.5 还原。
-fn device_card(ui: &mut egui::Ui, controller: &mut HaloController) {
+fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
     let connected = controller.device().connected;
-    let status_text = controller.device().status_text.clone();
-    let detail_text = controller.device().detail_text.clone();
+    let detail = controller.device().detail_text.clone();
     let devices = controller.device().devices.clone();
     let selected = controller.device().selected.clone();
-    let product_id = controller.device().product_id;
     let firmware = controller.device().firmware.clone();
+    let volume = controller.device().volume;
+    let mode = controller.device().sound_mode;
+    let error = controller.device().last_error.clone();
+    let playing = controller.player().playing;
 
-    widgets::glass_card(ui, true, |ui| {
-        widgets::card_title(ui, "Halo PixelBar", Some((&status_text, connected)));
-        ui.add_space(6.0);
-        widgets::pixel_bar_preview(ui, 170.0, connected);
-        ui.add_space(10.0);
+    widgets::panel(ui, |ui| {
+        let chip = if connected {
+            ("已连接", Chip::Online)
+        } else {
+            ("设备离线", Chip::Offline)
+        };
+        widgets::card_header(ui, "Halo PixelBar", Some(chip));
+        ui.add_space(theme::space::L);
 
-        // 下拉框：条目文本 = display_label，data = selection_id（计划 §1.5 第 3 行）。
+        widgets::led_strip(ui, 104.0, connected, playing);
+        ui.add_space(theme::space::L);
+
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width() * 0.5, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::section_label(ui, "音量");
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                volume.map(|value| value.to_string()).unwrap_or_else(|| "—".to_string()),
+                            )
+                            .font(theme::number(30.0))
+                            .color(if connected { colors::TEXT } else { colors::MUTED }),
+                        );
+                        ui.label(
+                            egui::RichText::new("/ 16")
+                                .font(theme::number(12.0))
+                                .color(colors::MUTED),
+                        );
+                    });
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    widgets::section_label(ui, "音效模式");
+                    ui.label(
+                        egui::RichText::new(mode.map(|mode| mode.label()).unwrap_or("—"))
+                            .size(16.0)
+                            .color(if connected { colors::SOFT } else { colors::MUTED }),
+                    );
+                },
+            );
+        });
+
+        ui.add_space(theme::space::S);
+        widgets::separator(ui);
+        widgets::key_value_row(ui, "固件", firmware.as_deref().unwrap_or("—"));
+        ui.add_space(2.0);
+        widgets::muted(ui, detail.as_str());
+
+        // 设备选择：条目文本 = 型号 + 序列号，selection_id 才是身份。
+        ui.add_space(theme::space::M);
         let current = selected
             .as_deref()
             .and_then(|id| devices.iter().find(|entry| entry.selection_id == id))
             .map(|entry| entry.label.clone())
             .unwrap_or_else(|| {
-                if connected {
-                    detail_text.clone()
+                if devices.is_empty() {
+                    "尚未扫描到音响".to_string()
                 } else {
-                    "扫描并选择音响".to_string()
+                    "选择音响".to_string()
                 }
             });
         egui::ComboBox::from_id_salt("device-combo")
             .selected_text(egui::RichText::new(current).size(13.0).color(colors::SOFT))
-            .width(ui.available_width().min(260.0))
+            .width(ui.available_width())
             .show_ui(ui, |ui| {
                 for entry in &devices {
                     let picked = selected.as_deref() == Some(entry.selection_id.as_str());
@@ -272,43 +264,20 @@ fn device_card(ui: &mut egui::Ui, controller: &mut HaloController) {
                 }
                 if devices.is_empty() {
                     ui.label(
-                        egui::RichText::new("尚未扫描到音响")
+                        egui::RichText::new("没有发现 Halo HID 接口")
                             .size(12.0)
                             .color(colors::MUTED),
                     );
                 }
             });
 
-        ui.add_space(6.0);
-        // 第一行：VID / PID 取设备回来的值，没有才回落到设置（计划 §1.5）。
-        let vid = halo_core::protocol::constants::EDIFIER_VID;
-        let pid = product_id.unwrap_or(halo_core::protocol::constants::model::PIXELBAR_PRO);
-        ui.label(
-            egui::RichText::new(format!("VID {vid:04X} · PID {pid:04X}"))
-                .size(12.0)
-                .color(colors::SOFT),
-        );
-        ui.label(
-            egui::RichText::new(detail_text)
-                .size(12.0)
-                .color(colors::SOFT),
-        );
-        if let Some(version) = firmware {
-            ui.label(
-                egui::RichText::new(format!("固件 {version}"))
-                    .size(11.0)
-                    .color(colors::MUTED),
-            );
-        }
-
-        ui.add_space(10.0);
+        ui.add_space(theme::space::M);
         ui.horizontal(|ui| {
-            let clicked = if connected {
-                widgets::danger_button(ui, "断开设备")
-            } else {
-                widgets::primary_button(ui, "连接设备")
-            };
-            if clicked {
+            if connected {
+                if widgets::danger_button(ui, "断开设备") {
+                    controller.toggle_connection();
+                }
+            } else if widgets::primary_button(ui, "连接设备") {
                 controller.toggle_connection();
             }
             if widgets::button(ui, "扫描") {
@@ -319,24 +288,84 @@ fn device_card(ui: &mut egui::Ui, controller: &mut HaloController) {
             }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(theme::space::M);
+        widgets::separator(ui);
         ui.horizontal(|ui| {
-            widgets::section(ui, "同步控制");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut enabled = controller.settings().lyrics.sync_enabled;
-                if widgets::checkbox(ui, &mut enabled, "启用") {
-                    controller.set_sync_enabled(enabled);
-                }
-            });
+            let mut enabled = controller.settings().lyrics.sync_enabled;
+            if widgets::checkbox(ui, &mut enabled, "歌词同步控制") {
+                controller.set_sync_enabled(enabled);
+            }
         });
 
-        if let Some(error) = controller.device().last_error.clone() {
-            ui.add_space(6.0);
+        if let Some(error) = error {
+            ui.add_space(theme::space::S);
+            widgets::inline_error(ui, &error);
+        }
+    });
+}
+
+fn lyrics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
+    let view = controller.player().clone();
+    let sent = controller.device().lyric_text.clone();
+
+    widgets::panel(ui, |ui| {
+        let chip = if sent.is_some() {
+            ("已下发到设备", Chip::Online)
+        } else {
+            ("尚未下发", Chip::Offline)
+        };
+        widgets::card_header(ui, "歌词预览", Some(chip));
+        ui.add_space(theme::space::M);
+
+        let current = if view.current_text.is_empty() {
+            "等待歌词…".to_string()
+        } else {
+            view.current_text.clone()
+        };
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(current)
+                    .font(theme::display(20.0))
+                    .color(colors::TEXT),
+            )
+            .truncate(),
+        );
+        ui.add_space(theme::space::XS);
+        let next = if view.next_text.is_empty() {
+            "（没有下一行）".to_string()
+        } else {
+            view.next_text.clone()
+        };
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("下一行  {next}"))
+                    .size(13.0)
+                    .color(colors::MUTED),
+            )
+            .truncate(),
+        );
+
+        if let Some(text) = sent {
+            ui.add_space(theme::space::S);
             ui.label(
-                egui::RichText::new(error)
-                    .size(11.0)
-                    .color(colors::WARNING),
+                egui::RichText::new(format!("屏幕当前：{text}"))
+                    .size(12.0)
+                    .color(colors::SUCCESS),
             );
         }
     });
+}
+
+fn status_label(status: halo_players::PlaybackStatus) -> &'static str {
+    match status {
+        halo_players::PlaybackStatus::Playing => "播放中",
+        halo_players::PlaybackStatus::Paused => "已暂停",
+        halo_players::PlaybackStatus::Stopped => "已停止",
+        halo_players::PlaybackStatus::Unavailable => "未检测到播放器",
+    }
+}
+
+fn format_time(milliseconds: i64) -> String {
+    let seconds = milliseconds.max(0) / 1000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }

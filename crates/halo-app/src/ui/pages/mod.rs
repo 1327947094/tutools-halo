@@ -10,18 +10,26 @@ pub mod settings;
 
 use eframe::egui;
 
-use crate::ui::theme::colors;
+use crate::ui::theme::{self, colors};
 
-/// 页面标题行（25px/700）。
+/// 页面标题行：展示字 26 + 13 px 副标题。
 pub fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(
-        egui::RichText::new(title)
-            .size(25.0)
-            .color(colors::TEXT)
-            .strong(),
-    );
-    if !subtitle.is_empty() {
-        ui.label(egui::RichText::new(subtitle).size(12.0).color(colors::MUTED));
-    }
-    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .font(theme::display(26.0))
+                    .color(colors::TEXT),
+            );
+            if !subtitle.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(subtitle)
+                        .size(13.0)
+                        .color(colors::SOFT),
+                );
+            }
+        });
+    });
+    ui.add_space(theme::space::XL);
 }

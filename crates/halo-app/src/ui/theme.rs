@@ -1,201 +1,280 @@
-//! 主题：14 色调色板、字体、圆角与间距常量（计划 §2.2、reports/spec_lyrics_ui.md §6）。
+//! 设计 token 与全局样式：Night Console（夜航控制台）。
+//!
+//! 依据 docs/ui/DESIGN_DIRECTION.md §2/§3：近黑石墨底、1px 细线、唯一琥珀行动色，
+//! 30 段 LED 光谱是界面唯一彩色元素（紫蓝渐变与玻璃拟态全部移除）。
+//! 页面里不写颜色/尺寸字面量，一律从这里取，改方向只改这一处。
 
 #![allow(dead_code)]
 
 use eframe::egui;
 
-/// 窗口清屏色（半透明，配合装饰关闭时的圆角遮罩）。
-pub const WINDOW_CLEAR: [f32; 4] = [0.0196, 0.051, 0.1137, 0.0];
+/// 窗口清屏色 = ink #07090D（不透明；无边框窗口自己画圆角）。
+pub const WINDOW_CLEAR: [f32; 4] = [7.0 / 255.0, 9.0 / 255.0, 13.0 / 255.0, 1.0];
 
-pub const TITLEBAR_HEIGHT: f32 = 68.0;
-pub const SIDEBAR_WIDTH: f32 = 208.0;
-pub const PAGE_MARGIN: f32 = 26.0;
+/// 窗口圆角（DWM 直角溢出用自绘遮罩处理）。
+pub const WINDOW_RADIUS: f32 = 12.0;
+
+pub const TITLEBAR_HEIGHT: f32 = 56.0;
+pub const SIDEBAR_WIDTH: f32 = 196.0;
+pub const PAGE_MARGIN: f32 = 28.0;
 pub const PAGE_SPACING: f32 = 16.0;
-pub const CARD_MARGIN: f32 = 20.0;
-pub const CARD_RADIUS: f32 = 18.0;
-pub const SURFACE_RADIUS: f32 = 15.0;
-pub const BUTTON_RADIUS: f32 = 11.0;
-pub const NAV_HEIGHT: f32 = 50.0;
-pub const BUTTON_HEIGHT: f32 = 40.0;
+pub const CARD_MARGIN: f32 = 24.0;
+pub const CARD_RADIUS: f32 = 16.0;
+pub const CONTROL_RADIUS: f32 = 10.0;
+pub const NAV_HEIGHT: f32 = 44.0;
+pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const PRIMARY_HEIGHT: f32 = 36.0;
+pub const ROW_HEIGHT: f32 = 44.0;
+pub const FOCUS_WIDTH: f32 = 2.0;
+pub const CHECKBOX_SIZE: f32 = 16.0;
 
-const fn rgb(hex: u32) -> egui::Color32 {
-    egui::Color32::from_rgb(
-        ((hex >> 16) & 0xFF) as u8,
-        ((hex >> 8) & 0xFF) as u8,
-        (hex & 0xFF) as u8,
-    )
+/// 4 px 基准间距：4 / 8 / 12 / 16 / 24 / 32。
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const S: f32 = 8.0;
+    pub const M: f32 = 12.0;
+    pub const L: f32 = 16.0;
+    pub const XL: f32 = 24.0;
+    pub const XXL: f32 = 32.0;
 }
 
-fn rgba(hex: u32, alpha: u8) -> egui::Color32 {
-    let c = rgb(hex);
-    egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
-}
-
-/// 原版 14 色 COLORS。
 pub mod colors {
-    use super::rgba;
     use eframe::egui::Color32;
 
-    pub const WINDOW: Color32 = Color32::from_rgb(0x05, 0x0D, 0x1D);
-    pub const SIDEBAR: Color32 = Color32::from_rgb(0x07, 0x12, 0x25);
-    pub const PANEL: Color32 = Color32::from_rgb(0x0D, 0x1B, 0x34);
-    pub const PANEL_ALT: Color32 = Color32::from_rgb(0x10, 0x24, 0x42);
-    pub const STROKE: Color32 = Color32::from_rgb(0x28, 0x46, 0x6B);
-    pub const STROKE_BRIGHT: Color32 = Color32::from_rgb(0x3B, 0x78, 0xA5);
-    pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF7, 0xFF);
-    pub const SOFT: Color32 = Color32::from_rgb(0xB9, 0xC7, 0xDB);
-    pub const MUTED: Color32 = Color32::from_rgb(0x7D, 0x91, 0xAE);
-    pub const CYAN: Color32 = Color32::from_rgb(0x31, 0xD8, 0xF3);
-    pub const PURPLE: Color32 = Color32::from_rgb(0x8B, 0x5C, 0xF6);
-    pub const GREEN: Color32 = Color32::from_rgb(0x35, 0xE4, 0xA4);
-    pub const PINK: Color32 = Color32::from_rgb(0xE6, 0x4C, 0x9D);
-    pub const WARNING: Color32 = Color32::from_rgb(0xF3, 0xC9, 0x69);
+    pub const INK: Color32 = Color32::from_rgb(0x07, 0x09, 0x0D);
+    pub const SURFACE: Color32 = Color32::from_rgb(0x0E, 0x12, 0x18);
+    pub const RAISED: Color32 = Color32::from_rgb(0x15, 0x1B, 0x24);
+    pub const RAISED_HOVER: Color32 = Color32::from_rgb(0x1B, 0x23, 0x2E);
+    pub const HAIRLINE: Color32 = Color32::from_rgb(0x23, 0x2B, 0x36);
+    pub const HAIRLINE_STRONG: Color32 = Color32::from_rgb(0x35, 0x40, 0x4E);
+    pub const TEXT: Color32 = Color32::from_rgb(0xED, 0xF2, 0xF8);
+    pub const SOFT: Color32 = Color32::from_rgb(0xA9, 0xB4, 0xC3);
+    // 设计稿为 #6B7686，实测对 ink 仅 4.33:1；抬到 #737E8B 才过 4.5:1 正文对比度门槛。
+    pub const MUTED: Color32 = Color32::from_rgb(0x73, 0x7E, 0x8B);
+    /// 唯一行动色：主按钮、当前页、焦点环。
+    pub const ACCENT: Color32 = Color32::from_rgb(0xF2, 0xA3, 0x3C);
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xFF, 0xB8, 0x5E);
+    pub const ACCENT_DIM: Color32 = Color32::from_rgb(0x5A, 0x3D, 0x18);
+    /// 设备在线、进度、实时值。
+    pub const SIGNAL: Color32 = Color32::from_rgb(0x5A, 0xD1, 0xE6);
+    pub const DANGER: Color32 = Color32::from_rgb(0xE2, 0x60, 0x6E);
+    pub const DANGER_BG: Color32 = Color32::from_rgb(0x2A, 0x16, 0x1A);
+    pub const SUCCESS: Color32 = Color32::from_rgb(0x43, 0xCE, 0x97);
 
-    /// GlassCard 三段渐变（135°）。
-    pub fn glass_stops() -> [Color32; 3] {
-        [
-            rgba(0x152F50, 218),
-            rgba(0x0F2242, 228),
-            rgba(0x1B1449, 210),
-        ]
-    }
+    /// LED 光谱四色：只用于 LED 光谱条与场景预览，不做背景色。
+    pub const LED: [Color32; 4] = [
+        Color32::from_rgb(0x26, 0xE7, 0xE1),
+        Color32::from_rgb(0x34, 0xA9, 0xFF),
+        Color32::from_rgb(0x76, 0x5C, 0xF7),
+        Color32::from_rgb(0xE4, 0x44, 0xD2),
+    ];
 
-    /// AuroraCard：左下青绿 → 右上紫。
-    pub fn aurora_stops() -> [Color32; 3] {
-        [
-            rgba(0x0A445B, 225),
-            rgba(0x0F2345, 235),
-            rgba(0x33145D, 225),
-        ]
-    }
+    pub const TRANSPARENT: Color32 = Color32::TRANSPARENT;
 
-    pub const GLASS_BORDER: Color32 = Color32::from_rgb(0x31, 0x5D, 0x88);
-    pub const AURORA_BORDER: Color32 = Color32::from_rgb(0x42, 0x6D, 0xB1);
-    pub const DANGER_BORDER: Color32 = Color32::from_rgb(0xC8, 0x55, 0x91);
-
-    pub fn danger_bg() -> Color32 {
-        rgba(0x7E2553, 190)
-    }
-
-    pub fn nav_selected_a() -> Color32 {
-        rgba(0x3F42A1, 210)
-    }
-
-    pub fn nav_selected_b() -> Color32 {
-        rgba(0x401F6B, 185)
+    /// 半透明叠加（hover 底色之类），a 为 0..=255。
+    pub fn with_alpha(base: Color32, alpha: u8) -> Color32 {
+        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha)
     }
 }
 
-/// 安装全局样式与字体。
+/// 展示字体族（雅黑 Bold；缺失时回落常规字重，族名始终存在）。
+pub const DISPLAY_FAMILY: &str = "halo-display";
+
+/// 展示字体（页面标题、曲名）。
+pub fn display(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(DISPLAY_FAMILY.into()))
+}
+
+/// 正文字体。
+pub fn body(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Proportional)
+}
+
+/// 等宽数字（时间、音量、固件版本），避免数值跳动。
+pub fn number(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Monospace)
+}
+
+/// 1px 分隔线。
+pub fn hairline() -> egui::Stroke {
+    egui::Stroke::new(1.0_f32, colors::HAIRLINE)
+}
+
+/// 安装字体与全局样式。调用一次（每帧调用会重建字体图集）。
 pub fn install(ctx: &egui::Context) {
+    ctx.set_fonts(build_fonts(None));
+    apply_style(ctx);
+}
+
+fn apply_style(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = colors::INK;
+    visuals.window_fill = colors::SURFACE;
+    visuals.extreme_bg_color = colors::INK;
+    visuals.faint_bg_color = colors::RAISED;
+    visuals.code_bg_color = colors::RAISED;
+    visuals.override_text_color = Some(colors::TEXT);
+    visuals.selection.bg_fill = colors::with_alpha(colors::ACCENT, 90);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, colors::ACCENT);
+    visuals.window_stroke = hairline();
+    visuals.window_rounding = egui::Rounding::same(CARD_RADIUS);
+    visuals.menu_rounding = egui::Rounding::same(CARD_RADIUS);
+    // 方向要求：不使用投影。
+    visuals.popup_shadow = egui::epaint::Shadow::NONE;
+    visuals.window_shadow = egui::epaint::Shadow::NONE;
+    visuals.widgets.noninteractive.bg_fill = colors::SURFACE;
+    visuals.widgets.noninteractive.bg_stroke = hairline();
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.noninteractive.rounding = egui::Rounding::same(CONTROL_RADIUS);
+    visuals.widgets.inactive.bg_fill = colors::RAISED;
+    visuals.widgets.inactive.weak_bg_fill = colors::RAISED;
+    visuals.widgets.inactive.bg_stroke = hairline();
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, colors::SOFT);
+    visuals.widgets.inactive.rounding = egui::Rounding::same(CONTROL_RADIUS);
+    visuals.widgets.hovered.bg_fill = colors::RAISED_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = colors::RAISED_HOVER;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, colors::HAIRLINE_STRONG);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.hovered.rounding = egui::Rounding::same(CONTROL_RADIUS);
+    visuals.widgets.active.bg_fill = colors::RAISED_HOVER;
+    visuals.widgets.active.weak_bg_fill = colors::RAISED_HOVER;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, colors::ACCENT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.active.rounding = egui::Rounding::same(CONTROL_RADIUS);
+    visuals.widgets.open.bg_fill = colors::RAISED;
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, colors::HAIRLINE_STRONG);
+    visuals.widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.open.rounding = egui::Rounding::same(CONTROL_RADIUS);
+    style.visuals = visuals;
+
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.interact_size = egui::vec2(theme_min_interact(), theme_min_interact());
+    style.spacing.indent = 16.0;
+
+    // 字号阶梯：26/22 展示、18 标题、14 正文、12 说明、13/22 等宽。
+    style.text_styles = [
+        (egui::TextStyle::Heading, display(20.0)),
+        (egui::TextStyle::Body, body(14.0)),
+        (egui::TextStyle::Button, body(14.0)),
+        (egui::TextStyle::Small, body(12.0)),
+        (egui::TextStyle::Monospace, number(13.0)),
+    ]
+    .into();
+    ctx.set_style(style);
+}
+
+const fn theme_min_interact() -> f32 {
+    32.0
+}
+
+/// 沙箱/字体缺失时的兜底：始终返回可用的 FontDefinitions。
+fn build_fonts(custom: Option<(&str, Vec<u8>)>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    // 默认字体已含拉丁字母；中文需要系统雅黑，缺失时退回默认（计划 §2.2）。
-    if let Some((name, data)) = load_system_yahei() {
+    let regular = read_first(&[
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        "C:\\Windows\\Fonts\\simhei.ttf",
+    ]);
+    let bold = read_first(&["C:\\Windows\\Fonts\\msyhbd.ttc"]).or_else(|| regular.clone());
+    let mono = read_first(&[
+        "C:\\Windows\\Fonts\\consola.ttf",
+        "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+    ]);
+
+    let regular_name = match regular {
+        Some(bytes) => {
+            fonts
+                .font_data
+                .insert("halo-regular".to_string(), egui::FontData::from_owned(bytes));
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "halo-regular".to_string());
+            "halo-regular".to_string()
+        }
+        None => "Ubuntu-Light".to_string(),
+    };
+    let display_name = match bold {
+        Some(bytes) => {
+            fonts
+                .font_data
+                .insert("halo-bold".to_string(), egui::FontData::from_owned(bytes));
+            "halo-bold".to_string()
+        }
+        None => regular_name.clone(),
+    };
+    fonts.families.insert(
+        egui::FontFamily::Name(DISPLAY_FAMILY.into()),
+        vec![display_name, regular_name.clone()],
+    );
+    if let Some(bytes) = mono {
         fonts
             .font_data
-            .insert(name.clone(), egui::FontData::from_owned(data));
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, name.clone());
+            .insert("halo-mono".to_string(), egui::FontData::from_owned(bytes));
         fonts
             .families
             .entry(egui::FontFamily::Monospace)
             .or_default()
-            .push(name);
+            .insert(0, "halo-mono".to_string());
     }
-    ctx.set_fonts(fonts);
-
-    let mut style = (*ctx.style()).clone();
-    style.visuals = egui::Visuals::dark();
-    style.visuals.panel_fill = colors::WINDOW;
-    style.visuals.window_fill = colors::WINDOW;
-    style.visuals.override_text_color = Some(colors::TEXT);
-    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, colors::STROKE);
-    style.visuals.widgets.inactive.bg_fill = rgba(0x1E365B, 185);
-    style.visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0_f32, colors::STROKE_BRIGHT);
-    style.visuals.widgets.hovered.bg_fill = rgba(0x2B4874, 220);
-    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, colors::STROKE_BRIGHT);
-    style.visuals.widgets.active.bg_fill = colors::PURPLE;
-    style.visuals.selection.bg_fill = colors::PURPLE;
-    style.visuals.window_rounding = egui::Rounding::same(SURFACE_RADIUS);
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.button_padding = egui::vec2(17.0, 8.0);
-    ctx.set_style(style);
+    if let Some((name, bytes)) = custom {
+        fonts
+            .font_data
+            .insert(name.to_string(), egui::FontData::from_owned(bytes));
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, name.to_string());
+    }
+    fonts
 }
 
-fn load_system_yahei() -> Option<(String, Vec<u8>)> {
-    let candidates = [
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\msyhbd.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-    ];
-    for path in candidates {
+fn read_first(paths: &[&str]) -> Option<Vec<u8>> {
+    for path in paths {
         if let Ok(bytes) = std::fs::read(path) {
-            return Some(("Microsoft YaHei UI".to_string(), bytes));
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
         }
     }
     None
 }
 
 /// 注册用户自带字体（进程私有语义在 Win32 侧另做，这里只喂给 egui）。
-pub fn install_custom_font(ctx: &egui::Context, bytes: &[u8]) {
-    let mut fonts = egui::FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("custom".to_string(), egui::FontData::from_owned(bytes.to_vec()));
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "custom".to_string());
-    ctx.set_fonts(fonts);
+pub fn install_custom_font(ctx: &egui::Context, name: &str, bytes: &[u8]) {
+    ctx.set_fonts(build_fonts(Some((name, bytes.to_vec()))));
+    apply_style(ctx);
 }
 
-/// 画窗口背景（圆角遮罩，避免 DWM 直角溢出）。
+/// 画窗口背景：ink 底 + 圆角遮罩 + 1px 外框（无边框窗口的边界定义）。
 pub fn paint_background(ctx: &egui::Context) {
     let screen = ctx.screen_rect();
     let painter = ctx.layer_painter(egui::LayerId::background());
+    let rect = screen.shrink(0.5);
     painter.rect_filled(
-        screen.shrink(0.5),
-        egui::Rounding::same(SURFACE_RADIUS),
-        colors::WINDOW,
+        rect,
+        egui::Rounding::same(WINDOW_RADIUS),
+        colors::INK,
     );
-}
-
-/// 三段线性渐变的网格形状（左→右），用于卡片背景。
-pub fn gradient_mesh(rect: egui::Rect, stops: [egui::Color32; 3]) -> egui::Shape {
-    const STEPS: usize = 24;
-    let mut mesh = egui::Mesh::default();
-    for index in 0..=STEPS {
-        let t = index as f32 / STEPS as f32;
-        let color = stop_color(stops, t);
-        let x = egui::lerp(rect.left()..=rect.right(), t);
-        mesh.colored_vertex(egui::pos2(x, rect.top()), color);
-        mesh.colored_vertex(egui::pos2(x, rect.bottom()), color);
-        if index < STEPS {
-            let base = (index * 2) as u32;
-            mesh.add_triangle(base, base + 1, base + 2);
-            mesh.add_triangle(base + 1, base + 3, base + 2);
-        }
-    }
-    egui::Shape::mesh(mesh)
-}
-
-fn stop_color(stops: [egui::Color32; 3], t: f32) -> egui::Color32 {
-    if t <= 0.58 {
-        stops[0].lerp_to_gamma(stops[1], (t / 0.58).clamp(0.0, 1.0))
-    } else {
-        stops[1].lerp_to_gamma(stops[2], ((t - 0.58) / 0.42).clamp(0.0, 1.0))
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(WINDOW_RADIUS),
+        egui::Stroke::new(1.0_f32, colors::HAIRLINE),
+    );
+    for shape in corner_masks(rect, WINDOW_RADIUS, colors::INK) {
+        painter.add(shape);
     }
 }
 
-/// 四个圆角的遮罩（用窗口底色填充圆角外的区域，得到真正的圆角）。
+/// 圆角遮罩：用窗口底色填掉圆角外的四角（透明窗口下得到真正的圆角）。
 pub fn corner_masks(rect: egui::Rect, radius: f32, fill: egui::Color32) -> Vec<egui::Shape> {
     const SEGMENTS: usize = 6;
-    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let r = radius
+        .min(rect.width() * 0.5)
+        .min(rect.height() * 0.5);
     let corners = [
         (rect.left_top(), 1.0f32, 1.0f32),
         (rect.right_top(), -1.0, 1.0),
@@ -221,4 +300,52 @@ pub fn corner_masks(rect: egui::Rect, radius: f32, fill: egui::Color32) -> Vec<e
         shapes.push(egui::Shape::mesh(mesh));
     }
     shapes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contrast_tokens_stay_in_night_console_range() {
+        // 正文 text/ink ≈ 15:1，soft/ink ≈ 8.5:1，muted/ink ≥ 4.5:1（设计 §2 的硬指标）。
+        for (label, color) in [
+            ("text", colors::TEXT),
+            ("soft", colors::SOFT),
+            ("muted", colors::MUTED),
+            ("accent", colors::ACCENT),
+        ] {
+            let ratio = contrast_ratio(color, colors::INK);
+            assert!(
+                ratio >= 4.5,
+                "{label} 对 ink 的对比度只有 {ratio:.2}:1，低于 4.5"
+            );
+        }
+    }
+
+    #[test]
+    fn spacing_scale_is_4px_based() {
+        for value in [space::XS, space::S, space::M, space::L, space::XL, space::XXL] {
+            assert_eq!(value % 4.0, 0.0);
+        }
+    }
+
+    fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
+        let la = luminance(a);
+        let lb = luminance(b);
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    fn luminance(color: egui::Color32) -> f32 {
+        fn channel(value: u8) -> f32 {
+            let c = value as f32 / 255.0;
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    }
 }

@@ -1,4 +1,8 @@
-//! 自定义控件：标题栏、侧栏、玻璃卡、极光卡、像素条预览与滑动条。
+//! 组件库：Night Console 的全部可复用控件。
+//!
+//! 每个控件都自带默认 / hover / focus-visible / active / disabled 状态；
+//! 颜色与尺寸全部来自 `theme`，页面里不写字面量（设计方向 §5）。
+//! 卡片在 `panel` 内部强制纵向布局 —— 这是 B3（概览卡横向溢出、歌词逐字竖排）的根因修复。
 
 #![allow(dead_code)]
 
@@ -8,424 +12,481 @@ use crate::controller::HaloController;
 use crate::ui::theme::{self, colors};
 use crate::Page;
 
-/// 顶部 68 px 标题栏：拖动、最小化、最大化、关闭。
-pub fn title_bar(ui: &mut egui::Ui, ctx: &egui::Context, status: &str) {
-    let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, egui::Rounding::ZERO, colors::SIDEBAR);
-    ui.horizontal_centered(|ui| {
-        ui.add_space(20.0);
-        ui.label(egui::RichText::new("Tu").size(20.0).color(colors::CYAN));
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Tutools-Halo").size(17.0).color(colors::TEXT));
-        ui.add_space(12.0);
-        ui.label(egui::RichText::new(status).size(12.0).color(colors::MUTED));
-    });
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add_space(8.0);
-        if window_button(ui, "×", true) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if window_button(ui, "□", false) {
-            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-        }
-        if window_button(ui, "—", false) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
-    });
+/// 状态胶囊的语义色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chip {
+    Online,
+    Offline,
+    Accent,
+    Danger,
+}
 
-    let drag = egui::Sense::click_and_drag();
-    let drag_rect = egui::Rect::from_min_size(
-        rect.left_top(),
-        egui::vec2((rect.width() - 160.0).max(1.0), rect.height()),
-    );
-    let response = ui.interact(drag_rect, ui.id().with("titlebar-drag"), drag);
-    if response.drag_started() {
-        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    if response.double_clicked() {
-        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+impl Chip {
+    fn color(self) -> egui::Color32 {
+        match self {
+            Chip::Online => colors::SUCCESS,
+            Chip::Offline => colors::MUTED,
+            Chip::Accent => colors::ACCENT,
+            Chip::Danger => colors::DANGER,
+        }
     }
 }
 
-fn window_button(ui: &mut egui::Ui, label: &str, close: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(46.0, 32.0), egui::Sense::click());
-    let hovered = response.hovered();
-    let bg = if close && hovered {
-        egui::Color32::from_rgb(0xC4, 0x2B, 0x51)
-    } else if hovered {
-        colors::PANEL_ALT
+fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
+    ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(text.to_owned(), font.clone(), colors::TEXT)
+            .size()
+            .x
+    })
+}
+
+fn focus_ring(ui: &egui::Ui, rect: egui::Rect, radius: f32, visible: bool) {
+    if !visible {
+        return;
+    }
+    ui.painter().rect_stroke(
+        rect.expand(2.0),
+        egui::Rounding::same(radius + 2.0),
+        egui::Stroke::new(theme::FOCUS_WIDTH, colors::ACCENT),
+    );
+}
+
+/// 文本宽度测量（页面自定义绘制时用）。
+pub fn measure(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
+    text_width(ui, text, font)
+}
+
+/// 选择项按钮：未选中是幽灵态，选中是琥珀描边 + 琥珀字。
+pub fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let font = theme::body(13.0);
+    let width = text_width(ui, label, &font) + 26.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width.max(52.0), 28.0), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    if response.clicked() {
+        response.request_focus();
+    }
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let painter = ui.painter();
+    let stroke = if selected {
+        egui::Stroke::new(1.0_f32, colors::ACCENT)
     } else {
-        egui::Color32::TRANSPARENT
+        theme::hairline()
     };
-    ui.painter().rect_filled(rect, egui::Rounding::same(8.0), bg);
-    ui.painter().text(
+    let fill = if selected {
+        colors::with_alpha(colors::ACCENT, 18)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(
+            colors::RAISED.r(),
+            colors::RAISED.g(),
+            colors::RAISED.b(),
+            (hover * 255.0) as u8,
+        )
+    };
+    painter.rect_filled(rect, egui::Rounding::same(8.0), fill);
+    painter.rect_stroke(rect, egui::Rounding::same(8.0), stroke);
+    painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(15.0),
-        colors::SOFT,
+        font,
+        if !enabled {
+            colors::MUTED
+        } else if selected {
+            colors::ACCENT
+        } else if hover > 0.5 {
+            colors::TEXT
+        } else {
+            colors::SOFT
+        },
     );
-    response.clicked()
+    focus_ring(ui, rect, 8.0, response.has_focus());
+    response.clicked() && enabled
 }
 
-/// 左侧栏：7 个导航项 + 底部状态。
-pub fn sidebar(ui: &mut egui::Ui, controller: &mut HaloController) {
-    let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, egui::Rounding::ZERO, colors::SIDEBAR);
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
-        ui.add_space(18.0);
-        ui.label(egui::RichText::new("HALO").size(13.0).color(colors::MUTED));
-    });
-    ui.add_space(12.0);
-    let current = controller.page();
-    for page in Page::ALL {
-        if nav_button(ui, page, current == page) {
-            controller.set_page(page);
-        }
+/// 可选卡片：标题 + 一行说明，选中态用 1px 琥珀边 + 左侧 2px 琥珀条。
+pub fn selectable_tile(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: &str,
+    selected: bool,
+) -> bool {
+    selectable_tile_sized(ui, title, description, selected, 64.0)
+}
+
+/// 指定高度的可选卡片（灯光页 3×2 网格用）。
+pub fn selectable_tile_sized(
+    ui: &mut egui::Ui,
+    title: &str,
+    description: &str,
+    selected: bool,
+    height: f32,
+) -> bool {
+    let width = ui.available_width().max(120.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    if response.clicked() {
+        response.request_focus();
     }
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            // 圆点后必须是两个 ASCII 空格（计划 §1.5）。
-            let online = controller.device().connected;
-            let (text, color) = if online {
-                ("●  设备在线", colors::GREEN)
-            } else {
-                ("●  设备离线", colors::MUTED)
-            };
-            ui.label(egui::RichText::new(text).color(color).size(12.0));
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            ui.label(
-                egui::RichText::new(format!("v{}", halo_core::APP_VERSION))
-                    .size(11.0)
-                    .color(colors::MUTED),
-            );
-        });
-    });
-}
-
-fn nav_button(ui: &mut egui::Ui, page: Page, selected: bool) -> bool {
-    let width = (ui.available_width() - 24.0).max(1.0);
-    let (allocated, response) =
-        ui.allocate_exact_size(egui::vec2(width, theme::NAV_HEIGHT), egui::Sense::click());
-    let rect = egui::Rect::from_min_size(
-        allocated.min,
-        egui::vec2((allocated.width() - 12.0).max(1.0), allocated.height() - 6.0),
-    );
-    let hovered = response.hovered();
-    if selected {
-        let shape = theme::gradient_mesh(rect, [colors::nav_selected_a(), colors::nav_selected_b(), colors::nav_selected_b()]);
-        ui.painter().add(egui::Shape::Rect(egui::epaint::RectShape::new(
-            rect,
-            egui::Rounding::same(12.0),
-            colors::nav_selected_b(),
-            egui::Stroke::NONE,
-        )));
-        ui.painter().add(shape);
-        ui.painter().rect_stroke(
-            rect,
-            egui::Rounding::same(12.0),
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2E, 0xB8, 0xEC)),
-        );
-    } else if hovered {
-        ui.painter().rect_filled(
-            rect,
-            egui::Rounding::same(12.0),
-            egui::Color32::from_rgba_unmultiplied(0x15, 0x2F, 0x50, 160),
-        );
-    }
-    let text_color = if selected {
-        colors::TEXT
-    } else {
-        egui::Color32::from_rgb(0xAA, 0xB9, 0xCF)
-    };
-    ui.painter().text(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        page.title(),
-        egui::FontId::proportional(14.0),
-        text_color,
-    );
-    response.clicked()
-}
-
-/// 玻璃卡：三段线性渐变 + 描边 + 18 px 圆角。
-///
-/// 背景用占位形状先压入绘制队列，等内容量出尺寸后再替换，保证渐变在内容之下。
-pub fn glass_card(ui: &mut egui::Ui, aurora: bool, add: impl FnOnce(&mut egui::Ui)) {
-    let placeholder = ui.painter().add(egui::Shape::Noop);
-    let frame = egui::Frame::none().inner_margin(egui::Margin::same(theme::CARD_MARGIN));
-    let response = frame.show(ui, add);
-    let rect = response.response.rect;
-    let (stops, border) = if aurora {
-        (colors::aurora_stops(), colors::AURORA_BORDER)
-    } else {
-        (colors::glass_stops(), colors::GLASS_BORDER)
-    };
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let painter = ui.painter();
-    painter.set(placeholder, theme::gradient_mesh(rect, stops));
-    for mask in theme::corner_masks(rect, theme::CARD_RADIUS, colors::WINDOW) {
-        painter.add(mask);
-    }
+    let fill = if selected {
+        colors::RAISED
+    } else {
+        egui::Color32::from_rgba_unmultiplied(
+            colors::RAISED.r(),
+            colors::RAISED.g(),
+            colors::RAISED.b(),
+            (hover * 255.0) as u8,
+        )
+    };
+    painter.rect_filled(rect, egui::Rounding::same(theme::CONTROL_RADIUS), fill);
     painter.rect_stroke(
         rect,
-        egui::Rounding::same(theme::CARD_RADIUS),
-        egui::Stroke::new(1.0_f32, border),
+        egui::Rounding::same(theme::CONTROL_RADIUS),
+        if selected {
+            egui::Stroke::new(1.0_f32, colors::ACCENT)
+        } else {
+            theme::hairline()
+        },
     );
+    if selected {
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 1.0, rect.top() + 10.0),
+                egui::vec2(2.0, rect.height() - 20.0),
+            ),
+            egui::Rounding::same(1.0),
+            colors::ACCENT,
+        );
+    }
+    painter.text(
+        egui::pos2(rect.left() + 14.0, rect.top() + 16.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        theme::body(14.0),
+        if !enabled {
+            colors::MUTED
+        } else if selected {
+            colors::ACCENT
+        } else {
+            colors::TEXT
+        },
+    );
+    if !description.is_empty() {
+        let clipped = painter.with_clip_rect(rect.shrink(8.0));
+        clipped.text(
+            egui::pos2(rect.left() + 14.0, rect.top() + 36.0),
+            egui::Align2::LEFT_CENTER,
+            description,
+            theme::body(11.5),
+            colors::MUTED,
+        );
+    }
+    focus_ring(ui, rect, theme::CONTROL_RADIUS, response.has_focus());
+    response.clicked() && enabled
 }
 
-/// 标题行：左标题 + 右状态点（对应原版 CardTitle / Green / Muted）。
-pub fn card_title(ui: &mut egui::Ui, title: &str, status: Option<(&str, bool)>) {
+/// 面板：surface 底 + 1px hairline + 16 px 圆角 + 24 px 内边距，内容强制纵向。
+///
+/// 返回面板矩形，方便页面在下面继续排版。
+pub fn panel(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
+    let width = ui.available_width();
+    let frame = egui::Frame::none()
+        .fill(colors::SURFACE)
+        .stroke(theme::hairline())
+        .rounding(egui::Rounding::same(theme::CARD_RADIUS))
+        .inner_margin(egui::Margin::same(theme::CARD_MARGIN));
+    let response = frame.show(ui, |ui| {
+        let content_width = (width - theme::CARD_MARGIN * 2.0).max(1.0);
+        ui.set_width(content_width);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+    });
+    response.response.rect
+}
+
+/// 面板标题行：左标题 + 右状态胶囊。
+pub fn card_header(ui: &mut egui::Ui, title: &str, chip: Option<(&str, Chip)>) {
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(title)
-                .size(17.0)
-                .color(colors::TEXT)
-                .strong(),
+                .font(theme::body(15.0))
+                .color(colors::TEXT),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some((text, online)) = status {
-                let color = if online { colors::GREEN } else { colors::MUTED };
-                ui.label(
-                    egui::RichText::new(format!("●  {text}"))
-                        .color(color)
-                        .size(12.0),
-                );
-            }
-        });
+        if let Some((text, kind)) = chip {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                status_chip(ui, text, kind);
+            });
+        }
     });
 }
 
-/// 分段标题。
-pub fn section(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(14.0)
-            .color(colors::TEXT)
-            .strong(),
+/// 状态胶囊：6 px 圆点 + 12 px 文字。
+pub fn status_chip(ui: &mut egui::Ui, text: &str, kind: Chip) {
+    let font = theme::body(12.0);
+    let width = text_width(ui, text, &font) + 30.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::Rounding::same(12.0), colors::RAISED);
+    painter.rect_stroke(rect, egui::Rounding::same(12.0), theme::hairline());
+    painter.circle_filled(
+        egui::pos2(rect.left() + 12.0, rect.center().y),
+        3.0,
+        kind.color(),
     );
-}
-
-/// 次文字。
-pub fn soft(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(12.0).color(colors::SOFT));
-}
-
-/// 主按钮。
-pub fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(150.0, theme::BUTTON_HEIGHT), egui::Sense::click());
-    let hovered = response.hovered();
-    ui.painter().rect_filled(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        egui::Color32::from_rgb(0x41, 0x6F, 0xF4),
-    );
-    ui.painter().add(theme::gradient_mesh(
-        rect,
-        [
-            egui::Color32::from_rgb(0x6D, 0x5F, 0xF7),
-            egui::Color32::from_rgb(0x41, 0x6F, 0xF4),
-            egui::Color32::from_rgb(0x24, 0xBD, 0xE3),
-        ],
-    ));
-    ui.painter().rect_stroke(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        egui::Stroke::new(
-            1.0_f32,
-            if hovered {
-                egui::Color32::from_rgb(0x9E, 0xE8, 0xFF)
-            } else {
-                egui::Color32::from_rgb(0x70, 0xCF, 0xFF)
-            },
-        ),
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        egui::Color32::WHITE,
-    );
-    response.clicked()
-}
-
-/// 普通按钮。
-pub fn button(ui: &mut egui::Ui, label: &str) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(110.0, theme::BUTTON_HEIGHT), egui::Sense::click());
-    let hovered = response.hovered();
-    ui.painter().rect_filled(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        if hovered {
-            egui::Color32::from_rgba_unmultiplied(43, 72, 116, 220)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(30, 54, 91, 185)
-        },
-    );
-    ui.painter().rect_stroke(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x31, 0x54, 0x78)),
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
+    painter.text(
+        egui::pos2(rect.left() + 21.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
         colors::SOFT,
     );
-    response.clicked()
 }
 
-/// 危险按钮（品红底）。
+/// 分组小标题（12 px muted）。
+pub fn section_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(12.0).color(colors::MUTED));
+}
+
+/// 次文字（13 px soft）。
+pub fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(13.0).color(colors::SOFT));
+}
+
+/// 说明文字（12 px muted，仅非关键信息）。
+pub fn muted(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(12.0).color(colors::MUTED));
+}
+
+/// 1 px 分隔线。
+pub fn separator(ui: &mut egui::Ui) {
+    ui.add_space(theme::space::S);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, egui::Rounding::ZERO, colors::HAIRLINE);
+    ui.add_space(theme::space::S);
+}
+
+/// 幽灵按钮（默认态）：透明底 + hairline 边，hover 抬起。
+pub fn button(ui: &mut egui::Ui, label: &str) -> bool {
+    sized_button(ui, label, 0.0, theme::CONTROL_HEIGHT, Kind::Ghost)
+}
+
+/// 紧凑幽灵按钮（工具条用）。
+pub fn small_button(ui: &mut egui::Ui, label: &str) -> bool {
+    sized_button(ui, label, 0.0, 28.0, Kind::Ghost)
+}
+
+/// 主按钮：琥珀底 + ink 字，全界面唯一行动色。
+pub fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
+    sized_button(ui, label, 0.0, theme::PRIMARY_HEIGHT, Kind::Primary)
+}
+
+/// 危险按钮：透明底 + danger 描边/文字。
 pub fn danger_button(ui: &mut egui::Ui, label: &str) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(130.0, theme::BUTTON_HEIGHT), egui::Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        colors::danger_bg(),
-    );
-    ui.painter().rect_stroke(
-        rect,
-        egui::Rounding::same(theme::BUTTON_RADIUS),
-        egui::Stroke::new(1.0_f32, colors::DANGER_BORDER),
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        colors::TEXT,
-    );
-    response.clicked()
+    sized_button(ui, label, 0.0, theme::CONTROL_HEIGHT, Kind::Danger)
 }
 
-/// PixelBarPreview：30 段 LED 插值 + 梯形底座 + 桌面反光（计划 §1.5 绘制步骤）。
-pub fn pixel_bar_preview(ui: &mut egui::Ui, height: f32, connected: bool) {
-    let width = ui.available_width().max(1.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Ghost,
+    Primary,
+    Danger,
+}
+
+fn sized_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    min_width: f32,
+    height: f32,
+    kind: Kind,
+) -> bool {
+    let font = theme::body(13.5);
+    let width = (text_width(ui, label, &font) + 30.0).max(min_width).max(56.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    if response.clicked() {
+        response.request_focus();
+    }
+    let hover = if enabled {
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12)
+    } else {
+        0.0
+    };
+    let radius = theme::CONTROL_RADIUS;
     let painter = ui.painter();
 
-    // 1. 背景：三色标线性渐变（左上 → 右下）。
-    let mut mesh = egui::Mesh::default();
-    let colors = [
-        egui::Color32::from_rgba_unmultiplied(20, 89, 125, 90),
-        egui::Color32::from_rgba_unmultiplied(40, 33, 100, 50),
-        egui::Color32::from_rgba_unmultiplied(129, 22, 165, 105),
-    ];
-    mesh.colored_vertex(rect.left_top(), colors[0]);
-    mesh.colored_vertex(rect.right_top(), colors[1]);
-    mesh.colored_vertex(rect.right_bottom(), colors[2]);
-    mesh.colored_vertex(rect.left_bottom(), colors[1]);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
-
-    // 2. 灯条外壳。
-    let bar = egui::Rect::from_min_size(
-        egui::pos2(
-            rect.left() + rect.width() * 0.08,
-            rect.top() + rect.height() * 0.34,
-        ),
-        egui::vec2(rect.width() * 0.84, rect.height() * 0.28),
-    );
-    painter.rect_filled(bar, egui::Rounding::same(9.0), egui::Color32::from_rgb(6, 11, 21));
-    painter.rect_stroke(
-        bar,
-        egui::Rounding::same(9.0),
-        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0x43, 0x52, 0x75)),
-    );
-
-    // 3. 30 段 LED。
-    let inner = bar.shrink2(egui::vec2(10.0, 9.0));
-    const LEDS: usize = 30;
-    const GAP: f32 = 3.0;
-    let led_w = ((inner.width() - GAP * (LEDS as f32 - 1.0)) / LEDS as f32).max(0.5);
-    let palette = [
-        egui::Color32::from_rgb(0x26, 0xE7, 0xE1),
-        egui::Color32::from_rgb(0x34, 0xA9, 0xFF),
-        egui::Color32::from_rgb(0x76, 0x5C, 0xF7),
-        egui::Color32::from_rgb(0xE4, 0x44, 0xD2),
-    ];
-    for index in 0..LEDS {
-        let ratio = index as f32 / (LEDS as f32 - 1.0);
-        let seg = ((ratio * 3.0) as usize).min(2);
-        let local = ratio * 3.0 - seg as f32;
-        let color = palette[seg].lerp_to_gamma(palette[seg + 1], local);
-        let x = inner.left() + index as f32 * (led_w + GAP);
-        let led = egui::Rect::from_min_size(
-            egui::pos2(x, inner.top()),
-            egui::vec2(led_w, inner.height()),
-        );
-        let dim = if connected {
-            color
-        } else {
-            color.linear_multiply(0.25)
-        };
-        painter.rect_filled(led, egui::Rounding::same(1.5), dim);
+    match kind {
+        Kind::Primary => {
+            let fill = if !enabled {
+                colors::RAISED
+            } else if hover > 0.0 {
+                colors::ACCENT.lerp_to_gamma(colors::ACCENT_HOVER, hover)
+            } else {
+                colors::ACCENT
+            };
+            painter.rect_filled(rect, egui::Rounding::same(radius), fill);
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                if enabled { colors::INK } else { colors::MUTED },
+            );
+        }
+        Kind::Danger => {
+            let fill = egui::Color32::from_rgba_unmultiplied(
+                colors::DANGER_BG.r(),
+                colors::DANGER_BG.g(),
+                colors::DANGER_BG.b(),
+                (hover * 255.0) as u8,
+            );
+            painter.rect_filled(rect, egui::Rounding::same(radius), fill);
+            painter.rect_stroke(
+                rect,
+                egui::Rounding::same(radius),
+                egui::Stroke::new(1.0_f32, if enabled { colors::DANGER } else { colors::HAIRLINE }),
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                if enabled { colors::DANGER } else { colors::MUTED },
+            );
+        }
+        Kind::Ghost => {
+            let fill = egui::Color32::from_rgba_unmultiplied(
+                colors::RAISED.r(),
+                colors::RAISED.g(),
+                colors::RAISED.b(),
+                (hover * 255.0) as u8,
+            );
+            painter.rect_filled(rect, egui::Rounding::same(radius), fill);
+            painter.rect_stroke(
+                rect,
+                egui::Rounding::same(radius),
+                egui::Stroke::new(
+                    1.0_f32,
+                    if !enabled {
+                        colors::HAIRLINE
+                    } else if hover > 0.5 {
+                        colors::HAIRLINE_STRONG
+                    } else {
+                        colors::HAIRLINE
+                    },
+                ),
+            );
+            let color = if !enabled {
+                colors::MUTED
+            } else if hover > 0.5 {
+                colors::TEXT
+            } else {
+                colors::SOFT
+            };
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, color);
+        }
     }
-
-    // 4. 底座梯形。
-    let cx = rect.center().x;
-    let base_y = bar.bottom();
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(cx - 25.0, base_y),
-            egui::pos2(cx - 10.0, base_y + 24.0),
-            egui::pos2(cx + 10.0, base_y + 24.0),
-            egui::pos2(cx + 25.0, base_y),
-        ],
-        egui::Color32::from_rgb(0x17, 0x24, 0x3A),
-        egui::Stroke::NONE,
-    ));
-
-    // 5. 桌面反光。
-    painter.line_segment(
-        [
-            egui::pos2(bar.left() + 25.0, base_y + 34.0),
-            egui::pos2(bar.right() - 25.0, base_y + 34.0),
-        ],
-        egui::Stroke::new(
-            10.0_f32,
-            egui::Color32::from_rgba_unmultiplied(56, 143, 236, 70),
-        ),
-    );
+    focus_ring(ui, rect, radius, response.has_focus());
+    response.clicked() && enabled
 }
 
-/// 自定义滑动条：6 px 轨道 + 16 px 白色滑块 + 青紫渐变。
+/// 分段选择器：选中段抬起 + 1px 边框，其余透明。
+pub fn segmented(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) -> bool {
+    if options.is_empty() {
+        return false;
+    }
+    let font = theme::body(13.0);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|option| (text_width(ui, option, &font) + 26.0).max(56.0))
+        .collect();
+    let total = widths.iter().sum::<f32>() + 8.0;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(total, theme::CONTROL_HEIGHT), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::Rounding::same(theme::CONTROL_RADIUS), colors::RAISED);
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS),
+        theme::hairline(),
+    );
+    let inner = rect.shrink(4.0);
+    let mut changed = false;
+    let mut x = inner.left();
+    for (index, option) in options.iter().enumerate() {
+        let seg = egui::Rect::from_min_size(
+            egui::pos2(x, inner.top()),
+            egui::vec2(widths[index], inner.height()),
+        );
+        let response = ui.interact(seg, ui.id().with(("segment", index)), egui::Sense::click());
+        let enabled = ui.is_enabled();
+        if response.clicked() && enabled && *selected != index {
+            *selected = index;
+            changed = true;
+        }
+        if response.clicked() {
+            response.request_focus();
+        }
+        if *selected == index {
+            painter.rect_filled(seg, egui::Rounding::same(7.0), colors::SURFACE);
+            painter.rect_stroke(
+                seg,
+                egui::Rounding::same(7.0),
+                egui::Stroke::new(1.0_f32, colors::HAIRLINE_STRONG),
+            );
+        }
+        let color = if !enabled {
+            colors::MUTED
+        } else if *selected == index {
+            colors::ACCENT
+        } else if response.hovered() {
+            colors::TEXT
+        } else {
+            colors::SOFT
+        };
+        painter.text(
+            seg.center(),
+            egui::Align2::CENTER_CENTER,
+            *option,
+            font.clone(),
+            color,
+        );
+        focus_ring(ui, seg, 7.0, response.has_focus());
+        x += widths[index];
+    }
+    changed
+}
+
+/// 滑动条：4 px 轨道 + 14 px 圆钮，32 px 命中区，键盘左右可调。
 pub fn slider(
     ui: &mut egui::Ui,
     value: &mut i64,
     range: std::ops::RangeInclusive<i64>,
     width: f32,
 ) -> bool {
-    let width = width.max(40.0);
+    let width = width.max(96.0);
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click_and_drag());
+        ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
+    let enabled = ui.is_enabled();
+    if response.clicked() {
+        response.request_focus();
+    }
     let (low, high) = (*range.start(), *range.end());
     let span = (high - low).max(1) as f32;
-    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 6.0));
-    ui.painter().rect_filled(
-        track,
-        egui::Rounding::same(3.0),
-        egui::Color32::from_rgb(0x20, 0x36, 0x53),
-    );
-
     let mut changed = false;
-    if response.clicked() || response.dragged() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let t = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+
+    if enabled && (response.clicked() || response.dragged()) {
+        if let Some(position) = response.interact_pointer_pos() {
+            let t = ((position.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
             let next = low + (t * span).round() as i64;
             if next != *value {
                 *value = next;
@@ -433,51 +494,659 @@ pub fn slider(
             }
         }
     }
+    if enabled && response.has_focus() {
+        let delta = ui.input(|input| {
+            let mut delta = 0i64;
+            if input.key_pressed(egui::Key::ArrowRight) || input.key_pressed(egui::Key::ArrowUp) {
+                delta += 1;
+            }
+            if input.key_pressed(egui::Key::ArrowLeft) || input.key_pressed(egui::Key::ArrowDown) {
+                delta -= 1;
+            }
+            delta
+        });
+        if delta != 0 {
+            let next = (*value + delta).clamp(low, high);
+            if next != *value {
+                *value = next;
+                changed = true;
+            }
+        }
+    }
+
     let t = ((*value - low) as f32 / span).clamp(0.0, 1.0);
-    let fill = egui::Rect::from_min_size(track.min, egui::vec2(track.width() * t, track.height()));
-    ui.painter().rect_filled(
-        fill,
-        egui::Rounding::same(3.0),
-        egui::Color32::from_rgb(0x5E, 0x8F, 0xEE),
-    );
+    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 4.0));
+    let painter = ui.painter();
+    painter.rect_filled(track, egui::Rounding::same(2.0), colors::RAISED);
+    if t > 0.0 {
+        painter.rect_filled(
+            egui::Rect::from_min_size(track.min, egui::vec2(track.width() * t, track.height())),
+            egui::Rounding::same(2.0),
+            if enabled { colors::ACCENT } else { colors::MUTED },
+        );
+    }
     let handle = egui::pos2(track.left() + track.width() * t, track.center().y);
-    ui.painter().circle_filled(handle, 8.0, egui::Color32::WHITE);
-    ui.painter().circle_stroke(
+    painter.circle_filled(handle, 7.0, if enabled { colors::SURFACE } else { colors::RAISED });
+    painter.circle_stroke(
         handle,
-        8.0,
-        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0x79, 0xCF, 0xF1)),
+        7.0,
+        egui::Stroke::new(
+            2.0_f32,
+            if enabled { colors::ACCENT } else { colors::MUTED },
+        ),
     );
+    if enabled && (response.hovered() || response.has_focus()) {
+        painter.circle_stroke(
+            handle,
+            11.0,
+            egui::Stroke::new(1.0_f32, colors::with_alpha(colors::ACCENT, 90)),
+        );
+    }
+    focus_ring(ui, rect, 14.0, response.has_focus());
     changed
 }
 
-/// 18×18 圆角复选框。
+/// 复选框：整行可点，方块与标签同一行居中对齐（B4 修复）。
 pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-    let mut changed = false;
-    if response.clicked() {
+    let row_height = 28.0;
+    let width = ui.available_width().max(theme::CHECKBOX_SIZE + 10.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, row_height), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    if response.clicked() && enabled {
         *checked = !*checked;
-        changed = true;
+        response.request_focus();
+        return true;
     }
+    if response.clicked() {
+        response.request_focus();
+    }
+    paint_checkbox(ui, rect, *checked, label, enabled, response.hovered());
+    focus_ring(ui, rect.shrink2(egui::vec2(0.0, 2.0)), 6.0, response.has_focus());
+    false
+}
+
+/// 复选框的几何：左侧方块 + 右侧标签区（同一行、同一中心线）。
+pub fn checkbox_geometry(row: egui::Rect) -> (egui::Rect, egui::Rect) {
+    let size = theme::CHECKBOX_SIZE;
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(row.left() + size * 0.5, row.center().y),
+        egui::vec2(size, size),
+    );
+    let label_rect = egui::Rect::from_min_max(
+        egui::pos2(box_rect.right() + 10.0, row.top()),
+        egui::pos2(row.right(), row.bottom()),
+    );
+    (box_rect, label_rect)
+}
+
+fn paint_checkbox(
+    ui: &egui::Ui,
+    row: egui::Rect,
+    checked: bool,
+    label: &str,
+    enabled: bool,
+    hovered: bool,
+) {
+    let (box_rect, label_rect) = checkbox_geometry(row);
     let painter = ui.painter();
-    if *checked {
-        painter.rect_filled(
-            rect,
-            egui::Rounding::same(5.0),
-            egui::Color32::from_rgb(0x72, 0x5C, 0xF5),
-        );
-        painter.rect_stroke(
-            rect,
-            egui::Rounding::same(5.0),
-            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(0x9A, 0x86, 0xFF)),
+    let radius = egui::Rounding::same(4.0);
+    if checked {
+        painter.rect_filled(box_rect, radius, colors::ACCENT);
+        painter.text(
+            box_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "✓",
+            theme::body(11.0),
+            colors::INK,
         );
     } else {
-        painter.rect_filled(rect, egui::Rounding::same(5.0), colors::PANEL_ALT);
+        painter.rect_filled(box_rect, radius, colors::INK);
         painter.rect_stroke(
-            rect,
-            egui::Rounding::same(5.0),
-            egui::Stroke::new(1.0_f32, colors::STROKE),
+            box_rect,
+            radius,
+            egui::Stroke::new(
+                1.0_f32,
+                if !enabled {
+                    colors::HAIRLINE
+                } else if hovered {
+                    colors::ACCENT
+                } else {
+                    colors::HAIRLINE_STRONG
+                },
+            ),
         );
     }
-    ui.label(egui::RichText::new(label).size(12.0).color(colors::SOFT));
-    changed
+    painter.text(
+        label_rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        label,
+        theme::body(13.5),
+        if !enabled {
+            colors::MUTED
+        } else if checked {
+            colors::TEXT
+        } else {
+            colors::SOFT
+        },
+    );
+}
+
+/// 开关：36×20 轨道 + 16 px 圆钮。
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    if response.clicked() && enabled {
+        *on = !*on;
+        response.request_focus();
+        return true;
+    }
+    if response.clicked() {
+        response.request_focus();
+    }
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("on"), *on, 0.12);
+    let painter = ui.painter();
+    let track = if *on && enabled {
+        colors::ACCENT.lerp_to_gamma(colors::ACCENT_HOVER, t * 0.2)
+    } else {
+        colors::RAISED
+    };
+    painter.rect_filled(rect, egui::Rounding::same(12.0), track);
+    if !*on {
+        painter.rect_stroke(rect, egui::Rounding::same(12.0), theme::hairline());
+    }
+    let knob_x = if *on {
+        rect.right() - 10.0
+    } else {
+        rect.left() + 10.0
+    };
+    painter.circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        8.0,
+        if enabled { colors::TEXT } else { colors::MUTED },
+    );
+    focus_ring(ui, rect, 10.0, response.has_focus());
+    false
+}
+
+/// 空态：一句标题 + 一句可执行指引。
+pub fn empty_state(ui: &mut egui::Ui, title: &str, hint_text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(theme::space::S);
+        ui.label(
+            egui::RichText::new(title)
+                .font(theme::body(14.0))
+                .color(colors::SOFT),
+        );
+        if !hint_text.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(hint_text)
+                    .size(12.0)
+                    .color(colors::MUTED),
+            );
+        }
+        ui.add_space(theme::space::S);
+    });
+}
+
+/// 内联错误：danger 左边条 + 文字（错误用文字表达，不只靠颜色）。
+pub fn inline_error(ui: &mut egui::Ui, text: &str) {
+    let width = ui.available_width().max(80.0);
+    let font = theme::body(12.0);
+    let lines = (text_width(ui, text, &font) / (width - 24.0)).ceil().max(1.0) as usize;
+    let height = 12.0 + lines as f32 * 16.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::Rounding::same(6.0), colors::DANGER_BG);
+    painter.rect_filled(
+        egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())),
+        egui::Rounding::same(1.0),
+        colors::DANGER,
+    );
+    let clipped = painter.with_clip_rect(rect.shrink2(egui::vec2(10.0, 4.0)));
+    clipped.text(
+        egui::pos2(rect.left() + 10.0, rect.top() + 6.0),
+        egui::Align2::LEFT_TOP,
+        text,
+        font,
+        colors::DANGER.lerp_to_gamma(colors::TEXT, 0.35),
+    );
+}
+
+/// LED 光谱条：30 段，用设备自己的四色调色板；离线熄灭，播放中 1.2 s 轻微呼吸。
+pub fn led_strip(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool) {
+    let width = ui.available_width().max(80.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(theme::CARD_RADIUS),
+        egui::Color32::from_rgb(0x04, 0x06, 0x09),
+    );
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(theme::CARD_RADIUS),
+        theme::hairline(),
+    );
+
+    const LEDS: usize = 30;
+    const GAP: f32 = 3.0;
+    let inner = rect.shrink2(egui::vec2(14.0, (height * 0.34).max(6.0)));
+    let led_width = ((inner.width() - GAP * (LEDS as f32 - 1.0)) / LEDS as f32).max(0.5);
+    let breath = if connected && playing {
+        let time = ui.input(|input| input.time) as f32;
+        0.88 + 0.12 * ((time * std::f32::consts::TAU / 1.2).sin() * 0.5 + 0.5)
+    } else {
+        1.0
+    };
+
+    for index in 0..LEDS {
+        let ratio = index as f32 / (LEDS as f32 - 1.0);
+        let segment = ((ratio * 3.0) as usize).min(2);
+        let local = ratio * 3.0 - segment as f32;
+        let mut color =
+            colors::LED[segment].lerp_to_gamma(colors::LED[segment + 1], local.clamp(0.0, 1.0));
+        if connected {
+            color = color.gamma_multiply(breath);
+        } else {
+            color = colors::HAIRLINE;
+        }
+        let x = inner.left() + index as f32 * (led_width + GAP);
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x, inner.top()), egui::vec2(led_width, inner.height())),
+            egui::Rounding::same(1.5),
+            color,
+        );
+    }
+}
+
+/// 播放进度：4 px 轨道 + signal 填充，点击/拖拽返回目标毫秒。
+pub fn media_progress(ui: &mut egui::Ui, position_ms: i64, duration_ms: i64) -> Option<u64> {
+    let width = ui.available_width().max(80.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
+    if response.clicked() {
+        response.request_focus();
+    }
+    let ratio = if duration_ms > 0 {
+        (position_ms as f32 / duration_ms as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 4.0));
+    let painter = ui.painter();
+    painter.rect_filled(track, egui::Rounding::same(2.0), colors::RAISED);
+    if ratio > 0.0 {
+        painter.rect_filled(
+            egui::Rect::from_min_size(track.min, egui::vec2(track.width() * ratio, track.height())),
+            egui::Rounding::same(2.0),
+            colors::SIGNAL,
+        );
+    }
+    if response.hovered() || response.dragged() {
+        painter.circle_filled(
+            egui::pos2(track.left() + track.width() * ratio, track.center().y),
+            5.0,
+            colors::SIGNAL,
+        );
+    }
+    focus_ring(ui, rect, 10.0, response.has_focus());
+    if duration_ms > 0 && (response.clicked() || response.dragged()) {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let t = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+            return Some((t as f64 * duration_ms as f64) as u64);
+        }
+    }
+    None
+}
+
+/// 键值行：左标签 + 说明，右值（设置页的行式布局）。
+pub fn key_value_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .font(theme::body(13.5))
+                .color(colors::SOFT),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(value)
+                    .font(theme::number(13.0))
+                    .color(colors::TEXT),
+            );
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 外壳：标题栏 56 px + 侧栏 196 px
+// ---------------------------------------------------------------------------
+
+/// 标题栏窗口按钮的标准矩形（[最小化, 最大化, 关闭]），绝对定位在右上角。
+///
+/// B2 的根因是旧实现用 `with_layout(right_to_left)` 另起一行、按钮落到 68 px 之外；
+/// 这里改为从标题栏矩形直接算绝对坐标，按钮永远在可视区内。
+pub fn window_button_rects(bar: egui::Rect) -> [egui::Rect; 3] {
+    let width = 40.0;
+    let height = 32.0;
+    let gap = 4.0;
+    let margin = 10.0;
+    let top = bar.center().y - height * 0.5;
+    let close_x = bar.right() - margin - width;
+    let maximize_x = close_x - gap - width;
+    let minimize_x = maximize_x - gap - width;
+    [
+        egui::Rect::from_min_size(egui::pos2(minimize_x, top), egui::vec2(width, height)),
+        egui::Rect::from_min_size(egui::pos2(maximize_x, top), egui::vec2(width, height)),
+        egui::Rect::from_min_size(egui::pos2(close_x, top), egui::vec2(width, height)),
+    ]
+}
+
+fn toggle_maximize(ctx: &egui::Context) {
+    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+}
+
+/// 顶部标题栏：HALO 字标 + 设备胶囊 + 可拖动区 + 三个窗口按钮。
+pub fn title_bar(ui: &mut egui::Ui, ctx: &egui::Context, controller: &HaloController) {
+    let rect = ui.max_rect();
+    let mid = rect.center().y;
+    {
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::Rounding::ZERO, colors::INK);
+        painter.line_segment(
+            [
+                egui::pos2(rect.left(), rect.bottom() - 0.5),
+                egui::pos2(rect.right(), rect.bottom() - 0.5),
+            ],
+            theme::hairline(),
+        );
+    }
+
+    let word = ui.painter().text(
+        egui::pos2(rect.left() + 20.0, mid),
+        egui::Align2::LEFT_CENTER,
+        "HALO",
+        theme::display(15.0),
+        colors::TEXT,
+    );
+
+    let online = controller.device().connected;
+    let model = controller
+        .device()
+        .product_id
+        .and_then(halo_core::protocol::constants::model::display_name)
+        .unwrap_or("Halo PixelBar");
+    let label = if online { model.to_string() } else { "设备离线".to_string() };
+    let font = theme::body(12.0);
+    let chip_width = text_width(ui, &label, &font) + 36.0;
+    let chip = egui::Rect::from_min_size(
+        egui::pos2(word.right() + 16.0, mid - 13.0),
+        egui::vec2(chip_width, 26.0),
+    );
+    {
+        let painter = ui.painter();
+        painter.rect_filled(chip, egui::Rounding::same(13.0), colors::RAISED);
+        painter.rect_stroke(chip, egui::Rounding::same(13.0), theme::hairline());
+        painter.circle_filled(
+            egui::pos2(chip.left() + 13.0, mid),
+            3.0,
+            if online { colors::SUCCESS } else { colors::MUTED },
+        );
+        painter.text(
+            egui::pos2(chip.left() + 23.0, mid),
+            egui::Align2::LEFT_CENTER,
+            &label,
+            font,
+            if online { colors::SOFT } else { colors::MUTED },
+        );
+    }
+
+    let buttons = window_button_rects(rect);
+    let drag_rect = egui::Rect::from_min_max(
+        egui::pos2(chip.right() + 12.0, rect.top()),
+        egui::pos2(buttons[0].left() - 8.0, rect.bottom()),
+    );
+    if drag_rect.width() > 4.0 {
+        let response = ui.interact(
+            drag_rect,
+            ui.id().with("titlebar-drag"),
+            egui::Sense::click_and_drag(),
+        );
+        if response.drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if response.double_clicked() {
+            toggle_maximize(ctx);
+        }
+    }
+
+    for (index, (button, glyph)) in buttons
+        .iter()
+        .zip(["—", "□", "×"])
+        .enumerate()
+    {
+        let response = ui.interact(
+            *button,
+            ui.id().with(("window-button", index)),
+            egui::Sense::click(),
+        );
+        let close = index == 2;
+        let hover = ctx.animate_bool_with_time(
+            response.id.with("hover"),
+            response.hovered(),
+            0.12,
+        );
+        let painter = ui.painter();
+        if hover > 0.0 {
+            let fill = if close {
+                colors::DANGER_BG
+            } else {
+                colors::RAISED
+            };
+            painter.rect_filled(
+                *button,
+                egui::Rounding::same(8.0),
+                egui::Color32::from_rgba_unmultiplied(
+                    fill.r(),
+                    fill.g(),
+                    fill.b(),
+                    (hover * 255.0) as u8,
+                ),
+            );
+        }
+        painter.text(
+            button.center(),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            theme::body(13.0),
+            if close && hover > 0.5 {
+                colors::DANGER
+            } else {
+                colors::SOFT
+            },
+        );
+        if response.clicked() {
+            match index {
+                0 => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+                1 => toggle_maximize(ctx),
+                _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+    }
+}
+
+/// 左侧导航：7 项 44 px，序号 + 标题，当前项 2 px 琥珀条。
+pub fn sidebar(ui: &mut egui::Ui, controller: &mut HaloController) {
+    let rect = ui.max_rect();
+    {
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::Rounding::ZERO, colors::INK);
+        painter.line_segment(
+            [
+                egui::pos2(rect.right() - 0.5, rect.top()),
+                egui::pos2(rect.right() - 0.5, rect.bottom()),
+            ],
+            theme::hairline(),
+        );
+        painter.text(
+            egui::pos2(rect.left() + 20.0, rect.top() + 26.0),
+            egui::Align2::LEFT_CENTER,
+            "工作台",
+            theme::body(11.0),
+            colors::MUTED,
+        );
+    }
+
+    let mut y = rect.top() + 52.0;
+    for (index, page) in Page::ALL.iter().enumerate() {
+        let item = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, y),
+            egui::vec2(rect.width() - 16.0, theme::NAV_HEIGHT),
+        );
+        let response = ui.interact(
+            item,
+            ui.id().with(("nav", page.as_str())),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            controller.set_page(*page);
+            response.request_focus();
+        }
+        let active = controller.page() == *page;
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+        let painter = ui.painter();
+        if hover > 0.0 && !active {
+            painter.rect_filled(
+                item,
+                egui::Rounding::same(theme::CONTROL_RADIUS),
+                egui::Color32::from_rgba_unmultiplied(
+                    colors::RAISED.r(),
+                    colors::RAISED.g(),
+                    colors::RAISED.b(),
+                    (hover * 255.0) as u8,
+                ),
+            );
+        }
+        if active {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left(), item.top() + 10.0),
+                    egui::vec2(2.0, item.height() - 20.0),
+                ),
+                egui::Rounding::same(1.0),
+                colors::ACCENT,
+            );
+        }
+        painter.text(
+            egui::pos2(item.left() + 18.0, item.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("{:02}", index + 1),
+            theme::number(11.0),
+            if active { colors::ACCENT } else { colors::MUTED },
+        );
+        painter.text(
+            egui::pos2(item.left() + 46.0, item.center().y),
+            egui::Align2::LEFT_CENTER,
+            page.title(),
+            theme::body(14.0),
+            if active {
+                colors::ACCENT
+            } else if hover > 0.5 {
+                colors::TEXT
+            } else {
+                colors::SOFT
+            },
+        );
+        focus_ring(ui, item, theme::CONTROL_RADIUS, response.has_focus());
+        y += theme::NAV_HEIGHT + 2.0;
+    }
+
+    // 底部：设备状态 + 版本。
+    let online = controller.device().connected;
+    let status_y = rect.bottom() - 62.0;
+    {
+        let painter = ui.painter();
+        painter.circle_filled(
+            egui::pos2(rect.left() + 21.0, status_y),
+            3.0,
+            if online { colors::SUCCESS } else { colors::MUTED },
+        );
+        painter.text(
+            egui::pos2(rect.left() + 30.0, status_y),
+            egui::Align2::LEFT_CENTER,
+            if online { "设备在线" } else { "设备离线" },
+            theme::body(12.0),
+            if online { colors::SOFT } else { colors::MUTED },
+        );
+        painter.text(
+            egui::pos2(rect.left() + 20.0, status_y + 22.0),
+            egui::Align2::LEFT_CENTER,
+            format!("v{} · Night Console", halo_core::APP_VERSION),
+            theme::body(11.0),
+            colors::MUTED,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_buttons_sit_inside_the_title_bar() {
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 56.0));
+        let [minimize, maximize, close] = window_button_rects(bar);
+        for rect in [minimize, maximize, close] {
+            assert!(bar.contains_rect(rect), "窗口按钮必须完整落在标题栏内（B2）");
+            assert!(rect.width() >= 32.0 && rect.height() >= 32.0);
+        }
+        assert!(minimize.left() < maximize.left() && maximize.left() < close.left());
+        assert!((bar.right() - close.right() - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn checkbox_box_and_label_share_one_row() {
+        let row = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 28.0));
+        let (box_rect, label_rect) = checkbox_geometry(row);
+        assert!(box_rect.left() >= row.left() - 0.01);
+        assert!(label_rect.left() > box_rect.right(), "标签必须在方块右侧（B4）");
+        assert!((box_rect.center().y - label_rect.center().y).abs() < 0.01);
+        assert!(row.contains_rect(box_rect) && row.contains_rect(label_rect));
+    }
+
+    #[test]
+    fn panel_content_stacks_vertically() {
+        let ctx = egui::Context::default();
+        let mut rects: Vec<egui::Rect> = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panel(ui, |ui| {
+                    rects.push(ui.label("第一行").rect);
+                    rects.push(ui.label("第二行").rect);
+                });
+            });
+        });
+        assert_eq!(rects.len(), 2);
+        assert!(
+            rects[1].top() >= rects[0].bottom() - 0.5,
+            "面板内容必须纵向排列（B3）：{:?} / {:?}",
+            rects[0],
+            rects[1]
+        );
+        assert!((rects[0].left() - rects[1].left()).abs() < 0.5);
+    }
 }
