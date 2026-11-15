@@ -17,6 +17,8 @@ use crate::Page;
 pub enum Chip {
     Online,
     Offline,
+    /// 中性状态（暂停、部分完成）：既不是失败也不是行动色。
+    Neutral,
     Accent,
     Danger,
 }
@@ -26,6 +28,7 @@ impl Chip {
         match self {
             Chip::Online => colors::SUCCESS,
             Chip::Offline => colors::MUTED,
+            Chip::Neutral => colors::SOFT,
             Chip::Accent => colors::ACCENT,
             Chip::Danger => colors::DANGER,
         }

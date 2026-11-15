@@ -10,7 +10,7 @@
 
 ```
 cargo test --workspace --offline
-    test result: ok. 419 passed; 0 failed; 8 ignored（23 个 test target，含 doc-tests）
+    test result: ok. 423 passed; 0 failed; 8 ignored（23 个 test target，含 doc-tests）
 
 cargo clippy --workspace --all-targets --offline -- -D warnings
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.49s
@@ -20,7 +20,7 @@ cargo clippy --workspace --all-targets --offline -- -D warnings
 
 | crate / target | passed | ignored |
 |---|---|---|
-| halo-app unit | 66 | 0 |
+| halo-app unit | 70 | 0 |
 | halo-core unit | 49 | 0 |
 | halo-core config_and_scene | 10 | 0 |
 | halo-core lyrics_and_clock | 8 | 0 |

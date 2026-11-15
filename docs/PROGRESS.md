@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 08:00（U1–U4、F00–F22 全部 done；门禁 419 passed / clippy 绿；按 BLOCKERS 做桌面会话补验） |
+> 最近更新：2026-11-15 13:25（F00–F22 全 done；U4 遗留三条补修；门禁 423 passed / clippy 绿；按 BLOCKERS 做桌面会话补验） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -31,5 +31,5 @@
 | P4 | F18 | soda | done | 2b55a2d | fixture 9 测；真机未验证；LMDB B 树遍历未接 |
 | P5 | F19 | assets/版本/distribution | done | 96a9e31 | distribution.json(自更新/上报 false) + ico/256png + check-packaging.ps1=ok 0.1.0 |
 | P5 | F20 | Inno Setup 脚本 | done | 96a9e31 | installer/tutools-halo.iss 74 行（未编译）+ check-installer.ps1；无 iscc |
-| P6 | F21 | 全量验收 | done | 766a3f2 | 419 passed/8 ignored；clippy 绿；release 七页三档 smoke；真机只读自检音量 0；打包/安装器静态校验过 |
+| P6 | F21 | 全量验收 | done | 766a3f2 | 423 passed/8 ignored（补修后）；clippy 绿；release 七页三档 smoke；真机只读自检音量 0；打包/安装器静态校验过 |
 | P6 | F22 | FINAL_SUMMARY | done | 766a3f2 | docs/FINAL_SUMMARY.md：22 篇步骤文档索引、偏差、B-ENV-1/2/3 待办 |

@@ -50,7 +50,7 @@
 ### U1–U4 Night Console
 - 方案：tokens（ink/surface/raised/hairline/text/soft/accent/signal/…）+ 组件（panel/card_header/chip/button/segmented/slider/checkbox/switch/tile/led_strip/media_progress/title_bar/sidebar）+ 七页布局；展示字 26/22、正文 14、数字 Consolas。
 - 结果：审计七项 4/4/4/4/3/3/4 = 26（before 14），四类禁用套路清零；U4 修了两栏/三列列宽被 egui item_spacing 叠加撑出画布、日志等宽字体无 CJK 回退两个真缺陷。
-- 遗留：日志「错误」无红色与级别前缀（数据源在 controller）；「已暂停」用琥珀兼作行动色；封面缺图只画「?」；11.5px 日志偏小；hover/focus/键盘 Tab 顺序未截图验证。
+- 遗留（2026-11-15 13:2x 补修后）：日志按 `[error]/[warn]` 前缀与中文「失败/错误/警告」着色（保存设置失败已显示红色），筛选同口径；「已暂停」改用中性灰 chip；封面缺图显示「♪ 暂无封面」；日志字号 12px。仍未验证：hover/focus 截图、键盘 Tab 顺序。
 
 ### F01 单实例
 - 方案：`CreateMutexW` + `FindWindowW` 唤醒已有窗口；GUI 前失败则唤醒并 exit 0。
@@ -123,7 +123,7 @@
 - 遗留：**无 iscc，未编译安装包**；.iss 全 ASCII 无中文 isl；卸载器删除范围只在 {app}\assets。
 
 ### F21 验收
-- 结果：workspace test 419 passed / 8 ignored；clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；`--player-self-test --player qqmusic` 通过；打包/安装器静态校验通过。
+- 结果：workspace test 423 passed / 8 ignored；clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；`--player-self-test --player qqmusic` 通过；打包/安装器静态校验通过。
 - 详见 [docs/steps/F21-acceptance.md](steps/F21-acceptance.md)。
 
 ## 4 证据索引

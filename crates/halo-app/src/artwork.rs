@@ -943,13 +943,25 @@ fn placeholder(ui: &egui::Ui, rect: egui::Rect, rounding: egui::Rounding) {
     let painter = ui.painter();
     painter.rect_filled(rect, rounding, crate::ui::theme::colors::RAISED);
     painter.rect_stroke(rect, rounding, crate::ui::theme::hairline());
+    // 大卡（132px）带一行空态文案；56px 的小封面只留音符，避免文字挤成一团。
+    let size = rect.height();
+    let glyph_offset = if size >= 96.0 { -8.0 } else { 0.0 };
     painter.text(
-        rect.center(),
+        rect.center() + egui::vec2(0.0, glyph_offset),
         egui::Align2::CENTER_CENTER,
         "♪",
-        crate::ui::theme::display((rect.height() * 0.26).clamp(14.0, 34.0)),
+        crate::ui::theme::display((size * 0.26).clamp(14.0, 34.0)),
         crate::ui::theme::colors::MUTED,
     );
+    if size >= 96.0 {
+        painter.text(
+            rect.center() + egui::vec2(0.0, 22.0),
+            egui::Align2::CENTER_CENTER,
+            "暂无封面",
+            crate::ui::theme::body(12.0),
+            crate::ui::theme::colors::MUTED,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

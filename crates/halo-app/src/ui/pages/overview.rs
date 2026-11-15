@@ -37,7 +37,7 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         let chip = if view.playing {
             ("播放中", Chip::Online)
         } else if has_track {
-            ("已暂停", Chip::Accent)
+            ("已暂停", Chip::Neutral)
         } else {
             ("未连接播放器", Chip::Offline)
         };

@@ -9,6 +9,30 @@ use crate::ui::pages::page_title;
 use crate::ui::theme::{self, colors};
 use crate::ui::widgets::{self, Chip};
 
+/// 日志级别：优先看行首的 `[error]`/`[warn]`（logging facade 的小写格式），
+/// 再兼容大写与手写中文（controller 的 `保存设置失败：…` 这类整句）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+fn classify(line: &str) -> LogLevel {
+    let lower = line.to_ascii_lowercase();
+    if lower.starts_with("[error]") || line.contains("ERROR") || line.contains("失败") || line.contains("错误")
+    {
+        LogLevel::Error
+    } else if lower.starts_with("[warn]")
+        || line.contains("WARN")
+        || line.contains("警告")
+    {
+        LogLevel::Warn
+    } else {
+        LogLevel::Info
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     page_title(ui, "运行日志", "最近 2000 行 · 本机 halo.log 2 MB × 3 滚动");
 
@@ -68,8 +92,8 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
         let filtered: Vec<&String> = lines
             .iter()
             .filter(|line| match level {
-                1 => line.contains("WARN") || line.contains("ERROR"),
-                2 => line.contains("ERROR"),
+                1 => matches!(classify(line), LogLevel::Warn | LogLevel::Error),
+                2 => classify(line) == LogLevel::Error,
                 _ => true,
             })
             .filter(|line| query.is_empty() || line.contains(&query))
@@ -93,17 +117,15 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
                     return;
                 }
                 for line in &filtered {
-                    let color = if line.contains("ERROR") {
-                        colors::DANGER
-                    } else if line.contains("WARN") {
-                        colors::ACCENT
-                    } else {
-                        colors::SOFT
+                    let color = match classify(line) {
+                        LogLevel::Error => colors::DANGER,
+                        LogLevel::Warn => colors::ACCENT,
+                        LogLevel::Info => colors::SOFT,
                     };
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(line.as_str())
-                                .font(theme::number(11.5))
+                                .font(theme::number(12.0))
                                 .color(color),
                         )
                         .wrap(),
@@ -111,4 +133,38 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
                 }
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn facade_prefixes_map_to_levels() {
+        assert_eq!(classify("[error] 连接失败"), LogLevel::Error);
+        assert_eq!(classify("[warn] 重连中"), LogLevel::Warn);
+        assert_eq!(classify("[info] 已连接"), LogLevel::Info);
+    }
+
+    #[test]
+    fn chinese_failures_are_errors() {
+        assert_eq!(
+            classify("保存设置失败：配置错误：拒绝访问。（os error 5）"),
+            LogLevel::Error
+        );
+        assert_eq!(classify("歌词下发失败：设备不支持所选文字布局"), LogLevel::Error);
+        assert_eq!(classify("写入时遇到警告，稍后重试"), LogLevel::Warn);
+    }
+
+    #[test]
+    fn legacy_uppercase_prefixes_still_work() {
+        assert_eq!(classify("ERROR 旧格式"), LogLevel::Error);
+        assert_eq!(classify("WARN 旧格式"), LogLevel::Warn);
+    }
+
+    #[test]
+    fn plain_info_is_not_downgraded() {
+        assert_eq!(classify("[info] 自动连接：selection_id=2D99:A160"), LogLevel::Info);
+        assert_eq!(classify("设备在线，等待指令"), LogLevel::Info);
+    }
 }

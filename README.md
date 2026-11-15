@@ -6,7 +6,7 @@ Per-PID 收敛的原生 Windows 桌面程序，用于控制 **PixelBar Pro（PID
 
 ## 当前状态（2026-11-15）
 
-- 门禁：`cargo test --workspace --offline` 419 passed / 8 ignored；`cargo clippy --workspace --all-targets --offline -- -D warnings` 全绿。
+- 门禁：`cargo test --workspace --offline` 423 passed / 8 ignored；`cargo clippy --workspace --all-targets --offline -- -D warnings` 全绿。
 - UI：Night Console 七页，三档截图见 `docs/ui/*-{1100,1280,1440}.png`，二轮审计 26/35、禁用套路 0（`docs/ui/AUDIT-after.md`）。
 - 功能：单实例/自启/托盘/字体/日志、封面、手选 LRC、GB18030、场景网格与本地导入、CM_ED03 守卫式下发、五个播放器、发布资源与 Inno Setup 脚本。
 - 总览与遗留：`docs/FINAL_SUMMARY.md`；验收证据：`docs/steps/F21-acceptance.md`；环境限制：`docs/BLOCKERS.md`（B-ENV-1/2/3）。
