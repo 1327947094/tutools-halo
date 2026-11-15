@@ -35,3 +35,5 @@
 | 2026-11-15 18:20 | 托盘「退出」置 `quit_requested` 绕过 close_to_tray，只有标题栏 X / Alt+F4 才隐藏到托盘 | 两者共用 eframe 的 close_requested；不区分就会出现「退出只隐藏」，进程与设备连接都还在 | F26；ui/mod.rs `should_hide_on_close` + 单测 |
 | 2026-11-15 18:20 | 暂停满 2 s 清空歌词槽并让设备回默认时钟；无歌词时立即交还；恢复播放清槽重发当前行 | 用户实测要求暂停回时钟；2 s 缓冲避免手滑按暂停闪屏；暂停期间必须停止提交歌词，否则流水线每 100 ms 又把时钟顶掉 | F26；player_worker.rs `PAUSE_RESTORE_DELAY` + 单测；偏离 spec §4.7/§4.8，已记账 |
 | 2026-11-15 18:20 | 进度上报与本地外推差异大时采信上报：后拖 >750 ms、前拖 ≥1 s；小幅差异仍防抖 | 原逻辑把真实 seek 当抖动，向前拖会被外推吞掉几分钟；100 ms 轮询下 1 s 足够区分 seek 与读取延迟 | F26；timeline.rs `FORWARD_SEEK_THRESHOLD_MS` + 回归测试 |
+| 2026-11-15 18:54 | 音量/音效界面路径只写不立刻回读，写成功即采用请求值；回读只留给自检 | 固件异步应用音量，写完马上 query 常拿到旧值（旧日志「请求 1，设备返回 5」）；回读还要三次 HID 往返，滑块命令排队后延迟数十秒 | F27；device_worker::SetVolume/SetSoundMode + SetVolumeAndConfirm 自检专用 |
+| 2026-11-15 18:54 | 工作线程合并排队中的连续 SetVolume，只写最后一个值；非音量命令进 pending 保持顺序 | 单条写入实测 633 ms，16 档滑块逐条排队就是十几秒；UI 防抖只能减少投递，latest-wins 才是最终防线 | F27；coalesce_volume + 2 条单测 |
