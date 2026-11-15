@@ -125,6 +125,8 @@ HID 写已在独立 IO 线程，250 ms 只会让新行多等一拍。50 ms 保�
 - `cargo clippy --workspace --all-targets --offline -- -D warnings`：干净；
 - `target/debug/halo.exe --lyric-self-test --data-dir target/qa-f29`：
   已连接 花再 Halo 2026 款 · 37350A，连续下发 3 行并「已还原设备文字」，全部通过；
+- `target/release/halo.exe --lyric-self-test --data-dir target/qa-f29-release`：release 7,300,608 bytes，
+  同样连续下发 3 行并「已还原设备文字」，全部通过；assets 已复制到 `target/release/assets/`；
 - 硬件探针只写文字状态，未写音量、未播放音频；结束后设备回到时钟/原场景。
 
 ## 6 未验证与风险

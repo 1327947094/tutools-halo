@@ -167,7 +167,7 @@
 
 ### F29 歌词下发延迟
 - 方案：`write_frames` 连续写文字/效果/对齐（或歌词/开关/布局）后只 `drain_for(30)` 一次；IO 读闭包改用请求里的单包超时，不再硬编码 1200 ms；`LYRIC_TICK_MS` 250→50。根因是 `drain_for(120)` 被 1200 ms 读超时拖成 ~630 ms，一次 3 帧更新约 0.9 s。
-- 结果：真机发送侧 native 636.6/908–918 ms → 38–48 ms，lyric 900–918 → 37–41 ms，restore 3357 → 165 ms；连续 5 次更新后恢复查询仍正确；454 passed / 16 ignored，clippy 干净；`--lyric-self-test` 通过。
+- 结果：真机发送侧 native 636.6/908–918 ms → 38–48 ms，lyric 900–918 → 37–41 ms，restore 3357 → 165 ms；连续 5 次更新后恢复查询仍正确；454 passed / 16 ignored，clippy 干净；debug/release 的 `--lyric-self-test` 均通过（release 7,300,608 bytes）。
 - 遗留：QQ/网易云实际播放的界面端到端未复测（本环境 QQ 主窗口隐藏），需用户播放带歌词的歌确认；30 ms 是经验窗口，若偶发查询读到旧回显先调回 60–120 ms。
 - 详见 [docs/steps/F29-lyric-latency.md](steps/F29-lyric-latency.md)。
 
