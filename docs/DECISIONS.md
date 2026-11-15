@@ -32,3 +32,6 @@
 | 2026-11-15 16:05 | QQ 歌词只输出 QRC 正文：削掉开头连续的「歌名 - 歌手」、制作名单、版权声明，时间轴不平移 | 这些行在 QRC 里是真实带 [start,len] 的条目，不削就会在 0–3 秒唱出歌名和「词：…」；只削首部连续块可避免误删正文里的同名歌词 | F25；女鞋 32 行首句 24.611s，松花 98→75 行 |
 | 2026-11-15 16:05 | QRC 缓存目录由公开目录候选 + WebkitCachePath.ini 派生，不联网、不新增依赖 | 与原版 QqLyricCache 同源；本机 ini 指向 D:\QQMusicCache，硬编码路径不可移植 | F25；qrc_cache::default_directories |
 | 2026-11-15 13:20 | 日志级别用 classify() 统一判定：行首 `[error]/[warn]`（小写 facade）优先，再兼容大写与中文「失败/错误/警告」；筛选与颜色同口径 | 之前只认大写 ERROR/WARN，facade 的小写前缀和 controller 整句都不命中，导致「错误」筛选为空、失败行不红 | logs.rs；4 条单测；截图 logs-*.png |
+| 2026-11-15 18:20 | 托盘「退出」置 `quit_requested` 绕过 close_to_tray，只有标题栏 X / Alt+F4 才隐藏到托盘 | 两者共用 eframe 的 close_requested；不区分就会出现「退出只隐藏」，进程与设备连接都还在 | F26；ui/mod.rs `should_hide_on_close` + 单测 |
+| 2026-11-15 18:20 | 暂停满 2 s 清空歌词槽并让设备回默认时钟；无歌词时立即交还；恢复播放清槽重发当前行 | 用户实测要求暂停回时钟；2 s 缓冲避免手滑按暂停闪屏；暂停期间必须停止提交歌词，否则流水线每 100 ms 又把时钟顶掉 | F26；player_worker.rs `PAUSE_RESTORE_DELAY` + 单测；偏离 spec §4.7/§4.8，已记账 |
+| 2026-11-15 18:20 | 进度上报与本地外推差异大时采信上报：后拖 >750 ms、前拖 ≥1 s；小幅差异仍防抖 | 原逻辑把真实 seek 当抖动，向前拖会被外推吞掉几分钟；100 ms 轮询下 1 s 足够区分 seek 与读取延迟 | F26；timeline.rs `FORWARD_SEEK_THRESHOLD_MS` + 回归测试 |

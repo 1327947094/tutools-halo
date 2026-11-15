@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 16:09（F23/F24 61a71fd、F25 b61948d 全 done；workspace 448 passed / 16 ignored，clippy 绿） |
+> 最近更新：2026-11-15 18:20（F26 8b519e6 全 done；workspace 451 passed / 16 ignored，clippy 绿） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -36,3 +36,4 @@
 | P7 | F23 | 播放器图标提取 | done | 61a71fd | halo-win 672 行 + 7 单测；真机 QQ/网易云 256×256；UI 接线完成 |
 | P7 | F24 | 概览「控制中心」重做 | done | 61a71fd | 三卡自适应 + 无滚动 + 图标空态；1040/1100/1280/1440 截图 |
 | P7 | F25 | QQ 本地 QRC 歌词 | done | b61948d | 11B 魔数 + 128B 循环 XOR；只削首部元数据；松花 98→75 行；真机 1100 截图 |
+| P8 | F26 | 托盘退出/暂停回时钟/进度跟随 | done | 8b519e6 | quit_requested 绕过 close_to_tray；暂停 2s 发 LeaveLyricMode；seek 后拖>750ms/前拖≥1s 采信上报；451 passed/16 ignored |

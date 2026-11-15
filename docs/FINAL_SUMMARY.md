@@ -1,8 +1,8 @@
 # FINAL_SUMMARY — Tutools-Halo 夜间执行
 
 > 日期：2026-11-15 凌晨到上午。基线：`7b5bb69`（M0–M4，245 tests，7 页可跑）。
-> 状态：**U1–U4 + F00–F25 全部 done**；工作区门禁全绿（448 passed / 16 ignored）；真机只读自检通过；设备音量保持 0。
-> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（28 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
+> 状态：**U1–U4 + F00–F26 全部 done**；工作区门禁全绿（451 passed / 16 ignored）；真机只读自检通过；设备音量保持 0。
+> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（31 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
 
 ## 1 三分钟了解
 
@@ -12,6 +12,7 @@
 4. 基础设施：单实例唤醒、开机自启（HKCU 写入本沙箱被拒，已用工作区外副本取证）、Win32 托盘、字体私有注册 + 族名解析、日志 facade（halo.log 2MB×3 + 内存 2000 行）。
 5. 场景、文字、灯光、音量、设置、日志全部接真机读路径；场景下发（CM_ED03）有完整守卫和行内二次确认，但因无真实资源包且红线要求，**没有向真机写壁纸/场景**。
 6. 追加交付（F23–F25）：概览按原版「控制中心」重做（三卡自适应、1040–1440 无滚动条）、播放器图标从本机 exe 提取并缓存（未安装时画矢量音符）、QQ 本地 QRC 歌词接入（松花 98→75 行，真机截图 `docs/ui/qq-playing/`）。
+7. 运行时三修（F26）：托盘「退出」真正结束进程（不再被关闭到托盘吞掉）、暂停 2 s 让 Halo 回默认时钟（恢复播放立即重发当前行）、外部拖动进度条前后跳都跟随；451 passed / 16 ignored。
 
 ## 2 批次与提交
 
@@ -36,6 +37,7 @@
 | F23 | 播放器图标提取与 UI 接线 | done | 61a71fd |
 | F24 | 概览「控制中心」重做 | done | 61a71fd |
 | F25 | QQ 本地 QRC 歌词 | done | b61948d |
+| F26 | 托盘退出/暂停回时钟/进度跟随 | done | 8b519e6 |
 | F21 | 全量验收 | done | 本文 + docs/steps/F21-acceptance.md |
 | F22 | 本总结 | done | 本文 |
 
@@ -141,15 +143,20 @@
 - 结果：真机松花 98 行（前 23 行歌名/词曲/版权）→ 75 行正文，首句 `[00:09.910]小皮球 架脚踢`；女鞋 32 行、首句 24.611s；概览显示「LRC 实时同步 · 75 行」；103 passed / 8 ignored。
 - 遗留：元数据过滤是启发式（只削开头连续块）；`_qmts`/`_qmRoma` 无真实样本；歌名带 feat./版本后缀可能匹配不到；无文件系统监听。
 
+### F26 运行时三修
+- 方案：托盘退出置 `quit_requested` 绕过 close_to_tray；暂停 2 s 清歌词槽并发 `LeaveLyricMode`，恢复播放重发当前行；进度上报后拖 >750 ms、前拖 ≥1 s 直接采信，小幅差异仍防抖。
+- 结果：三条单测 + 全量门禁 **451 passed / 16 ignored**，clippy 干净；release 已包含三处改动。
+- 遗留：**界面行为未复测**——QQ 未运行、截图被前台浏览器遮挡、PrintWindow 脚本被只读 `$PID` 拦住；需用户按 F26 §4 的三步验一次。
+
 ### F21 验收
-- 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F25 合并后复跑 **448 passed / 16 ignored**（新增 25 条），clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
+- 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F26 合并后复跑 **451 passed / 16 ignored**（新增 28 条），clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
 - 详见 [docs/steps/F21-acceptance.md](steps/F21-acceptance.md)。
 
 ## 4 证据索引
 
 | 类别 | 位置 |
 |---|---|
-| 每功能步骤文档 | `docs/steps/F00…F25-*.md`（25 篇） |
+| 每功能步骤文档 | `docs/steps/F00…F26-*.md`（26 篇） |
 | 追加 UI 证据 | `docs/ui/overview-new/`（1040–1440 四档概览）、`docs/ui/icon-demo/`（真实/默认图标）、`docs/ui/qq-playing/`（QQ 75 行真机） |
 | UI 方向/审计/截图 | `docs/ui/DESIGN_DIRECTION.md`、`AUDIT-before.md`、`AUDIT-after.md`、`U1-U3-implementation.md`、`U4-evidence.md`、`*.png`（21 张 debug 三档） |
 | release smoke | `docs/f21-smoke/*.png`（21 张，release 构建 + 真实数据目录） |
@@ -178,6 +185,7 @@
 7. **真机自检默认写读回音量，新增 `--self-test-readonly`** 以满足「测试期间音量保持 0」。
 8. **QRC 首部元数据按启发式削掉**（含「歌名 - 歌手」行），女鞋首行因此是 24.611s 的第一句歌词，而不是 0 秒的歌名；比原验收「首行歌名」更接近听感，已记账。
 9. **播放器图标失败不重试**：取不到就固定画默认音符，避免每帧探测受保护进程；重启应用可重取。
+10. **暂停 2 s 回默认时钟**：原 `spec_lyrics_ui` §4.7/§4.8 只要求暂停退化为 Center、离开歌词模式限切换/关同步/无歌词/断开；用户实测要求暂停回时钟，因此新增延时恢复，短暂暂停不闪屏。
 
 ## 7 建议的下一步（按价值排序）
 
@@ -190,5 +198,5 @@
 
 ## 8 结论
 
-夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、全量门禁绿（448 passed / 16 ignored）。
+夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、运行时三修、全量门禁绿（451 passed / 16 ignored）。
 未验证项都写了「为什么没验」「怎么验」，没有用 fixture 冒充真机、没有用文案冒充功能。
