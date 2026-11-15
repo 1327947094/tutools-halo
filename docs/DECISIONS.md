@@ -37,3 +37,6 @@
 | 2026-11-15 18:20 | 进度上报与本地外推差异大时采信上报：后拖 >750 ms、前拖 ≥1 s；小幅差异仍防抖 | 原逻辑把真实 seek 当抖动，向前拖会被外推吞掉几分钟；100 ms 轮询下 1 s 足够区分 seek 与读取延迟 | F26；timeline.rs `FORWARD_SEEK_THRESHOLD_MS` + 回归测试 |
 | 2026-11-15 18:54 | 音量/音效界面路径只写不立刻回读，写成功即采用请求值；回读只留给自检 | 固件异步应用音量，写完马上 query 常拿到旧值（旧日志「请求 1，设备返回 5」）；回读还要三次 HID 往返，滑块命令排队后延迟数十秒 | F27；device_worker::SetVolume/SetSoundMode + SetVolumeAndConfirm 自检专用 |
 | 2026-11-15 18:54 | 工作线程合并排队中的连续 SetVolume，只写最后一个值；非音量命令进 pending 保持顺序 | 单条写入实测 633 ms，16 档滑块逐条排队就是十几秒；UI 防抖只能减少投递，latest-wins 才是最终防线 | F27；coalesce_volume + 2 条单测 |
+| 2026-11-15 19:40 | 隐藏窗口的托盘事件必须先由托盘线程原生 ShowWindow 唤醒，再发 viewport 消息 | eframe/winit 隐藏后不再跑 update，纯 send_viewport_cmd(Visible)/request_repaint 不会被消费；实测第一次只发消息 4 秒后进程仍存活 | F28；tray::show_main_window + Tray::set_wake；隐藏/可见退出均 exit 0 |
+| 2026-11-15 19:40 | 离开原生文字歌词时恢复设备屏幕：有 pending 用 last_scene，否则 Clock 0；只有文字被改过才 restore_custom_text | 只关音乐歌词通道会把设备留在 mode 2 歌词画面；无条件恢复空文字又会擦掉设备自己的显示，与原版 _restore_lyric_display_locked 一致 | F28；manager::restore_lyric_display + 单测；CM_EE 由 mode 2 回到 mode 1 |
+| 2026-11-15 19:40 | 托盘「切换连接」在窗口原本隐藏时，执行完重新隐藏 | 托盘快捷操作不应该把窗口意外留在前台；只影响原本隐藏的状态 | F28；hidden_to_tray + qa-tray-toggle.py |

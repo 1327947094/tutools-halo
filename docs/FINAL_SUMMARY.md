@@ -1,8 +1,8 @@
 # FINAL_SUMMARY — Tutools-Halo 夜间执行
 
 > 日期：2026-11-15 凌晨到上午。基线：`7b5bb69`（M0–M4，245 tests，7 页可跑）。
-> 状态：**U1–U4 + F00–F27 全部 done**；工作区门禁全绿（453 passed / 16 ignored）；真机只读自检通过；F27 探针只写当前音效模式，未改音量（现场音量 9，用户已调离 0）。
-> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（33 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
+> 状态：**U1–U4 + F00–F28 全部 done**；工作区门禁全绿（454 passed / 16 ignored）；真机只读自检通过；F28 隐藏托盘退出与原生文字回时钟已用硬件只读探针验证；F27/F28 未改音量（现场音量 9，用户已调离 0）。
+> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（36 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
 
 ## 1 三分钟了解
 
@@ -13,7 +13,8 @@
 5. 场景、文字、灯光、音量、设置、日志全部接真机读路径；场景下发（CM_ED03）有完整守卫和行内二次确认，但因无真实资源包且红线要求，**没有向真机写壁纸/场景**。
 6. 追加交付（F23–F25）：概览按原版「控制中心」重做（三卡自适应、1040–1440 无滚动条）、播放器图标从本机 exe 提取并缓存（未安装时画矢量音符）、QQ 本地 QRC 歌词接入（松花 98→75 行，真机截图 `docs/ui/qq-playing/`）。
 7. 运行时三修（F26）：托盘「退出」真正结束进程（不再被关闭到托盘吞掉）、暂停 2 s 让 Halo 回默认时钟（恢复播放立即重发当前行）、外部拖动进度条前后跳都跟随。
-8. 音量/音效延迟（F27）：界面写成功即更新，不再等两次回读；工作线程只写滑块最终值。真机单写 633 ms、回读 275 ms，原先 16 档逐条排队到几十秒；453 passed / 16 ignored。
+8. 音量/音效延迟（F27）：界面写成功即更新，不再等两次回读；工作线程只写滑块最终值。真机单写 633 ms、回读 275 ms，原先 16 档逐条排队到几十秒。
+9. 隐藏托盘退出与原生文字回时钟（F28）：托盘事件先原生 ShowWindow 唤醒隐藏窗口；离开歌词时恢复音乐歌词、原生文字和场景/时钟，不再停在最后一帧；454 passed / 16 ignored。
 
 ## 2 批次与提交
 
@@ -40,6 +41,7 @@
 | F25 | QQ 本地 QRC 歌词 | done | b61948d |
 | F26 | 托盘退出/暂停回时钟/进度跟随 | done | 8b519e6 |
 | F27 | 音量/音效写入延迟 | done | b3db195 |
+| F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 |
 | F21 | 全量验收 | done | 本文 + docs/steps/F21-acceptance.md |
 | F22 | 本总结 | done | 本文 |
 
@@ -155,15 +157,21 @@
 - 结果：两条合并单测 + 全量门禁 **453 passed / 16 ignored**，clippy 干净；真机探针 `set_sound_mode(Movie)`=633 ms、`query_audio_state`=275 ms（未改音量）。
 - 遗留：界面端到端未复测；单条写入仍是设备侧 ~0.6 s，若单击音效仍嫌慢，下一步改成写后延迟一次刷新。
 
+### F28 隐藏托盘退出与原生文字回时钟
+- 方案：托盘线程先调 `show_main_window`（FindWindowW + ShowWindow/SW_SHOWNOACTIVATE），再发 viewport 消息，让隐藏窗口的 update 恢复；`hidden_to_tray` 记录原本隐藏状态，Toggle 执行完重新隐藏。歌词侧 `restore_lyric_display` 按原版顺序恢复音乐歌词 → 原生文字（仅改过时）→ last_scene/Clock，清 pending；`shutdown` 先 Leave 再 Disconnect。
+- 结果：隐藏窗口托盘退出、托盘显示、Toggle 隐藏三套脚本 exit 0；歌词自检「已还原设备文字」；CM_EE 原生文字离开后由 mode 2 回到 mode 1 时钟；新增 1 条设备单测；**454 passed / 16 ignored**，clippy 干净；release 7,299,072 bytes smoke 通过。
+- 遗留：QQ 实际暂停的界面端到端未验证（QQ 主窗口隐藏、`--player-self-test` 报未找到），需用户用 release 按 F28 §7 复测；现场音量 9，本轮未写音量。
+- 详见 [docs/steps/F28-hidden-tray-clock.md](steps/F28-hidden-tray-clock.md)。
+
 ### F21 验收
-- 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F27 合并后复跑 **453 passed / 16 ignored**（新增 30 条），clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
+- 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F28 合并后复跑 **454 passed / 16 ignored**（新增 31 条），clippy -D warnings 全绿；release 构建 41.70s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
 - 详见 [docs/steps/F21-acceptance.md](steps/F21-acceptance.md)。
 
 ## 4 证据索引
 
 | 类别 | 位置 |
 |---|---|
-| 每功能步骤文档 | `docs/steps/F00…F27-*.md`（27 篇） |
+| 每功能步骤文档 | `docs/steps/F00…F28-*.md`（28 篇） |
 | 追加 UI 证据 | `docs/ui/overview-new/`（1040–1440 四档概览）、`docs/ui/icon-demo/`（真实/默认图标）、`docs/ui/qq-playing/`（QQ 75 行真机） |
 | UI 方向/审计/截图 | `docs/ui/DESIGN_DIRECTION.md`、`AUDIT-before.md`、`AUDIT-after.md`、`U1-U3-implementation.md`、`U4-evidence.md`、`*.png`（21 张 debug 三档） |
 | release smoke | `docs/f21-smoke/*.png`（21 张，release 构建 + 真实数据目录） |
@@ -205,5 +213,5 @@
 
 ## 8 结论
 
-夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、运行时三修、音量/音效延迟修复、全量门禁绿（453 passed / 16 ignored）。
+夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、运行时三修、音量/音效延迟修复、隐藏托盘退出与原生文字回时钟，全量门禁绿（454 passed / 16 ignored）。
 未验证项都写了「为什么没验」「怎么验」，没有用 fixture 冒充真机、没有用文案冒充功能。

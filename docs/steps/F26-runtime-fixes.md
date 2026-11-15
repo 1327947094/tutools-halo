@@ -60,8 +60,10 @@ eframe 的 `close_requested` 同时服务标题栏 X、Alt+F4 和托盘退出。
 时钟立刻被顶掉。2 s 缓冲是为了手滑按到暂停时不闪屏；用户明确要求暂停回时钟，
 所以这是一个有意的行为扩展（见 §5）。
 
-设备侧 `DeviceCommand::LeaveLyricMode` 在 `device_worker.rs` 里映射为
-`manager.restore_music_lyrics()`。
+设备侧 `DeviceCommand::LeaveLyricMode` 在 `device_worker.rs` 里原本映射为
+`manager.restore_music_lyrics()`。F28 发现这只关音乐歌词通道、不清原生文字和场景，
+已改为 `manager.restore_lyric_display()`（恢复文字/场景/时钟），详见
+[F28-hidden-tray-clock.md](F28-hidden-tray-clock.md)。
 
 ### 2.3 拖动进度条直接采信上报位置
 
