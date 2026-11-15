@@ -40,3 +40,6 @@
 | 2026-11-15 19:40 | 隐藏窗口的托盘事件必须先由托盘线程原生 ShowWindow 唤醒，再发 viewport 消息 | eframe/winit 隐藏后不再跑 update，纯 send_viewport_cmd(Visible)/request_repaint 不会被消费；实测第一次只发消息 4 秒后进程仍存活 | F28；tray::show_main_window + Tray::set_wake；隐藏/可见退出均 exit 0 |
 | 2026-11-15 19:40 | 离开原生文字歌词时恢复设备屏幕：有 pending 用 last_scene，否则 Clock 0；只有文字被改过才 restore_custom_text | 只关音乐歌词通道会把设备留在 mode 2 歌词画面；无条件恢复空文字又会擦掉设备自己的显示，与原版 _restore_lyric_display_locked 一致 | F28；manager::restore_lyric_display + 单测；CM_EE 由 mode 2 回到 mode 1 |
 | 2026-11-15 19:40 | 托盘「切换连接」在窗口原本隐藏时，执行完重新隐藏 | 托盘快捷操作不应该把窗口意外留在前台；只影响原本隐藏的状态 | F28；hidden_to_tray + qa-tray-toggle.py |
+| 2026-11-15 21:10 | 文字更新按批写帧，只在批末排空一次回显，窗口 30 ms | 一次文字 3–4 帧，逐帧 `drain_for(120)` 光排空就 0.4–0.6 s；30 ms 窗口下连续 5 次更新后的恢复查询仍正确 | F29；manager::write_frames |
+| 2026-11-15 21:10 | IO 读闭包必须使用请求里的单包超时，不能硬编码 1200 ms | `drain_for(120)` 的 50 ms 切片被写死成 1200 ms 后，实测每次排空 620–635 ms，一次歌词更新约 0.9 s；改成 `read_report(timeout.max(1))` 后排空回到 30–45 ms | F29；device_worker/main 读闭包 |
+| 2026-11-15 21:10 | 歌词槽轮询 250 ms → 50 ms | HID 写已在独立 IO 线程，250 ms 只会让新行多等一拍；50 ms 保持 20 Hz 低开销，把「行已变未发」窗口压到 50 ms 内 | F29；device_worker::LYRIC_TICK_MS |

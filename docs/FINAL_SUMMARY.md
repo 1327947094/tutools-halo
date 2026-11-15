@@ -1,8 +1,8 @@
 # FINAL_SUMMARY — Tutools-Halo 夜间执行
 
 > 日期：2026-11-15 凌晨到上午。基线：`7b5bb69`（M0–M4，245 tests，7 页可跑）。
-> 状态：**U1–U4 + F00–F28 全部 done**；工作区门禁全绿（454 passed / 16 ignored）；真机只读自检通过；F28 隐藏托盘退出与原生文字回时钟已用硬件只读探针验证；F27/F28 未改音量（现场音量 9，用户已调离 0）。
-> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（36 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
+> 状态：**U1–U4 + F00–F29 全部 done**；工作区门禁全绿（454 passed / 16 ignored）；真机只读自检通过；F28 隐藏托盘退出与原生文字回时钟、F29 歌词下发延迟已用硬件探针验证（只写文字/屏幕，未改音量）；F27–F29 未改音量（现场音量 9，用户已调离 0）。
+> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（39 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
 
 ## 1 三分钟了解
 
@@ -15,6 +15,7 @@
 7. 运行时三修（F26）：托盘「退出」真正结束进程（不再被关闭到托盘吞掉）、暂停 2 s 让 Halo 回默认时钟（恢复播放立即重发当前行）、外部拖动进度条前后跳都跟随。
 8. 音量/音效延迟（F27）：界面写成功即更新，不再等两次回读；工作线程只写滑块最终值。真机单写 633 ms、回读 275 ms，原先 16 档逐条排队到几十秒。
 9. 隐藏托盘退出与原生文字回时钟（F28）：托盘事件先原生 ShowWindow 唤醒隐藏窗口；离开歌词时恢复音乐歌词、原生文字和场景/时钟，不再停在最后一帧；454 passed / 16 ignored。
+10. 歌词下发延迟（F29）：文字更新改为按批写帧、只排空一次回显，读闭包按请求超时读，歌词槽 250→50 ms；真机一次更新 0.9 s→约 0.04 s，全量 454 passed / 16 ignored。
 
 ## 2 批次与提交
 
@@ -42,6 +43,7 @@
 | F26 | 托盘退出/暂停回时钟/进度跟随 | done | 8b519e6 |
 | F27 | 音量/音效写入延迟 | done | b3db195 |
 | F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 |
+| F29 | 歌词下发延迟 | done | c9d930d |
 | F21 | 全量验收 | done | 本文 + docs/steps/F21-acceptance.md |
 | F22 | 本总结 | done | 本文 |
 
@@ -163,6 +165,12 @@
 - 遗留：QQ 实际暂停的界面端到端未验证（QQ 主窗口隐藏、`--player-self-test` 报未找到），需用户用 release 按 F28 §7 复测；现场音量 9，本轮未写音量。
 - 详见 [docs/steps/F28-hidden-tray-clock.md](steps/F28-hidden-tray-clock.md)。
 
+### F29 歌词下发延迟
+- 方案：`write_frames` 连续写文字/效果/对齐（或歌词/开关/布局）后只 `drain_for(30)` 一次；IO 读闭包改用请求里的单包超时，不再硬编码 1200 ms；`LYRIC_TICK_MS` 250→50。根因是 `drain_for(120)` 被 1200 ms 读超时拖成 ~630 ms，一次 3 帧更新约 0.9 s。
+- 结果：真机发送侧 native 636.6/908–918 ms → 38–48 ms，lyric 900–918 → 37–41 ms，restore 3357 → 165 ms；连续 5 次更新后恢复查询仍正确；454 passed / 16 ignored，clippy 干净；`--lyric-self-test` 通过。
+- 遗留：QQ/网易云实际播放的界面端到端未复测（本环境 QQ 主窗口隐藏），需用户播放带歌词的歌确认；30 ms 是经验窗口，若偶发查询读到旧回显先调回 60–120 ms。
+- 详见 [docs/steps/F29-lyric-latency.md](steps/F29-lyric-latency.md)。
+
 ### F21 验收
 - 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F28 合并后复跑 **454 passed / 16 ignored**（新增 31 条），clippy -D warnings 全绿；release 构建 41.70s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
 - 详见 [docs/steps/F21-acceptance.md](steps/F21-acceptance.md)。
@@ -171,7 +179,7 @@
 
 | 类别 | 位置 |
 |---|---|
-| 每功能步骤文档 | `docs/steps/F00…F28-*.md`（28 篇） |
+| 每功能步骤文档 | `docs/steps/F00…F29-*.md`（29 篇） |
 | 追加 UI 证据 | `docs/ui/overview-new/`（1040–1440 四档概览）、`docs/ui/icon-demo/`（真实/默认图标）、`docs/ui/qq-playing/`（QQ 75 行真机） |
 | UI 方向/审计/截图 | `docs/ui/DESIGN_DIRECTION.md`、`AUDIT-before.md`、`AUDIT-after.md`、`U1-U3-implementation.md`、`U4-evidence.md`、`*.png`（21 张 debug 三档） |
 | release smoke | `docs/f21-smoke/*.png`（21 张，release 构建 + 真实数据目录） |
@@ -213,5 +221,5 @@
 
 ## 8 结论
 
-夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、运行时三修、音量/音效延迟修复、隐藏托盘退出与原生文字回时钟，全量门禁绿（454 passed / 16 ignored）。
+夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、运行时三修、音量/音效延迟修复、隐藏托盘退出与原生文字回时钟、歌词下发延迟，全量门禁绿（454 passed / 16 ignored）。
 未验证项都写了「为什么没验」「怎么验」，没有用 fixture 冒充真机、没有用文案冒充功能。
