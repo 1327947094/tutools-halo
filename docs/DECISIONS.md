@@ -43,3 +43,6 @@
 | 2026-11-15 21:10 | 文字更新按批写帧，只在批末排空一次回显，窗口 30 ms | 一次文字 3–4 帧，逐帧 `drain_for(120)` 光排空就 0.4–0.6 s；30 ms 窗口下连续 5 次更新后的恢复查询仍正确 | F29；manager::write_frames |
 | 2026-11-15 21:10 | IO 读闭包必须使用请求里的单包超时，不能硬编码 1200 ms | `drain_for(120)` 的 50 ms 切片被写死成 1200 ms 后，实测每次排空 620–635 ms，一次歌词更新约 0.9 s；改成 `read_report(timeout.max(1))` 后排空回到 30–45 ms | F29；device_worker/main 读闭包 |
 | 2026-11-15 21:10 | 歌词槽轮询 250 ms → 50 ms | HID 写已在独立 IO 线程，250 ms 只会让新行多等一拍；50 ms 保持 20 Hz 低开销，把「行已变未发」窗口压到 50 ms 内 | F29；device_worker::LYRIC_TICK_MS |
+| 2026-11-16 00:45 | 长行按 32 个半列（16 全角字）切页，每页停留 = 本行显示时间 ÷ 页数（下限 1.2 s），时间轴未知退回 2.4 s | 真机实测 A106 文字缓冲只有 48 字节，超长既不是截断也不是自滚，而是整屏黑掉；固定节拍与歌不同步，用户要求按行时长均分（m00653） | F30；paging.rs + device_worker::page_dwell |
+| 2026-11-16 00:45 | 原生文字通道在 send_custom_text 里再按 A106_STABLE_LYRIC_COLUMNS（16 字 / 32 列 / 48 字节）封顶，滚动布局同样 | 滚动布局也只装 48 字节（20 全角 = 60 字节即黑屏），原版 32 字上限不能信；封顶是防黑屏的最后一层 | F30；manager::send_custom_text |
+| 2026-11-16 00:45 | 真机探针命令保留在 main.rs：--lyric-long-line-self-test（12 步交互）、--lyric-probe-step <n>（单步；11 = 分页演示） | 固件行为只能靠硬件确认；探针走 SendProbeText + send_raw_custom_text 绕开分页与截断，生产路径不受影响 | F30；main.rs |
