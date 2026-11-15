@@ -75,6 +75,9 @@ pub struct PipelineOutput {
     pub timeline: TimelineState,
     /// 当前该显示的歌词行文本；空表示「没有可显示的行」。
     pub text: String,
+    /// 这一行在屏幕上该停多久：下一行的起点（末行用曲长）减去本行起点。
+    /// 播放器直给的行没有时间轴，给 `None`（分页退化为固定节拍）。
+    pub line_duration_ms: Option<i64>,
     pub line_key: Option<LineKey>,
     pub layout: TextLayout,
     /// 文档发生了替换（GUI 的时间轴要重画）。
@@ -283,10 +286,17 @@ impl LyricPipeline {
             self.no_lyrics_restore_done = false;
         }
 
+        let line_duration_ms = if direct {
+            None
+        } else {
+            self.line_duration_ms(line_index, input.duration_ms)
+        };
+
         PipelineOutput {
             status: input.status,
             timeline,
             text,
+            line_duration_ms,
             line_key,
             layout,
             document_changed,
@@ -294,6 +304,20 @@ impl LyricPipeline {
             reset_line,
             leave_lyric_mode,
         }
+    }
+
+    /// 这一行在屏幕上该停多久：下一行的起点（末行用曲长）减去本行起点。
+    fn line_duration_ms(&self, line_index: i64, track_duration_ms: i64) -> Option<i64> {
+        let index = usize::try_from(line_index).ok()?;
+        let line = self.document.lines.get(index)?;
+        let end = self
+            .document
+            .lines
+            .get(index + 1)
+            .map(|next| next.start_ms)
+            .filter(|end| *end > line.start_ms)
+            .or_else(|| (track_duration_ms > line.start_ms).then_some(track_duration_ms))?;
+        Some(end - line.start_ms)
     }
 }
 
@@ -394,6 +418,36 @@ mod tests {
         assert!(out.text.is_empty());
         assert!(out.line_key.is_none());
         assert!(out.reset_line, "首次采样视同换歌，必须清行");
+    }
+
+    #[test]
+    fn line_duration_is_the_gap_to_the_next_line() {
+        let (mut p, clock) = pipeline_with_clock(empty_loader());
+        let mut input = input_at(0);
+        input.lrc_text = demo_lrc().into();
+        assert_eq!(p.update(&input).line_duration_ms, Some(5_000), "第一行停 5 秒");
+
+        clock.advance_ms(5_000);
+        let mut input = input_at(5_000);
+        input.lrc_text = demo_lrc().into();
+        assert_eq!(p.update(&input).line_duration_ms, Some(5_000));
+
+        // 末行没有下一行，用曲长收尾。
+        clock.advance_ms(5_000);
+        let mut input = input_at(10_000);
+        input.lrc_text = demo_lrc().into();
+        let third = p.update(&input);
+        assert_eq!(third.text, "第三行");
+        assert_eq!(third.line_duration_ms, Some(190_000));
+    }
+
+    #[test]
+    fn a_player_supplied_line_has_no_duration() {
+        let mut p = pipeline(empty_loader());
+        let mut input = input_at(0);
+        input.lyric_line = "播放器直给".into();
+        let out = p.update(&input);
+        assert_eq!(out.line_duration_ms, None, "没有时间轴就别猜");
     }
 
     #[test]

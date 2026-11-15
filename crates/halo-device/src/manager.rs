@@ -18,11 +18,11 @@ use halo_core::protocol::commands::{
 };
 use halo_core::protocol::constants::{
     model, Command, SoundMode, TextColor, TextLayout, UiPreset,
-    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH, A106_STABLE_LYRIC_COLUMNS,
 };
 use halo_core::protocol::response::parse_response_frame;
 use halo_core::protocol::text::{
-    build_custom_static_report, build_custom_text_effect_report,
+    build_custom_scroll_report, build_custom_static_report, build_custom_text_effect_report,
     build_custom_text_reports_from_bytes, build_layout_report, build_lyric_enable_report,
     build_lyric_text_reports, custom_text_bytes, custom_text_character_limit,
 };
@@ -578,7 +578,12 @@ impl DeviceManager {
             context.cooldowns.check_native(layout, now)?;
         }
 
-        let max_characters = custom_text_character_limit(layout);
+        // 真机实测（2026-11-16）：原生通道的文字缓冲是 48 字节 = 32 个半列。
+        // 发 20 个全角字（60 字节）不是被截断，而是整屏黑掉，滚动布局也一样 ——
+        // 所以这里按「一屏 16 个全角字」封顶，更长的行由上层分页
+        // （`halo_core::lyrics::paging`）切成多页轮播。
+        let max_characters =
+            custom_text_character_limit(layout).min(A106_STABLE_LYRIC_COLUMNS as usize);
         let bytes = custom_text_bytes(text, max_characters)?;
         let reports = build_custom_text_reports_from_bytes(
             &bytes,
@@ -622,6 +627,55 @@ impl DeviceManager {
                 Err(err)
             }
         }
+    }
+
+    /// 自检专用：按原始字节发原生文字，**不做** 16/32 列的客户端截断。
+    ///
+    /// 正常歌词路径必须走 [`Self::send_custom_text`]（原版 `_custom_text_bytes`
+    /// 按列截断）。这条只给 `--lyric-long-line-self-test` 用：要观察固件自己
+    /// 怎么处理超宽文本，就不能在客户端先截掉，否则测到的永远是截断后的结果。
+    ///
+    /// 记账与 `send_custom_text` 一致（`custom_text_modified` + 快照），
+    /// 这样 `LeaveLyricMode` 会照常把设备文字还原回去。
+    pub fn send_raw_custom_text(
+        &mut self,
+        bytes: &[u8],
+        layout: TextLayout,
+        color: TextColor,
+    ) -> HaloResult<()> {
+        if route(layout)? != TextChannel::Native {
+            return Err(HaloError::UnsupportedTextLayout);
+        }
+        let reports =
+            build_custom_text_reports_from_bytes(bytes, A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH)?;
+        let effect = build_custom_text_effect_report(layout, color, 0)?;
+        // 原版 `_try_native_text_locked` 在 effect 之后按布局补一帧：静态是
+        // alignment，滚动是方向（`reports/device__manager.dis.txt:33031/33038`）。
+        // 生产路径 `send_custom_text` 只补了静态那一帧，滚动方向一直没发过 ——
+        // 探针按原版补齐，免得把「缺方向帧导致不滚」误判成固件不支持。
+        let mode = if layout.is_scroll() {
+            build_custom_scroll_report(layout, color, 0)?
+        } else {
+            build_custom_static_report(layout, color, 0)?
+        };
+
+        let mut frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
+        frames.push(effect.as_slice());
+        frames.push(mode.as_slice());
+        self.write_frames(&frames)?;
+
+        if let Some(context) = self.contexts.active_mut() {
+            context.custom_text_modified = true;
+            context.custom_text_visible_reports = Some(reports);
+            context.custom_scroll_active = layout.is_scroll();
+            context.custom_scroll_layout = Some(layout);
+            context.custom_scroll_color = Some(color);
+            context.custom_text_snapshot = Some(CustomTextSnapshot {
+                package_max_length: A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+                visible_reports: None,
+            });
+        }
+        Ok(())
     }
 
     /// 关闭原生自定义文字，把设备拉回它自己的文字。

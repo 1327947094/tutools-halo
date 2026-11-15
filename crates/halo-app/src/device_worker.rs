@@ -20,7 +20,7 @@ use halo_core::error::HaloError;
 use halo_core::protocol::commands::LightingState;
 use halo_core::protocol::constants::{model, SoundMode, TextColor, TextLayout, UiPreset};
 use halo_device::io_thread::IoHandle;
-use halo_core::protocol::text::custom_text_character_limit;
+use halo_core::lyrics::paging::split_pages;
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
 use halo_device::text_channel::{route, TextChannel};
@@ -296,6 +296,12 @@ pub enum DeviceCommand {
         layout: TextLayout,
         color: TextColor,
     },
+    /// 自检专用：把超宽文本原样发出去（不截断），只给长句探针用。
+    SendProbeText {
+        text: String,
+        layout: TextLayout,
+        color: TextColor,
+    },
     /// 恢复设备自己的文字显示（原版 `leave_lyric_mode`）。
     LeaveLyricMode,
     #[allow(dead_code)] // F12 接入 CM_ED03 场景下发后构造
@@ -488,12 +494,84 @@ fn execute_command(pool: &mut DevicePool, tx: &Sender<DeviceEvent>, command: Dev
     true
 }
 
+/// 长行分页的兜底翻页间隔：时间轴未知（播放器直给一行、没有曲长）时用它。
+///
+/// 真机实测（2026-11-16）：1.8 s 一页「没看清就跳了」，2.4 s 正好。
+pub(crate) const LYRIC_PAGE_DWELL: Duration = Duration::from_millis(2400);
+
+/// 每页最短停留：一行 3 秒却有 3 页时，均分会变成 1 秒一闪，不如让末页被下一行截掉。
+const MIN_PAGE_DWELL: Duration = Duration::from_millis(1200);
+
+/// 一行分 `pages` 页时每页停多久：把这一行的显示时间均分给各页。
+///
+/// 用户定的规则（m00653）：「改为当前这句歌词的显示时间/页数」—— 翻页跟着歌走，
+/// 而不是固定节拍；时间轴未知时才退回 `LYRIC_PAGE_DWELL`。
+fn page_dwell(duration_ms: Option<i64>, pages: usize) -> Duration {
+    let pages = pages.max(1) as u64;
+    match duration_ms.filter(|ms| *ms > 0) {
+        Some(ms) => Duration::from_millis(ms as u64 / pages).max(MIN_PAGE_DWELL),
+        None => LYRIC_PAGE_DWELL,
+    }
+}
+
+/// 当前这一行的分页轮播状态（F30）。
+///
+/// 一行超过一屏（32 个半列）时切成多页，`send_due_lyric` 每拍检查一次是否到点翻页。
+/// 只保留当前行：新行到达就整份替换，不排队。
+#[derive(Debug, Default)]
+struct LyricPager {
+    pages: Vec<String>,
+    index: usize,
+    next_at: Option<Instant>,
+    /// 本行每页停多久（`page_dwell` 算出来，整行不变）。
+    dwell: Duration,
+    layout: Option<TextLayout>,
+    color: Option<TextColor>,
+}
+
+impl LyricPager {
+    /// 开始轮播一行；只有一页时不再排下一拍。
+    fn start(
+        &mut self,
+        pages: Vec<String>,
+        layout: TextLayout,
+        color: TextColor,
+        duration_ms: Option<i64>,
+    ) {
+        self.dwell = page_dwell(duration_ms, pages.len());
+        self.index = 0;
+        self.next_at = (pages.len() > 1).then(|| Instant::now() + self.dwell);
+        self.pages = pages;
+        self.layout = Some(layout);
+        self.color = Some(color);
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 到点则推进一页；`None` 表示这一拍不翻。
+    fn next_page(&mut self) -> Option<String> {
+        if self.pages.len() <= 1 {
+            return None;
+        }
+        if Instant::now() < self.next_at? {
+            return None;
+        }
+        self.index = (self.index + 1) % self.pages.len();
+        self.next_at = Some(Instant::now() + self.dwell);
+        Some(self.pages[self.index].clone())
+    }
+}
+
 /// 真正持有 DeviceManager 与 HID 句柄的一侧。
 struct DevicePool {
     manager: DeviceManager,
     snapshot: DeviceSnapshot,
     /// 歌词槽里的时间基准（槽用毫秒 i64，与 `Instant` 无关，便于单测注入）。
     started: Instant,
+    /// 长行分页轮播（F30）。
+    pager: LyricPager,
 }
 
 impl DevicePool {
@@ -502,6 +580,7 @@ impl DevicePool {
             manager: DeviceManager::new(),
             snapshot: DeviceSnapshot::default(),
             started: Instant::now(),
+            pager: LyricPager::default(),
         }
     }
 
@@ -568,6 +647,23 @@ impl DevicePool {
             DeviceCommand::SendCustomText { text, layout, color } => {
                 self.manager.send_custom_text(&text, layout, color).map_err(show)
             }
+            DeviceCommand::SendProbeText { text, layout, color } => {
+                // 长句探针：原生通道走不截断的 raw 路径，歌词 lane 本来就不截
+                // （只有 255 字节上限），两种通道都不经过 `lyric_line_text`。
+                let result = match lyric_channel(layout) {
+                    TextChannel::LyricLane => {
+                        self.manager.send_lyric_text(&text, layout, color).map_err(show)
+                    }
+                    TextChannel::Native => self
+                        .manager
+                        .send_raw_custom_text(text.as_bytes(), layout, color)
+                        .map_err(show),
+                };
+                if result.is_ok() {
+                    self.snapshot.lyric_text = Some(text);
+                }
+                result
+            }
             DeviceCommand::LeaveLyricMode => {
                 let result = self.manager.restore_lyric_display().map_err(show);
                 self.snapshot.lyric_text = None;
@@ -602,45 +698,92 @@ impl DevicePool {
     /// 三个契约点：① 未连接时**不消费**槽（连上后自然补发最新行）；
     /// ② 写成功才 `confirm`，失败走 0.5 s 退避且**不重发同一份残留**；
     /// ③ 通道由布局决定（上下切换→歌词 lane，其余→原生文字），失败不会在两条通道间来回切。
+    ///
+    /// F30：一行超过一屏（32 个半列）时切成多页，把这一行的显示时间均分给各页轮播 ——
+    /// 真机实测固件对超宽文本不是截断、而是整屏黑掉，客户端必须自己分页。
     fn send_due_lyric(&mut self, slot: &LyricSlot, sync_enabled: bool) -> bool {
         if !self.manager.is_connected() {
+            self.pager.reset();
+            return false;
+        }
+        // 槽被清空（停歌/换歌/无歌词）时停止轮播，否则旧行会被一直翻页。
+        if slot.desired().is_none() {
+            self.pager.reset();
             return false;
         }
         let now_ms = self.started.elapsed().as_millis() as i64;
-        let Some(pending) = slot.take_due(now_ms, sync_enabled) else {
+        if let Some(pending) = slot.take_due(now_ms, sync_enabled) {
+            let pages = split_pages(&pending.command.text);
+            let first = pages[0].clone();
+            return match self.write_lyric(&first, pending.command.layout, pending.command.color) {
+                Ok(()) => {
+                    slot.confirm(&pending);
+                    self.pager.start(
+                        pages,
+                        pending.command.layout,
+                        pending.command.color,
+                        pending.command.duration_ms,
+                    );
+                    self.set_lyric_text(first)
+                }
+                Err(err) => {
+                    slot.fail(&pending, now_ms);
+                    self.pager.reset();
+                    self.set_lyric_error(err)
+                }
+            };
+        }
+
+        // 没有新行：到点翻下一页。
+        if !sync_enabled {
+            return false;
+        }
+        let (Some(layout), Some(color)) = (self.pager.layout, self.pager.color) else {
             return false;
         };
-        let text = lyric_line_text(&pending.command.text, pending.command.layout);
-        let result = match lyric_channel(pending.command.layout) {
-            TextChannel::LyricLane => {
-                self.manager
-                    .send_lyric_text(&text, pending.command.layout, pending.command.color)
-            }
-            TextChannel::Native => {
-                self.manager
-                    .send_custom_text(&text, pending.command.layout, pending.command.color)
-            }
+        let Some(page) = self.pager.next_page() else {
+            return false;
         };
-        match result {
-            Ok(()) => {
-                slot.confirm(&pending);
-                if self.snapshot.lyric_text.as_deref() == Some(text.as_str()) {
-                    return false;
-                }
-                self.snapshot.lyric_text = Some(text);
-                self.snapshot.last_error = None;
-                true
-            }
+        match self.write_lyric(&page, layout, color) {
+            Ok(()) => self.set_lyric_text(page),
             Err(err) => {
-                slot.fail(&pending, now_ms);
-                let message = format!("歌词下发失败：{err}");
-                if self.snapshot.last_error.as_deref() == Some(message.as_str()) {
-                    return false;
-                }
-                self.snapshot.last_error = Some(message);
-                true
+                // 失败就停轮播，别每页都刷一条错误。
+                self.pager.next_at = None;
+                self.set_lyric_error(err)
             }
         }
+    }
+
+    /// 按布局把一页文字写到对应通道。
+    fn write_lyric(
+        &mut self,
+        text: &str,
+        layout: TextLayout,
+        color: TextColor,
+    ) -> Result<(), String> {
+        let result = match lyric_channel(layout) {
+            TextChannel::LyricLane => self.manager.send_lyric_text(text, layout, color),
+            TextChannel::Native => self.manager.send_custom_text(text, layout, color),
+        };
+        result.map_err(|err| err.to_string())
+    }
+
+    fn set_lyric_text(&mut self, text: String) -> bool {
+        if self.snapshot.lyric_text.as_deref() == Some(text.as_str()) {
+            return false;
+        }
+        self.snapshot.lyric_text = Some(text);
+        self.snapshot.last_error = None;
+        true
+    }
+
+    fn set_lyric_error(&mut self, err: String) -> bool {
+        let message = format!("歌词下发失败：{err}");
+        if self.snapshot.last_error.as_deref() == Some(message.as_str()) {
+            return false;
+        }
+        self.snapshot.last_error = Some(message);
+        true
     }
 
     fn scan(&mut self) -> Result<(), String> {
@@ -787,17 +930,6 @@ fn device_entries(devices: &[DeviceInfo]) -> Vec<DeviceEntry> {
 /// UnsupportedTextLayout 拒绝（既不上屏又刷日志）。
 fn lyric_channel(layout: TextLayout) -> TextChannel {
     route(layout).unwrap_or(TextChannel::Native)
-}
-
-/// 原生通道有字符上限（静态 16 / 滚动 32），歌词行超出时按字符截断而不是报错。
-fn lyric_line_text(text: &str, layout: TextLayout) -> String {
-    if lyric_channel(layout) == TextChannel::LyricLane {
-        text.to_string()
-    } else {
-        text.chars()
-            .take(custom_text_character_limit(layout))
-            .collect()
-    }
 }
 
 /// 成功下发后写进快照的那一行：分类 / 场景 / 字节数。
@@ -994,24 +1126,54 @@ mod tests {
     }
 
     #[test]
-    fn static_lyric_line_is_truncated_to_the_native_limit() {
-        let long = "一二三四五六七八九十".repeat(4);
-        assert_eq!(
-            lyric_line_text(&long, TextLayout::Center).chars().count(),
-            16
+    fn a_single_page_line_does_not_schedule_a_flip() {
+        let mut pager = LyricPager::default();
+        pager.start(
+            vec!["短句".to_string()],
+            TextLayout::Center,
+            TextColor::White,
+            Some(2_000),
         );
-        assert_eq!(
-            lyric_line_text(&long, TextLayout::ScrollRightToLeft)
-                .chars()
-                .count(),
-            32
-        );
+        assert!(pager.next_at.is_none(), "一页不需要翻页定时");
+        assert!(pager.next_page().is_none());
     }
 
     #[test]
-    fn lyric_lane_keeps_the_full_line() {
-        let line = "一二三四五六七八九十一二三四五六七八九十";
-        assert_eq!(lyric_line_text(line, TextLayout::VerticalSwitch), line);
+    fn a_multi_page_line_schedules_the_first_flip() {
+        let mut pager = LyricPager::default();
+        pager.start(
+            split_pages(&"一二三四五六七八九十".repeat(4)),
+            TextLayout::Center,
+            TextColor::White,
+            Some(4_800),
+        );
+        assert_eq!(pager.pages.len(), 3, "40 个全角字应切成 16/16/8 三页");
+        assert_eq!(pager.dwell, Duration::from_millis(1_600), "4.8 s ÷ 3 页");
+        assert!(pager.next_at.is_some());
+        assert!(pager.next_page().is_none(), "还没到点，不能立刻翻页");
+    }
+
+    #[test]
+    fn page_dwell_follows_the_line_duration() {
+        assert_eq!(page_dwell(Some(6_000), 3), Duration::from_millis(2_000));
+        assert_eq!(page_dwell(Some(3_000), 3), MIN_PAGE_DWELL, "太短的行有下限");
+        assert_eq!(page_dwell(None, 2), LYRIC_PAGE_DWELL, "时间轴未知用兜底");
+        assert_eq!(page_dwell(Some(0), 2), LYRIC_PAGE_DWELL, "0 当未知");
+    }
+
+    #[test]
+    fn resetting_the_pager_drops_the_previous_line() {
+        let mut pager = LyricPager::default();
+        pager.start(
+            vec!["a".to_string(), "b".to_string()],
+            TextLayout::Center,
+            TextColor::White,
+            None,
+        );
+        pager.reset();
+        assert!(pager.pages.is_empty());
+        assert!(pager.next_at.is_none());
+        assert!(pager.layout.is_none());
     }
 
     #[test]

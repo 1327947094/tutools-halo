@@ -88,6 +88,10 @@ pub struct CliOptions {
     pub player_self_test: bool,
     /// 无窗口自检：真机全链路（demo → 流水线 → 单槽 → HID → 还原）。
     pub lyric_self_test: bool,
+    /// 无窗口自检：长句探针 —— 超宽文本在三种通道上的固件行为（截断/自滚/缩小）。
+    pub lyric_long_line_self_test: bool,
+    /// 长句探针的单步版：`0` = 还原，`1..5` = 发其中一步就退出（文字留在屏上）。
+    pub lyric_probe_step: Option<usize>,
     /// 无窗口自检：托盘图标 NIM_ADD → 300 ms → NIM_DELETE，不常驻。
     pub tray_self_test: bool,
     /// 无窗口自检：HKCU Run 写入 → 读回 → 清理，退出码 0/3（3=环境拒绝写注册表）。
@@ -115,6 +119,18 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             }
             "--player-self-test" => options.player_self_test = true,
             "--lyric-self-test" => options.lyric_self_test = true,
+            "--lyric-long-line-self-test" => options.lyric_long_line_self_test = true,
+            "--lyric-probe-step" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--lyric-probe-step 需要一个数字".to_string())?;
+                options.lyric_probe_step = Some(
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| format!("--lyric-probe-step 只接受数字：{value}"))?,
+                );
+                index += 1;
+            }
             "--tray-self-test" => options.tray_self_test = true,
             "--startup-self-test" => options.startup_self_test = true,
             "--version" | "-V" => options.version = true,
@@ -145,7 +161,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 println!(
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
 [--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--self-test-readonly] \
-[--player-self-test] [--lyric-self-test] [--tray-self-test] [--startup-self-test] [--version]"
+[--player-self-test] [--lyric-self-test] [--lyric-long-line-self-test] \
+[--lyric-probe-step <n>] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -218,6 +235,14 @@ fn main() {
 
     if options.lyric_self_test {
         std::process::exit(run_lyric_self_test(&data_dir));
+    }
+
+    if options.lyric_long_line_self_test {
+        std::process::exit(run_long_line_self_test());
+    }
+
+    if let Some(step) = options.lyric_probe_step {
+        std::process::exit(run_probe_step(step));
     }
 
     // F01：只有 GUI 模式才占单实例互斥量；--self-test / --diagnose 等无窗口
@@ -817,5 +842,341 @@ fn run_lyric_self_test(data_dir: &std::path::Path) -> i32 {
         println!("歌词链路自检失败 {failures} 项");
         1
     }
+}
+
+/// `--lyric-long-line-self-test`：长句探针（真机）。
+///
+/// 目的不是「验证某个函数」，而是回答一个固件问题：一屏只有 16 个全角字
+/// （`A106_STABLE_LYRIC_COLUMNS`），那超宽文本固件是截断、自己横向滚、
+/// 还是整行缩小？三种通道（原生静态 / 原生滚动 / 歌词 lane）各试一遍。
+///
+/// 为什么必须单独一条命令：正常歌词路径会在客户端分页/截断 —— F30 起长行按 32 个
+/// 半列切页、`send_custom_text` 里 `custom_text_bytes` 再按列截 —— 固件根本
+/// 收不到完整长句。探针走 `SendProbeText` 绕开这两层，才测得到固件行为。
+///
+/// 红线：只写文字，不写音量、不播放音频；结束走 `LeaveLyricMode` 还原设备文字。
+fn run_long_line_self_test() -> i32 {
+    use halo_core::protocol::constants::{TextColor, TextLayout};
+
+    println!("Tutools-Halo {} 长句探针（交互版）", halo_core::APP_VERSION);
+    println!("只写文字、不改音量；结束时自动还原设备文字。");
+    println!("每步发完会停住等你回答：看清了回车进下一步，输入 r 回车重发这一步。");
+    println!("若 Tutools-Halo 主程序正开着并连着同一台音响，请先退出它。");
+    println!();
+
+    let mut device = device_worker::DeviceClient::spawn();
+    // 关掉歌词槽，避免残留行在探针中途被补发、盖掉正在观察的那一句。
+    device.set_sync_enabled(false);
+    device.send(device_worker::DeviceCommand::Scan);
+    if !wait_for(&mut device, 5.0, |s| !s.devices.is_empty()) {
+        println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        return 0;
+    }
+    let selection_id = device.snapshot().devices[0].selection_id.clone();
+    device.send(device_worker::DeviceCommand::Connect(selection_id));
+    if !wait_for(&mut device, 15.0, |s| s.connected) {
+        println!(
+            "[失败] 连接超时：{:?}",
+            device.snapshot().last_error.clone().unwrap_or_default()
+        );
+        return 1;
+    }
+    println!("[通过] 已连接：{}", device.snapshot().detail_text);
+    println!();
+
+    // 全角组看「一屏 16 列」怎么裁；半角组分辨固件按列还是按字符算宽度。
+    let steps: [(&str, TextLayout, String); 12] = [
+        (
+            "静态 · 16 全角（正好一屏，基准）",
+            TextLayout::Center,
+            counted_text(16),
+        ),
+        ("静态 · 18 全角（超 2 字）", TextLayout::Center, counted_text(18)),
+        ("静态 · 26 全角（超 10 字）", TextLayout::Center, counted_text(26)),
+        ("静态 · 40 全角（超 24 字）", TextLayout::Center, counted_text(40)),
+        (
+            "静态 · 32 半角（正好 32 列）",
+            TextLayout::Center,
+            ascii_text(32),
+        ),
+        ("静态 · 40 半角（超 32 列）", TextLayout::Center, ascii_text(40)),
+        (
+            "滚动 R→L · 16 全角（基准）",
+            TextLayout::ScrollRightToLeft,
+            counted_text(16),
+        ),
+        (
+            "滚动 R→L · 26 全角（≤32 字）",
+            TextLayout::ScrollRightToLeft,
+            counted_text(26),
+        ),
+        (
+            "滚动 R→L · 40 全角（>32 字）",
+            TextLayout::ScrollRightToLeft,
+            counted_text(40),
+        ),
+        (
+            "lane 上下切换 · 16 全角（基准）",
+            TextLayout::VerticalSwitch,
+            counted_text(16),
+        ),
+        (
+            "lane 上下切换 · 26 全角",
+            TextLayout::VerticalSwitch,
+            counted_text(26),
+        ),
+        (
+            "lane 上下切换 · 40 全角",
+            TextLayout::VerticalSwitch,
+            counted_text(40),
+        ),
+    ];
+
+    // 每步的观察提示：只描述「该看什么」，不预设答案。
+    const HINTS: [&str; 12] = [
+        "这一行应该正好占满一屏；两边留空了吗？",
+        "最后两个字「七八」还在吗？",
+        "看到第几个字为止？",
+        "看到第几个字为止？",
+        "屏幕上出现了几个字母？",
+        "屏幕上出现了几个字母？",
+        "它在动吗？往左还是往右？",
+        "能滚到最后「一二三四五六」吗？",
+        "能滚出全文吗？停在哪？",
+        "上下切换动画正常吗？占满一屏吗？",
+        "超出的字看得到吗？怎么处理的？",
+        "超出的字看得到吗？怎么处理的？",
+    ];
+
+    let mut answers: Vec<String> = Vec::with_capacity(steps.len());
+    for (index, (label, layout, text)) in steps.iter().enumerate() {
+        let mut answer = String::new();
+        loop {
+            println!("[{}/{}] {label}", index + 1, steps.len());
+            println!("       发送 {} 字：{text}", text.chars().count());
+            println!("       该看什么：{}", HINTS[index]);
+            device.send(device_worker::DeviceCommand::SendProbeText {
+                text: text.clone(),
+                layout: *layout,
+                color: TextColor::White,
+            });
+            if let Some(error) = device.snapshot().last_error.clone() {
+                println!("       [失败] 设备侧报告：{error}");
+            }
+            // 文字会一直留在屏上（滚动布局会自己循环），所以没有时间压力。
+            print!("       屏幕上是什么？（回车=没注意，r 回车=重发这一步）");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            answer.clear();
+            if std::io::stdin().read_line(&mut answer).is_err() {
+                break;
+            }
+            let trimmed = answer.trim().to_string();
+            if trimmed.eq_ignore_ascii_case("r") {
+                println!();
+                continue;
+            }
+            answers.push(trimmed);
+            println!();
+            break;
+        }
+    }
+
+    device.send(device_worker::DeviceCommand::LeaveLyricMode);
+    println!();
+    if wait_for(&mut device, 5.0, |s| s.lyric_text.is_none()) {
+        println!("[通过] 已还原设备文字");
+    } else {
+        println!("[失败] 还原设备文字超时");
+    }
+
+    println!();
+    println!("=== 你刚才看到的（原始记录）===");
+    let mut report = format!("Tutools-Halo {} 长句探针记录\n\n", halo_core::APP_VERSION);
+    for (index, ((label, _, text), answer)) in steps.iter().zip(answers.iter()).enumerate() {
+        let shown = if answer.is_empty() {
+            "（没注意）"
+        } else {
+            answer.as_str()
+        };
+        let line = format!(
+            "{:>2}. {label} · {} 字 → {shown}",
+            index + 1,
+            text.chars().count()
+        );
+        println!("{line}");
+        report.push_str(&line);
+        report.push('\n');
+    }
+    // 同时落一份文件：跑完不用手抄，直接读 target/long-line-probe.txt。
+    let path = std::path::Path::new("target").join("long-line-probe.txt");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::write(&path, &report) {
+        Ok(()) => println!("\n（记录已写入 {}）", path.display()),
+        Err(err) => println!("\n（记录写入失败：{err}）"),
+    }
+    0
+}
+
+/// `--lyric-probe-step <n>`：长句探针的单步版。
+///
+/// `--lyric-long-line-self-test` 是一次跑完 12 步；这条只发其中一步就退出，
+/// 文字留在设备上（断开不会还原，见 `DeviceManager::disconnect`），
+/// 便于「发一步 → 看一眼 → 问一句」。`0` = 清空探针文字。
+fn run_probe_step(step: usize) -> i32 {
+    use halo_core::protocol::constants::{TextColor, TextLayout};
+
+    let mut device = device_worker::DeviceClient::spawn();
+    device.set_sync_enabled(false);
+    device.send(device_worker::DeviceCommand::Scan);
+    if !wait_for(&mut device, 5.0, |s| !s.devices.is_empty()) {
+        println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        return 0;
+    }
+    let selection_id = device.snapshot().devices[0].selection_id.clone();
+    device.send(device_worker::DeviceCommand::Connect(selection_id));
+    if !wait_for(&mut device, 15.0, |s| s.connected) {
+        println!(
+            "[失败] 连接超时：{:?}",
+            device.snapshot().last_error.clone().unwrap_or_default()
+        );
+        return 1;
+    }
+
+    if step == 0 {
+        // 顺序很重要：先发空文字（把 `custom_text_modified` 置真），再 LeaveLyricMode。
+        // `restore_lyric_display` 只在「改过原生文字」时才补一帧时钟（manager.rs:784），
+        // 反过来先 LeaveLyricMode 就只会清字、屏幕停在黑底。
+        device.send(device_worker::DeviceCommand::SendProbeText {
+            text: String::new(),
+            layout: TextLayout::Center,
+            color: TextColor::White,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        device.send(device_worker::DeviceCommand::LeaveLyricMode);
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        println!("[通过] 已清空探针文字并切回时钟");
+        return 0;
+    }
+
+    if step == 8 {
+        // lane 可能「几秒没有新歌词就退回时钟」，所以连发几次，让人有时间看。
+        println!("[说明] 接下来约 9 秒会连发 6 次 26 个字，请盯着屏幕。");
+        let text = counted_text(26);
+        for _ in 0..6 {
+            device.send(device_worker::DeviceCommand::SendProbeText {
+                text: text.clone(),
+                layout: TextLayout::VerticalSwitch,
+                color: TextColor::White,
+            });
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+        }
+        println!("[已发送] lane · 26 全角 ×6");
+        return 0;
+    }
+
+    if step == 11 {
+        // 生产路径的分页演示：走 `SendCustomText`（内部按 16 字封顶）。
+        // 节拍按「这一行假设 6 秒 ÷ 页数」算，与 `LyricPager::page_dwell` 同一规则。
+        let pages = halo_core::lyrics::split_pages(&counted_text(40));
+        let dwell = std::time::Duration::from_millis(6_000 / pages.len() as u64);
+        println!(
+            "[说明] 假设这一行 6 秒、切成 {} 页，每页 {} ms，连播两轮，请盯着屏幕。",
+            pages.len(),
+            dwell.as_millis()
+        );
+        for round in 0..2 {
+            for (index, page) in pages.iter().enumerate() {
+                device.send(device_worker::DeviceCommand::SendCustomText {
+                    text: page.clone(),
+                    layout: TextLayout::Center,
+                    color: TextColor::White,
+                });
+                println!("  · 第 {round} 轮 / 第 {} 页：{page}", index + 1);
+                std::thread::sleep(dwell);
+            }
+        }
+        println!("[已发送] 分页演示（静态 · 40 全角）");
+        return 0;
+    }
+
+    let (label, layout, text) = match step {
+        1 => ("静态 · 16 全角（基准）", TextLayout::Center, counted_text(16)),
+        2 => ("静态 · 26 全角", TextLayout::Center, counted_text(26)),
+        3 => ("静态 · 32 半角", TextLayout::Center, ascii_text(32)),
+        4 => (
+            "滚动 R→L · 26 全角",
+            TextLayout::ScrollRightToLeft,
+            counted_text(26),
+        ),
+        5 => (
+            "lane · 26 全角",
+            TextLayout::VerticalSwitch,
+            counted_text(26),
+        ),
+        6 => (
+            "lane · 16 全角（基准）",
+            TextLayout::VerticalSwitch,
+            counted_text(16),
+        ),
+        7 => (
+            "lane · 40 全角",
+            TextLayout::VerticalSwitch,
+            counted_text(40),
+        ),
+        9 => (
+            "滚动 R→L · 20 全角（60 字节）",
+            TextLayout::ScrollRightToLeft,
+            counted_text(20),
+        ),
+        10 => (
+            "滚动 R→L · 16 全角（48 字节，基准）",
+            TextLayout::ScrollRightToLeft,
+            counted_text(16),
+        ),
+        other => {
+            println!("[失败] 未知步骤：{other}（0=还原，1..11；11=生产路径分页演示）");
+            return 2;
+        }
+    };
+
+    device.send(device_worker::DeviceCommand::SendProbeText {
+        text: text.clone(),
+        layout,
+        color: TextColor::White,
+    });
+    // worker 是异步的：轮询到快照里出现这句话（或报错）再退出。
+    if wait_for(&mut device, 5.0, |s| s.lyric_text.as_deref() == Some(text.as_str())) {
+        println!("[已发送] {label} · {} 字：{text}", text.chars().count());
+        0
+    } else {
+        let error = device
+            .snapshot()
+            .last_error
+            .clone()
+            .unwrap_or_else(|| "5 s 内没等到下发结果".to_string());
+        println!("[失败] {label}：{error}");
+        1
+    }
+}
+
+/// 三十个互不相同的字，方便在屏幕上数「停在第几个字」。
+///
+/// 以前用「一二三四…」循环，16 字和 26 字都停在「六」，没法区分；
+/// 换成天干地支后每个位置的字都不同：16=己、18=辛、26=午、40=十（绕回）。
+fn counted_text(chars: usize) -> String {
+    const POOL: [&str; 30] = [
+        "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "甲", "乙", "丙", "丁", "戊",
+        "己", "庚", "辛", "壬", "癸", "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉",
+    ];
+    (0..chars).map(|index| POOL[index % POOL.len()]).collect()
+}
+
+/// 半角序列：32 个字母正好 32 列，用来分辨固件是「按列」还是「按字符」算宽度。
+fn ascii_text(chars: usize) -> String {
+    (0..chars)
+        .map(|index| (b'A' + (index % 26) as u8) as char)
+        .collect()
 }
 

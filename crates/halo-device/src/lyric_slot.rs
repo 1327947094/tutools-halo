@@ -21,6 +21,8 @@ pub struct LyricCommand {
     pub key: LineKey,
     pub text: String,
     pub layout: TextLayout,
+    /// 这一行在屏幕上该停多久（分页时按页均分）；`None` 表示时间轴未知。
+    pub duration_ms: Option<i64>,
     /// 颜色随行携带：设备线程不必再去读设置（少一份会漂移的状态）。
     pub color: TextColor,
 }
@@ -165,6 +167,7 @@ pub fn dispatch(output: &PipelineOutput, slot: &LyricSlot, color: TextColor) -> 
             key,
             text: output.text.clone(),
             layout: output.layout,
+            duration_ms: output.line_duration_ms,
             color,
         }),
         // 空文本不发：屏幕保持上一行（原版语义）。
@@ -187,6 +190,7 @@ mod tests {
             },
             text: text.into(),
             layout,
+            duration_ms: None,
             color: TextColor::White,
         }
     }
@@ -287,6 +291,7 @@ mod tests {
                 line: None,
             },
             text: "甲".into(),
+            line_duration_ms: Some(2_000),
             line_key: Some(LineKey {
                 track_key: "t".into(),
                 text: "甲".into(),
