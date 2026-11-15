@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 16:06（F23/F24 done 61a71fd；F25 QRC 歌词完成，待提交；门禁 103 passed） |
+> 最近更新：2026-11-15 16:09（F23/F24 61a71fd、F25 b61948d 全 done；workspace 448 passed / 16 ignored，clippy 绿） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -35,4 +35,4 @@
 | P6 | F22 | FINAL_SUMMARY | done | 766a3f2 | docs/FINAL_SUMMARY.md：22 篇步骤文档索引、偏差、B-ENV-1/2/3 待办 |
 | P7 | F23 | 播放器图标提取 | done | 61a71fd | halo-win 672 行 + 7 单测；真机 QQ/网易云 256×256；UI 接线完成 |
 | P7 | F24 | 概览「控制中心」重做 | done | 61a71fd | 三卡自适应 + 无滚动 + 图标空态；1040/1100/1280/1440 截图 |
-| P7 | F25 | QQ 本地 QRC 歌词 | done | — | 11B 魔数 + 128B 循环 XOR；只削首部元数据；松花 98→75 行；真机 1100 截图 |
+| P7 | F25 | QQ 本地 QRC 歌词 | done | b61948d | 11B 魔数 + 128B 循环 XOR；只削首部元数据；松花 98→75 行；真机 1100 截图 |

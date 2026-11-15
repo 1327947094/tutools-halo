@@ -1,8 +1,8 @@
 # FINAL_SUMMARY — Tutools-Halo 夜间执行
 
 > 日期：2026-11-15 凌晨到上午。基线：`7b5bb69`（M0–M4，245 tests，7 页可跑）。
-> 状态：**U1–U4 + F00–F22 全部 done**；工作区门禁全绿；真机只读自检通过；设备音量保持 0。
-> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（15 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
+> 状态：**U1–U4 + F00–F25 全部 done**；工作区门禁全绿（448 passed / 16 ignored）；真机只读自检通过；设备音量保持 0。
+> 台账：[PROGRESS.md](PROGRESS.md)（一表看全）· [DECISIONS.md](DECISIONS.md)（28 条决策）· [BLOCKERS.md](BLOCKERS.md)（3 条环境限制）。
 
 ## 1 三分钟了解
 
@@ -11,6 +11,7 @@
 3. 五个播放器适配器全部落地：QQ 音乐真机取证（GSMTC-AUMID：女鞋 (Live)/黄子弘凡）、网易云受本环境跨进程限制只做了降级与文案；酷狗/酷我/汽水 fixture 全绿、标注未验证。
 4. 基础设施：单实例唤醒、开机自启（HKCU 写入本沙箱被拒，已用工作区外副本取证）、Win32 托盘、字体私有注册 + 族名解析、日志 facade（halo.log 2MB×3 + 内存 2000 行）。
 5. 场景、文字、灯光、音量、设置、日志全部接真机读路径；场景下发（CM_ED03）有完整守卫和行内二次确认，但因无真实资源包且红线要求，**没有向真机写壁纸/场景**。
+6. 追加交付（F23–F25）：概览按原版「控制中心」重做（三卡自适应、1040–1440 无滚动条）、播放器图标从本机 exe 提取并缓存（未安装时画矢量音符）、QQ 本地 QRC 歌词接入（松花 98→75 行，真机截图 `docs/ui/qq-playing/`）。
 
 ## 2 批次与提交
 
@@ -32,6 +33,9 @@
 | F13 | 场景资源本地导入 | done | 978562e |
 | F14–F18 | 五个播放器适配器 | done | 2b55a2d |
 | F19/F20 | 发布资源 + Inno Setup 脚本 | done | 96a9e31 |
+| F23 | 播放器图标提取与 UI 接线 | done | 61a71fd |
+| F24 | 概览「控制中心」重做 | done | 61a71fd |
+| F25 | QQ 本地 QRC 歌词 | done | b61948d |
 | F21 | 全量验收 | done | 本文 + docs/steps/F21-acceptance.md |
 | F22 | 本总结 | done | 本文 |
 
@@ -122,15 +126,31 @@
 - 结果：`packaging ok 0.1.0`、`installer check ok`（-RequireExe 也过）；红线字符串只在检查清单与文档里。
 - 遗留：**无 iscc，未编译安装包**；.iss 全 ASCII 无中文 isl；卸载器删除范围只在 {app}\assets。
 
+### F23 播放器图标
+- 方案：`halo-win::player_icons` 按 Toolhelp → App Paths（HKCU/HKLM/WOW6432Node）→ 开始菜单/桌面 .lnk 找 exe，再 SHDefExtractIconW/ExtractIconExW 取 256/64/48/32 图标；`halo-app::player_icons` 后台线程取一次、按 key 缓存纹理。
+- 结果：QQ 与网易云真机均 256×256 RGBA，颜色/朝向/透明目检正确；`cargo test -p halo-win` 26+16 passed，clippy 干净。
+- 遗留：酷狗/酷我/汽水/lxmusic 本机未安装，只有「找不到返回 None」路径；失败结果不重试（重启应用才再取）；只取 exe 的 index 0 图标。
+
+### F24 概览控制中心
+- 方案：标题 + 7/5 双卡 + 通栏歌词；`ui/mod.rs` 让概览不走 ScrollArea，卡片用 `panel_fixed` 精确占高；`available = max_rect.bottom - cursor - 16`，歌词卡 `clamp(25%, 132, 176)`；卡片内高 <340 走紧凑档（4 px 间距、封面按剩余高度反算）。
+- 结果：1040/1100/1280/1440 四档截图全部无裁切、无滚动条（`docs/ui/overview-new/`）；无曲目时显示真实播放器图标 + 操作提示；歌词页空态同风格；封面左下角加播放器徽标。
+- 遗留：拖动窗口实时重排未逐帧录屏；封面徽标因无封面 URL 源没有端到端真实图；150%/4K DPI 未验证。
+
+### F25 QQ 本地 QRC 歌词
+- 方案：修正 11 字节魔数 + 128 字节循环 XOR → 8 字节 3DES → zlib → XML → `LyricContent` 反转义；新增 `QrcCache`（APPDATA/LOCALAPPDATA + WebkitCachePath.ini 派生目录，`_qm` 优先、歌手规范化、时长 ±2s、5s 扫盘节流）；`QqMusicPlayer` 三个 poll 出口统一回填。
+- 结果：真机松花 98 行（前 23 行歌名/词曲/版权）→ 75 行正文，首句 `[00:09.910]小皮球 架脚踢`；女鞋 32 行、首句 24.611s；概览显示「LRC 实时同步 · 75 行」；103 passed / 8 ignored。
+- 遗留：元数据过滤是启发式（只削开头连续块）；`_qmts`/`_qmRoma` 无真实样本；歌名带 feat./版本后缀可能匹配不到；无文件系统监听。
+
 ### F21 验收
-- 结果：workspace test 423 passed / 8 ignored；clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；`--player-self-test --player qqmusic` 通过；打包/安装器静态校验通过。
+- 结果：F21 当轮 workspace test 423 passed / 8 ignored；F23–F25 合并后复跑 **448 passed / 16 ignored**（新增 25 条），clippy -D warnings 全绿；release 构建 1m14s；release 七页三档 21 张 smoke；`--self-test-readonly` 真机通过（音量 0、无写命令）；打包/安装器静态校验通过。
 - 详见 [docs/steps/F21-acceptance.md](steps/F21-acceptance.md)。
 
 ## 4 证据索引
 
 | 类别 | 位置 |
 |---|---|
-| 每功能步骤文档 | `docs/steps/F00…F21-*.md`（22 篇） |
+| 每功能步骤文档 | `docs/steps/F00…F25-*.md`（25 篇） |
+| 追加 UI 证据 | `docs/ui/overview-new/`（1040–1440 四档概览）、`docs/ui/icon-demo/`（真实/默认图标）、`docs/ui/qq-playing/`（QQ 75 行真机） |
 | UI 方向/审计/截图 | `docs/ui/DESIGN_DIRECTION.md`、`AUDIT-before.md`、`AUDIT-after.md`、`U1-U3-implementation.md`、`U4-evidence.md`、`*.png`（21 张 debug 三档） |
 | release smoke | `docs/f21-smoke/*.png`（21 张，release 构建 + 真实数据目录） |
 | 最小尺寸 | `docs/ui/*-1040.png`（7 张，1040×680 逻辑，物理 1300×850） |
@@ -156,6 +176,8 @@
 5. **minimize_on_start 放 AppSettings 根**（任务书写的 window 下，仓库 schema 本来就在根）。
 6. **场景资源只允许本地导入**（原版 TempoHub 下载已去掉）。
 7. **真机自检默认写读回音量，新增 `--self-test-readonly`** 以满足「测试期间音量保持 0」。
+8. **QRC 首部元数据按启发式削掉**（含「歌名 - 歌手」行），女鞋首行因此是 24.611s 的第一句歌词，而不是 0 秒的歌名；比原验收「首行歌名」更接近听感，已记账。
+9. **播放器图标失败不重试**：取不到就固定画默认音符，避免每帧探测受保护进程；重启应用可重取。
 
 ## 7 建议的下一步（按价值排序）
 
@@ -164,8 +186,9 @@
 3. 网易云：若内存读取长期不可用，考虑只用 GSMTC 会话（标题/进度/控制）并明示「无原生位置」。
 4. 封面：加磁盘缓存与 ETag；QQ/网易云若后续提供封面 URL 直接复用现有管线。
 5. UI：日志级别颜色、暂停态换色、封面空态文案（U4 遗留 3 条，成本很低）。
+6. QRC：补 `_qmts`/`_qmRoma` 真实样本；歌名匹配加 feat./版本后缀归一化；考虑目录文件监听替代 5 s 轮询。
 
 ## 8 结论
 
-夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、全量门禁绿。
+夜间目标全部完成：四个 bug 关闭、九项基础设施/功能落地、五个播放器、场景与下发、发布与安装脚本、七页 UI 重做与二轮审计、概览控制中心重做、播放器图标、QQ 本地 QRC 歌词、全量门禁绿（448 passed / 16 ignored）。
 未验证项都写了「为什么没验」「怎么验」，没有用 fixture 冒充真机、没有用文案冒充功能。

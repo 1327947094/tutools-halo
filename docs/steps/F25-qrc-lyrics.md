@@ -3,7 +3,7 @@
 - 状态：**完成**（不联网、不新增 crate 依赖；`cargo test -p halo-players --offline` 103 passed / 8 ignored，`cargo clippy -p halo-players --all-targets --offline -- -D warnings` 干净）
 - 影响范围：`crates/halo-players/src/qqmusic.rs`、`crates/halo-players/src/qrc_cache.rs`（新增）、`crates/halo-players/src/lib.rs`、`crates/halo-players/testdata/qrc/{nvxie_qm.qrc,songhua_qm.qrc}`、`docs/steps/F15-qqmusic.md`（增补小节）
 - 对照原版：`src_py/players__qqmusic.py` 的 QRC 解密与 `QqLyricCache`；计划见 `docs/PLAN-overview-icons-lyrics.md` S1–S3
-- 不改 `halo-app` / `halo-win` / 其它 docs；未 commit
+- 不改 `halo-app` / `halo-win` / 其它 docs；提交 `b61948d`
 
 ## 1. 目标
 
@@ -157,7 +157,15 @@ songhua lrc[2]="[00:15.113]二五六 二五七"
 6. 非 Windows 平台未验证；`default_directories()` 的路径规则是 Windows 语义。
 7. 未实现 QRC 加密（不需要回写）。
 
-## 8. 复现命令
+## 8. 真机 UI 证据（lead 复核）
+
+- `docs/ui/qq-playing/overview-1100.png`：QQ 音乐正在播放「松花 / 浮萍草/东北宣传队 / 松花江的浮萍」，
+  概览显示「LRC 实时同步 · 75 行」，设备已连接（花再 Halo 2026 款 · 37350A）。
+- `docs/ui/qq-playing/lyrics-1100.png`：歌词页时间轴首句「小皮球 架脚踢」，前 23 行元数据不再出现。
+- 复现：把数据目录 `settings.json` 的 `lyrics.source` 设为 `qqmusic`，运行
+  `HALO_CAPTURE_EXE=target/debug/halo.exe HALO_CAPTURE_PAGES=overview,lyrics powershell -File scripts/capture-pages.ps1`。
+
+## 9. 复现命令
 
 ```powershell
 cargo test -p halo-players --offline

@@ -51,7 +51,7 @@
 - 布局：`docs/ui/overview-new/overview-{1040,1100,1280,1440}.png`（1040 为最小窗口，物理 1300×850 @125%，其余 1375×875 / 1600×1025 / 1800×1125）。逐张目检：无横向裁切、无滚动条、三卡底边都在窗口内。
 - 真实图标（网易云，App Paths 命中）：`docs/ui/icon-demo/lyrics-netease-empty-1100.png`、`overview-netease-empty-1100.png`
 - 默认样式（未安装酷狗）：`docs/ui/icon-demo/lyrics-kugou-default-1100.png`，图标位置是矢量音符而不是问号
-- QQ 音乐正在播放时的概览与 98 行时间轴：见 F25（QRC 歌词）
+- QQ 音乐正在播放时的概览与 75 行时间轴：`docs/ui/qq-playing/overview-1100.png`、`overview-1040.png`、`lyrics-1100.png`（见 F25）
 - 门禁：`cargo test -p halo-app --offline` = 70 passed；`cargo clippy -p halo-app --all-targets --offline -- -D warnings` 干净；`cargo test -p halo-win` = 26 + 16 passed，clippy 干净
 
 ## 5. 偏离与遗留
@@ -61,3 +61,4 @@
 3. 概览底部安全边距写死 16 px，没有读取系统 DPI；125% 与 100% 已实测，150%/4K 未验证。
 4. 拖动窗口实时重排未逐帧验证：截图用 `SetWindowPos` 精确设置客户区后渲染，效果等价，但没有录屏证明拖动过程中的中间帧。
 5. 均衡器是装饰性动画（播放时 1.1 s 呼吸），不接真实频谱数据。
+6. 图标提取失败会缓存成 `Failed`、不重试（避免每帧探测受保护进程）；用户装好播放器后需重启应用才会出现图标。
