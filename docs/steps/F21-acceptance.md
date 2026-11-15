@@ -65,6 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/capture-pages.ps1
 - 歌词：12 行演示时间轴（真实来源 QQ 无内嵌 LRC）；右卡显示设置完整可见。
 - 屏幕/灯光/设置/日志：分类网格、6 效果、四组设置行、日志中英混排均正常；卡片右边缘在窗口内（U4 已修列宽溢出）。
 - 首次用工作区内空数据目录跑 smoke 时是「设备离线 + 内置演示」，已用真实数据目录重拍；两套图都保留了过程，正式证据是后者。
+- 2026-11-15 13:28：U4 三条遗留补修后重新构建 release，并重拍 overview/audio/logs 三页（日志错误行已红色）；其余四页沿用 07:5x 的 release 截图。
 
 ## 3 真机只读自检（音量保持 0）
 
