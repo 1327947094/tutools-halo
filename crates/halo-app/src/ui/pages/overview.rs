@@ -280,12 +280,13 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
     widgets::card_header(&mut body, "Halo PixelBar", Some(chip));
     body.add_space(if compact { 4.0 } else { theme::space::M });
 
-    // 均衡器吃掉卡内剩余高度；下方固定栈约 225 px（选择框/VID/状态/按钮/同步）。
-    // 按钮与同步区整体比状态行低 20 px（视觉分隔），所以 reserve 也加 20，避免把底部顶出卡片。
-    let reserve = if compact { 189.0 } else { 238.0 };
+    // 均衡器吃掉卡内剩余高度；下方固定栈约 240 px（选择框/VID/状态/按钮/同步）。
+    // 按钮与同步区整体比状态行低 20 px（视觉分隔），各信息行间距也比默认略大，
+    // reserve 一并加回，避免把底部顶出卡片。
+    let reserve = if compact { 203.0 } else { 246.0 };
     let equalizer_height = (body.available_height() - reserve).clamp(48.0, 240.0);
     widgets::led_equalizer(&mut body, equalizer_height, connected, playing);
-    body.add_space(if compact { 4.0 } else { theme::space::M });
+    body.add_space(if compact { 10.0 } else { theme::space::M });
 
     let current = selected
         .as_deref()
@@ -317,13 +318,13 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
             }
         });
 
-    body.add_space(theme::space::XS);
+    body.add_space(8.0);
     body.label(
         egui::RichText::new(format!("VID {vid:04X} · PID {pid:04X}"))
             .font(theme::number(11.0))
             .color(colors::MUTED),
     );
-    body.add_space(2.0);
+    body.add_space(6.0);
     let status_text = if connected {
         if detail.starts_with("已连接") {
             detail.clone()
