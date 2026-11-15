@@ -10,6 +10,12 @@ pub const BACKWARD_JITTER_TOLERANCE_MS: i64 = 750;
 /// 单次更新的最大向后修正量：20 ms。
 pub const MAX_BACKWARD_CORRECTION_PER_UPDATE_MS: i64 = 20;
 
+/// 播放中位置突然超前超过这个量，视为用户拖动进度条，直接采信上报值。
+///
+/// 播放器轮询间隔 100 ms，正常读取滞后远小于 1 s；不设这个门，向前拖动
+/// 会被「继续外推」吞掉，要等外推追上跳转点才恢复（可能几分钟）。
+pub const FORWARD_SEEK_THRESHOLD_MS: i64 = 1_000;
+
 /// 可注入的时钟源，便于单测。
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
@@ -73,15 +79,25 @@ impl PlaybackClock {
         let projected = state.position_ms + elapsed;
         let next = if playing && state.playing {
             if Some(reported) == state.reported_position_ms {
+                // 位置没变：读取卡顿，继续外推。
                 projected
-            } else if reported < projected
-                && projected - reported <= BACKWARD_JITTER_TOLERANCE_MS
-            {
-                std::cmp::max(
-                    state.position_ms,
-                    projected - MAX_BACKWARD_CORRECTION_PER_UPDATE_MS,
-                )
+            } else if reported < projected {
+                let behind = projected - reported;
+                if behind <= BACKWARD_JITTER_TOLERANCE_MS {
+                    // 小幅回退：每步最多校 20 ms，避免时间轴抖动。
+                    std::cmp::max(
+                        state.position_ms,
+                        projected - MAX_BACKWARD_CORRECTION_PER_UPDATE_MS,
+                    )
+                } else {
+                    // 向后拖动：外推值已不可信，直接采信上报值。
+                    reported
+                }
+            } else if reported - projected >= FORWARD_SEEK_THRESHOLD_MS {
+                // 向前拖动：同上，直接采信。
+                reported
             } else {
+                // 小幅超前视为读取时序抖动，继续用外推值。
                 projected
             }
         } else {

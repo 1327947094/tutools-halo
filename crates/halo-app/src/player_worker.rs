@@ -24,6 +24,13 @@ use crate::device_worker::DeviceCommand;
 /// 播放器采样周期（原版 controller `_poll_loop` 的 0.1 s）。
 pub const PLAYER_TICK_MS: u64 = 100;
 
+/// 暂停后多久把设备交回默认时钟。
+///
+/// 原版规格只在「持续无歌词 / 切播放器 / 关同步 / 断开」时离开歌词模式；
+/// 用户实测要求暂停也要回到时钟，所以这里加一条延时恢复：短暂暂停
+/// （不到 2 s）不动屏幕，避免手滑按到暂停就把歌词顶掉。
+pub const PAUSE_RESTORE_DELAY: Duration = Duration::from_secs(2);
+
 /// 创建播放器线程所需的全部设置（一次性传入，线程内不再读设置文件）。
 #[derive(Debug, Clone)]
 pub struct PlayerConfig {
@@ -263,6 +270,10 @@ struct PlayerWorker {
     device: Sender<DeviceCommand>,
     /// 封面：URL 变化时开后台线程，tick 里只做非阻塞收发。
     artwork: ArtworkLoader,
+    /// 进入暂停/停止/不可用的起始时刻；恢复播放时清空。
+    pause_since: Option<Instant>,
+    /// 本轮暂停已经让设备回到默认时钟（避免每 tick 重复发 Leave）。
+    pause_restore_done: bool,
 }
 
 impl PlayerWorker {
@@ -281,6 +292,8 @@ impl PlayerWorker {
             slot,
             device,
             artwork: ArtworkLoader::new(),
+            pause_since: None,
+            pause_restore_done: false,
         }
     }
 
@@ -351,13 +364,43 @@ impl PlayerWorker {
         self.artwork.poll();
         let input = to_input(&snapshot);
         let output = self.pipeline.update(&input);
-        self.dispatch_lyric(&output);
+        self.dispatch_lyric(&output, snapshot.status);
         self.build_view(&snapshot, &output)
     }
 
     /// 把流水线的决定落到设备侧。判断逻辑在 `halo_device::lyric_slot::dispatch`，
     /// 这里只负责把「要离开歌词模式」翻译成一条设备命令。
-    fn dispatch_lyric(&mut self, output: &PipelineOutput) {
+    ///
+    /// 暂停恢复：媒体停住但槽里还挂着歌词时，持续 [`PAUSE_RESTORE_DELAY`] 后
+    /// 清槽并让设备回到默认时钟；这段时间里不再提交新行（流水线仍会算出当前
+    /// 行，但提交上去设备又会进入歌词模式，把刚恢复的时钟顶掉）。恢复播放时
+    /// 清槽让同一行立即重发，设备随之重新进入歌词模式。
+    fn dispatch_lyric(&mut self, output: &PipelineOutput, status: PlaybackStatus) {
+        if status.is_playing() {
+            self.pause_since = None;
+            if self.pause_restore_done {
+                self.pause_restore_done = false;
+                self.slot.clear();
+            }
+        } else {
+            // 暂停期间绝不提交歌词：否则流水线每 100 ms 又提交一行，
+            // 设备刚恢复的时钟立刻被顶掉。
+            let has_lyric = self.slot.last_sent().is_some() || self.slot.desired().is_some();
+            let since = *self.pause_since.get_or_insert_with(Instant::now);
+            if !self.pause_restore_done {
+                // 有歌词时留 2 s 缓冲（手滑按暂停不闪屏）；本来就没歌词
+                // （例如启动时播放器就是暂停态）则立刻显式交还时钟。
+                if pause_restore_due(has_lyric, since.elapsed()) {
+                    self.slot.clear();
+                    self.pause_restore_done = true;
+                    let _ = self.device.send(DeviceCommand::LeaveLyricMode);
+                    if has_lyric {
+                        log::info!("暂停恢复：已让设备回到默认时钟");
+                    }
+                }
+            }
+            return;
+        }
         if dispatch(output, &self.slot, self.config.color) {
             let _ = self.device.send(DeviceCommand::LeaveLyricMode);
         }
@@ -403,6 +446,14 @@ impl PlayerWorker {
     }
 }
 
+/// 暂停后是否该把设备交回默认时钟。
+///
+/// 有歌词时等满 [`PAUSE_RESTORE_DELAY`]；从未下发过歌词（启动即暂停）
+/// 则立即交还，避免设备停在上一轮的歌词画面。
+fn pause_restore_due(has_lyric: bool, elapsed: Duration) -> bool {
+    !has_lyric || elapsed >= PAUSE_RESTORE_DELAY
+}
+
 fn build_pipeline(config: &PlayerConfig) -> LyricPipeline {
     LyricPipeline::new(
         config.layout,
@@ -424,5 +475,17 @@ pub fn player_label(id: &str) -> String {
         "lxmusic" => "LX Music（洛雪音乐）".to_string(),
         "windows" => "Windows 媒体会话".to_string(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_restore_waits_only_when_a_line_is_on_screen() {
+        assert!(pause_restore_due(false, Duration::ZERO), "启动即暂停应立刻交还时钟");
+        assert!(!pause_restore_due(true, Duration::from_millis(1_500)));
+        assert!(pause_restore_due(true, PAUSE_RESTORE_DELAY));
     }
 }

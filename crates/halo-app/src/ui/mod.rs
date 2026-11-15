@@ -21,6 +21,9 @@ pub struct HaloApp {
     fonts_loaded: bool,
     /// 启动最小化：首帧补一次隐藏（ViewportBuilder 的 with_visible 会被 eframe 首帧覆盖）。
     hide_on_next_frame: bool,
+    /// 托盘「退出」已经请求关闭窗口；此后的 close_requested 不能再被
+    /// 「关闭到托盘」吞掉（同一帧 handle_close_request 先于 poll_tray 执行）。
+    quit_requested: bool,
     #[cfg(windows)]
     tray: Option<halo_win::tray::Tray>,
 }
@@ -46,6 +49,7 @@ impl HaloApp {
             controller,
             fonts_loaded: false,
             hide_on_next_frame: start_minimized,
+            quit_requested: false,
             #[cfg(windows)]
             tray,
         }
@@ -129,6 +133,9 @@ impl HaloApp {
                 halo_win::tray::TrayEvent::ToggleConnection => self.controller.toggle_connection(),
                 halo_win::tray::TrayEvent::Quit => {
                     // 托盘退出：先断开设备（只发 Disconnect，不 toggle），再关窗口。
+                    // 必须置位 quit_requested，否则下一帧的 close_requested 会被
+                    // close_to_tray 分支 CancelClose + hide，应用只是藏起来。
+                    self.quit_requested = true;
                     self.controller.shutdown();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -145,11 +152,12 @@ impl HaloApp {
         if !ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
-        if self.controller.close_to_tray() {
+        if should_hide_on_close(self.controller.close_to_tray(), self.quit_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             log::info!("关闭到托盘：窗口已隐藏，设备保持连接（托盘「退出」才断开）");
         } else {
+            // 托盘退出或未开启「关闭到托盘」：正常退出，离开前只断开设备。
             self.controller.shutdown();
         }
     }
@@ -228,6 +236,14 @@ impl eframe::App for HaloApp {
     }
 }
 
+/// 关闭请求该不该改成「隐藏到托盘」。
+///
+/// 托盘「退出」的 Close 与标题栏 X 的 Close 走同一个 close_requested；
+/// 只有显式的托盘退出能绕过 close_to_tray。
+fn should_hide_on_close(close_to_tray: bool, quit_requested: bool) -> bool {
+    close_to_tray && !quit_requested
+}
+
 /// 把自定义字体字节也装进显示族（halo-display），返回是否装上了。
 ///
 /// 主题里的 halo-display 原本指 msyhbd.ttc（标题字重）；这里把用户选的字体插到首位，
@@ -248,4 +264,16 @@ fn apply_display_family(ctx: &egui::Context, bytes: &[u8]) -> bool {
         .insert(0, name);
     ctx.set_fonts(definitions);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_hide_on_close;
+
+    #[test]
+    fn tray_quit_is_not_swallowed_by_close_to_tray() {
+        assert!(should_hide_on_close(true, false), "点 X 应隐藏到托盘");
+        assert!(!should_hide_on_close(true, true), "托盘退出必须真的退出");
+        assert!(!should_hide_on_close(false, false), "未开启关闭到托盘时直接退出");
+    }
 }

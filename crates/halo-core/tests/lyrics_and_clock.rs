@@ -93,6 +93,30 @@ fn clock_extrapolates_and_clamps_backward_jitter() {
 }
 
 #[test]
+fn clock_follows_forward_and_backward_seeks_while_playing() {
+    let clock = Arc::new(FakeClock::default());
+    let doc = parse_lrc("[00:00.00]A\n[00:10.00]B\n[01:00.00]C");
+    let sync = LyricSynchronizer::new(doc, 0, clock.clone());
+    clock.set(0);
+    sync.update_playback(0, 120_000, true, 1.0);
+    clock.set(3_000);
+    sync.update_playback(3_000, 120_000, true, 1.0);
+    assert_eq!(sync.state().position_ms, 3_000);
+
+    // 向前拖动到 60 s：不能被「继续外推」吞掉。
+    clock.set(3_500);
+    sync.update_playback(60_000, 120_000, true, 1.0);
+    assert_eq!(sync.state().position_ms, 60_000);
+    assert_eq!(sync.state().line_index, 2);
+
+    // 再向后拖动到 5 s：外推值不可信，直接采信上报值。
+    clock.set(4_000);
+    sync.update_playback(5_000, 120_000, true, 1.0);
+    assert_eq!(sync.state().position_ms, 5_000);
+    assert_eq!(sync.state().line_index, 0);
+}
+
+#[test]
 fn offset_is_clamped_to_ten_seconds() {
     let clock = Arc::new(FakeClock::default());
     let doc = parse_lrc("[00:00.00]A\n[00:10.00]B");
