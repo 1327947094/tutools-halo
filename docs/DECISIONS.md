@@ -29,4 +29,6 @@
 | 2026-11-15 07:45 | 真机自检新增 `--self-test-readonly`：只扫描/连接/读/断开，不做音量写读回 | 红线要求设备测试期间音量保持 0，而写读回必须临时改到 7；默认 --self-test 仍保留完整写读回供桌面会话用 | F21；main.rs run_self_test(write_allowed) |
 | 2026-11-15 15:50 | 播放器图标从本机 exe 提取（进程→App Paths→开始菜单/桌面 .lnk），后台线程取一次按 key 缓存纹理；未安装/取不到时画矢量音符 | 不打包第三方 logo、不联网；msyh 缺 U+266A，字符占位会变问号 | F23/F24；halo-win::player_icons + halo-app::player_icons |
 | 2026-11-15 15:50 | 概览不进入 ScrollArea，三卡用 panel_fixed 精确占高，高度按窗口剩余空间分配（歌词 25% clamp 132–176） | 用户要求概览不显示滚动条；内容必须自适应 1040–1440，不能靠滚动兜底 | F24；ui/mod.rs 分支 + overview.rs |
+| 2026-11-15 16:05 | QQ 歌词只输出 QRC 正文：削掉开头连续的「歌名 - 歌手」、制作名单、版权声明，时间轴不平移 | 这些行在 QRC 里是真实带 [start,len] 的条目，不削就会在 0–3 秒唱出歌名和「词：…」；只削首部连续块可避免误删正文里的同名歌词 | F25；女鞋 32 行首句 24.611s，松花 98→75 行 |
+| 2026-11-15 16:05 | QRC 缓存目录由公开目录候选 + WebkitCachePath.ini 派生，不联网、不新增依赖 | 与原版 QqLyricCache 同源；本机 ini 指向 D:\QQMusicCache，硬编码路径不可移植 | F25；qrc_cache::default_directories |
 | 2026-11-15 13:20 | 日志级别用 classify() 统一判定：行首 `[error]/[warn]`（小写 facade）优先，再兼容大写与中文「失败/错误/警告」；筛选与颜色同口径 | 之前只认大写 ERROR/WARN，facade 的小写前缀和 controller 整句都不命中，导致「错误」筛选为空、失败行不红 | logs.rs；4 条单测；截图 logs-*.png |

@@ -1,6 +1,6 @@
 # F15 — QQ 音乐适配器
 
-- 状态：**完成**（fixture 单测全绿；QRC 解密对着已知答案向量验证通过；真机验收证据来自 **GSMTC AUMID 会话**——UIA 在本执行环境读不到元素，见 §5）
+- 状态：**完成**（fixture 单测全绿；QRC 解密对着已知答案向量验证通过；真机验收证据来自 **GSMTC AUMID 会话**——UIA 在本执行环境读不到元素，见 §5；本地 QRC 歌词缓存见 §8 与 F25）
 - 影响范围：`crates/halo-players/src/qqmusic.rs`、`uia_qq.rs`、`gsmtc.rs`（本轮新增 AUMID 过滤）、`support.rs`、`lib.rs`、`registry.rs`
 - 对照原版：`src_py/players__qqmusic.py`（217 行）、`src_py/players__desktop.py`、`reports/spec_players.md` §5 / §11、`src_py/controller.py:24-31`
 
@@ -36,24 +36,27 @@
    - 降级时把「当前数据来自哪层」记进 `ReadingSource`
      （`None` / `Uia` / `GsmtcAumid`），便于取证与 UI 提示；
      未拿到曲目时 message 保持原样，不覆盖成误导性的「已连接」。
-4. **QRC 歌词解密**：魔数 `9825B0ACE3028368E8FC6C`，去魔数后按 8 字节分组，
-   用自定义 DES 的三重解密（K2+K1+K0 = `!@#)(*$%123ZXC!@!@#)(NHL`）逐块解密，
-   再 zlib 解压、UTF-8 解码；正文按 `[start,len]text` 转标准 LRC，
-   删逐字标签 `(a,b)`。用已知答案向量锁住正确性。
+4. **QRC 歌词解密**：魔数改为 11 字节 `9825B0ACE3028368E8FC6C`（旧实现多了一个 `0x00`），
+   去魔数后先按 128 字节密钥循环 XOR，再按 8 字节分组用自定义 DES 的三重解密
+   （K2+K1+K0 = `!@#)(*$%123ZXC!@!@#)(NHL`）逐块解密，zlib 解压、UTF-8 解码；
+   取 XML 的 `LyricContent` 属性并做 HTML 反转义，正文按 `[start,len]text` 转标准 LRC，
+   删逐字标签 `(a,b)`，并削掉开头的「歌名 - 歌手」/制作名单/版权声明。
+   用已知答案向量与两个真实样本（女鞋、松花）锁住正确性。
 5. **控制**：全部委托 GSMTC，不点 UI、不发全局按键。
 
 ## 2. 改动
 
 | 文件 | 内容 |
 |---|---|
-| `qqmusic.rs` | 新增：QRC 解密器、LRC 转换、时钟配对、窗口打分、`QqMusicPlayer`；本轮：`AUMID`、`ReadingSource`、`last_source()`、窗口优先的 `observe()`、空观察按失败处理、`snapshot_from_observation()` |
+| `qqmusic.rs` | 新增：QRC 解密器、LRC 转换、时钟配对、窗口打分、`QqMusicPlayer`；本轮：`AUMID`、`ReadingSource`、`last_source()`、窗口优先的 `observe()`、空观察按失败处理、`snapshot_from_observation()`；F25：11 字节魔数 + 128 字节 XOR、`LyricContent` 提取、元数据过滤、接入 `QrcCache` |
+| `qrc_cache.rs` | 新增（F25）：本地 QRC 缓存目录发现、文件名匹配、按路径缓存解码结果 |
 | `uia_qq.rs` | 新增：UIA MTA 线程局部初始化、`Observation { buttons, clocks }` 只读抓取；本轮：`Observation::is_reading()` |
 | `gsmtc.rs` | 本轮新增：`for_aumid` / `for_aumids`、`select_session_index`、会话枚举与 AUMID 匹配 |
 | `support.rs` | 复用：`timestamp` / `parse_clock_ms` / `split_artist_title` / `inflate_zlib` |
 | `registry.rs` | 注册 `qqmusic` → `QqMusicPlayer` |
 | `Cargo.toml` | windows features 追加 `Win32_UI_Accessibility`、`Win32_System_Variant` |
 
-## 3. 测试（9 条：8 单选 + 1 真机 `#[ignore]`）
+## 3. 测试（F15 自身 9 条：8 单选 + 1 真机 `#[ignore]`；本地 QRC 缓存新增测试见 F25）
 
 | 测试 | 覆盖 |
 |---|---|
@@ -161,3 +164,20 @@ target\release\halo.exe --player-self-test --player qqmusic
 期望看到 `曲目：<歌名> — <歌手> (qqmusic)`；若 UIA 布局变化，
 输出里会先短暂显示 `[提示] 适配器：QQ 音乐尚未连接`，约 3 s 后切到媒体会话的曲目——
 这说明降级路径在工作，把输出原样贴回即可。
+
+## 8. 本地 QRC 缓存（F25）
+
+QQ 音乐只给 GSMTC 会话时没有歌词文本。播放器现在会扫描本机 QQ 音乐歌词缓存：
+
+- 目录：`APPDATA`/`LOCALAPPDATA` 下 `Tencent/QQMusic/QQMusicLyricNew`、`Lyric` 等，加上
+  `WebkitCachePath.ini`/`CachePath.ini` 的 `Path` 派生目录（本机 `D:\QQMusicCache\QQMusicLyricNew`）；
+- 匹配：文件名 `{歌手} - {歌名} - {时长秒} - {专辑}_qm.qrc`，`_qm` 优先，时长 ±2 s，歌手必须一致；
+- 解码：11 字节魔数 → 128 字节循环 XOR → 自定义 3DES → zlib → `LyricContent` → LRC；
+- 接入：`poll()` 三个出口都调用 `apply_cached_lrc`，只在换歌时查缓存，命中填 `lrc_text` 并清 `lyric_line`，
+  已有 `lrc_text` 不覆盖，换歌清空旧文本；IO/解码失败返回 `None`，不 panic、不影响播放器；
+- 元数据过滤：`LyricContent` 开头常有「歌名 - 歌手」和词/曲/编曲/…、版权声明（松花 23 行），
+  这些行本身也是 `[start,len]`；现在只削开头连续块，正文时间轴保持原值。
+
+证据：女鞋 (Live) 真实文件解出 32 行（首行 `[00:24.611]你在故事的扉页`）；
+松花解出 75 行（修复前 98 行，首 3 行见 F25），首行 `[00:09.910]小皮球 架脚踢`。
+算法、目录、匹配规则与未验证项详见 `docs/steps/F25-qrc-lyrics.md`。

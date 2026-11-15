@@ -11,6 +11,7 @@ pub mod kuwo;
 pub mod lxmusic;
 pub mod netease;
 pub mod qqmusic;
+pub mod qrc_cache;
 pub mod registry;
 pub mod soda;
 pub mod support;

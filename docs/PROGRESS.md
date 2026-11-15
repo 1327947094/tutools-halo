@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-15 15:50（F23 图标提取 / F24 概览重做 doing；QQ QRC 歌词元数据行缺陷修复中） |
+> 最近更新：2026-11-15 16:06（F23/F24 done 61a71fd；F25 QRC 歌词完成，待提交；门禁 103 passed） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -25,7 +25,7 @@
 | P3 | F12 | CM_ED03 下发接线 | done | 9e5e0a0 | ApplyScene + 四守卫 + 行内二次确认；协议无槽位（保留号/8MiB 上限代替）；真机下发未执行 |
 | P3 | F13 | 场景资源导入 | done | 978562e | 本地目录约定 + 189 场景校验；不改索引不联网；8 单测 |
 | P4 | F14 | netease（真机） | done | 2b55a2d | GSMTC-AUMID 降级与文案分离；原生内存读取受环境限制未验证（B-ENV-1） |
-| P4 | F15 | qqmusic（真机） | done | 2b55a2d | 真机取证：女鞋 (Live)/黄子弘凡/24.8s，来源 GSMTC-AUMID |
+| P4 | F15 | qqmusic（真机） | done | 2b55a2d | 真机取证：女鞋 (Live)/黄子弘凡/24.8s；本地 QRC 接入见 F25 |
 | P4 | F16 | kuwo | done | 2b55a2d | fixture 8 测；真机未验证（本机未安装） |
 | P4 | F17 | kugou | done | 2b55a2d | fixture 6 测；真机未验证；未移植 UIA/快时间轴 |
 | P4 | F18 | soda | done | 2b55a2d | fixture 9 测；真机未验证；LMDB B 树遍历未接 |
@@ -33,5 +33,6 @@
 | P5 | F20 | Inno Setup 脚本 | done | 96a9e31 | installer/tutools-halo.iss 74 行（未编译）+ check-installer.ps1；无 iscc |
 | P6 | F21 | 全量验收 | done | 766a3f2 | 423 passed/8 ignored（补修后）；clippy 绿；release 七页三档 smoke；真机只读自检音量 0；打包/安装器静态校验过 |
 | P6 | F22 | FINAL_SUMMARY | done | 766a3f2 | docs/FINAL_SUMMARY.md：22 篇步骤文档索引、偏差、B-ENV-1/2/3 待办 |
-| P7 | F23 | 播放器图标提取 | doing | — | halo-win 672 行 + 7 单测；真机 QQ/网易云 256×256；UI 接线完成待提交 |
-| P7 | F24 | 概览「控制中心」重做 | doing | — | 三卡自适应 + 无滚动 + 图标空态；1040/1100/1280/1440 截图 |
+| P7 | F23 | 播放器图标提取 | done | 61a71fd | halo-win 672 行 + 7 单测；真机 QQ/网易云 256×256；UI 接线完成 |
+| P7 | F24 | 概览「控制中心」重做 | done | 61a71fd | 三卡自适应 + 无滚动 + 图标空态；1040/1100/1280/1440 截图 |
+| P7 | F25 | QQ 本地 QRC 歌词 | done | — | 11B 魔数 + 128B 循环 XOR；只削首部元数据；松花 98→75 行；真机 1100 截图 |
