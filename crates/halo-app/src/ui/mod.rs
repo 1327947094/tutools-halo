@@ -24,6 +24,9 @@ pub struct HaloApp {
     /// 托盘「退出」已经请求关闭窗口；此后的 close_requested 不能再被
     /// 「关闭到托盘」吞掉（同一帧 handle_close_request 先于 poll_tray 执行）。
     quit_requested: bool,
+    /// 当前窗口是「关闭到托盘」隐藏的。托盘「连接设备」需要先原生唤醒一帧
+    /// 才能被处理，处理完再藏回去，保持托盘程序的行为。
+    hidden_to_tray: bool,
     #[cfg(windows)]
     tray: Option<halo_win::tray::Tray>,
 }
@@ -41,6 +44,27 @@ impl HaloApp {
         theme::install(ctx);
         #[cfg(windows)]
         let tray = halo_win::tray::Tray::spawn(tray_icon.as_deref());
+        #[cfg(windows)]
+        if let Some(tray) = &tray {
+            let wake_ctx = ctx.clone();
+            tray.set_wake(move |event| {
+                // 隐藏到托盘后 eframe 不再重绘，普通事件会一直躺在 channel 里。
+                // 对“显示窗口 / 切换连接 / 退出”直接把窗口叫回可见，保证下一帧
+                // 一定能走到 poll_tray；其余事件至少请求一次重绘。
+                if matches!(
+                    event,
+                    halo_win::tray::TrayEvent::ShowWindow
+                        | halo_win::tray::TrayEvent::ToggleConnection
+                        | halo_win::tray::TrayEvent::Quit
+                ) {
+                    // 先原生 ShowWindow：隐藏窗口的 viewport 命令队列没人消费，
+                    // 只发 Visible(true) 会一直等不到下一帧。
+                    halo_win::tray::show_main_window(event == halo_win::tray::TrayEvent::ShowWindow);
+                    wake_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                }
+                wake_ctx.request_repaint();
+            });
+        }
         #[cfg(not(windows))]
         {
             let _ = tray_icon;
@@ -50,6 +74,7 @@ impl HaloApp {
             fonts_loaded: false,
             hide_on_next_frame: start_minimized,
             quit_requested: false,
+            hidden_to_tray: false,
             #[cfg(windows)]
             tray,
         }
@@ -127,10 +152,19 @@ impl HaloApp {
         for event in events {
             match event {
                 halo_win::tray::TrayEvent::ShowWindow => {
+                    self.hidden_to_tray = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
-                halo_win::tray::TrayEvent::ToggleConnection => self.controller.toggle_connection(),
+                halo_win::tray::TrayEvent::ToggleConnection => {
+                    let restore_hidden = self.hidden_to_tray;
+                    log::info!("托盘：切换设备连接");
+                    self.controller.toggle_connection();
+                    if restore_hidden {
+                        // 原生 ShowWindow 只是为了跑这一帧；处理完立刻藏回去。
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    }
+                }
                 halo_win::tray::TrayEvent::Quit => {
                     // 托盘退出：先断开设备（只发 Disconnect，不 toggle），再关窗口。
                     // 必须置位 quit_requested，否则下一帧的 close_requested 会被
@@ -153,6 +187,7 @@ impl HaloApp {
             return;
         }
         if should_hide_on_close(self.controller.close_to_tray(), self.quit_requested) {
+            self.hidden_to_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             log::info!("关闭到托盘：窗口已隐藏，设备保持连接（托盘「退出」才断开）");
@@ -171,6 +206,7 @@ impl eframe::App for HaloApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.hide_on_next_frame {
             self.hide_on_next_frame = false;
+            self.hidden_to_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             log::info!("启动最小化：已隐藏主窗口，托盘图标可唤回");
         }

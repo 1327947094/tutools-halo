@@ -18,8 +18,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW, LoadImageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW,
+    LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    SetWindowLongPtrW, ShowWindow, SW_SHOW, SW_SHOWNOACTIVATE,
     TrackPopupMenu, TranslateMessage, GWLP_USERDATA, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON,
     LR_LOADFROMFILE, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN,
     TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
@@ -35,6 +36,9 @@ const MENU_SHOW: usize = 1;
 const MENU_TOGGLE: usize = 2;
 const MENU_QUIT: usize = 3;
 
+/// 托盘唤醒回调：隐藏窗口不再重绘时，靠它把 UI 线程叫醒。
+pub type TrayWake = Arc<dyn Fn(TrayEvent) + Send + Sync>;
+
 /// 托盘菜单事件；UI 线程每帧 drain。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
@@ -44,6 +48,29 @@ pub enum TrayEvent {
     ToggleConnection,
     /// 退出应用。
     Quit,
+}
+
+/// 从托盘线程直接显示主窗口。
+///
+/// 隐藏到托盘后 eframe 的 viewport 命令要等下一次 update 才生效，而隐藏窗口
+/// 恰好不再 update；这里用 Win32 直接 ShowWindow，让窗口先回到可见状态，
+/// 事件循环才会继续派发重绘与关闭请求。
+pub fn show_main_window(activate: bool) -> bool {
+    unsafe {
+        let title = HSTRING::from(halo_core::MAIN_WINDOW_TITLE);
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), &title) else {
+            return false;
+        };
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let command = if activate { SW_SHOW } else { SW_SHOWNOACTIVATE };
+        let _ = ShowWindow(hwnd, command);
+        if activate {
+            let _ = SetForegroundWindow(hwnd);
+        }
+        true
+    }
 }
 
 /// 托盘菜单里显示的设备状态。
@@ -65,6 +92,7 @@ impl Default for TrayState {
 struct TrayCtx {
     events: Sender<TrayEvent>,
     state: Arc<Mutex<TrayState>>,
+    wake: Arc<Mutex<Option<TrayWake>>>,
 }
 
 /// 托盘句柄：Drop 时删除图标、结束托盘线程。
@@ -72,6 +100,7 @@ pub struct Tray {
     hwnd: isize,
     state: Arc<Mutex<TrayState>>,
     events: Receiver<TrayEvent>,
+    wake: Arc<Mutex<Option<TrayWake>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -81,17 +110,20 @@ impl Tray {
         let (events_tx, events_rx) = channel();
         let (ready_tx, ready_rx) = channel();
         let state = Arc::new(Mutex::new(TrayState::default()));
+        let wake: Arc<Mutex<Option<TrayWake>>> = Arc::new(Mutex::new(None));
         let thread_state = state.clone();
+        let thread_wake = wake.clone();
         let icon_path = icon_path.map(PathBuf::from);
         let thread = std::thread::Builder::new()
             .name("halo-tray".to_string())
-            .spawn(move || run_tray(icon_path, &ready_tx, &events_tx, &thread_state))
+            .spawn(move || run_tray(icon_path, &ready_tx, &events_tx, &thread_state, &thread_wake))
             .ok()?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(hwnd)) => Some(Self {
                 hwnd,
                 state,
                 events: events_rx,
+                wake,
                 thread: Some(thread),
             }),
             _ => {
@@ -104,6 +136,16 @@ impl Tray {
     /// 取一个托盘事件（无事件返回 None）。
     pub fn try_recv(&self) -> Option<TrayEvent> {
         self.events.try_recv().ok()
+    }
+
+    /// 设置唤醒回调：托盘线程发出事件后调用，用来叫醒隐藏窗口的 UI。
+    pub fn set_wake<F>(&self, wake: F)
+    where
+        F: Fn(TrayEvent) + Send + Sync + 'static,
+    {
+        if let Ok(mut slot) = self.wake.lock() {
+            *slot = Some(Arc::new(wake));
+        }
     }
 
     /// 刷新菜单里的设备状态文案。
@@ -180,6 +222,7 @@ fn run_tray(
     ready: &Sender<Result<isize, String>>,
     events: &Sender<TrayEvent>,
     state: &Arc<Mutex<TrayState>>,
+    wake: &Arc<Mutex<Option<TrayWake>>>,
 ) {
     let hinstance = match unsafe { GetModuleHandleW(None) } {
         Ok(module) => HINSTANCE(module.0),
@@ -212,6 +255,7 @@ fn run_tray(
     let ctx = Box::new(TrayCtx {
         events: events.clone(),
         state: state.clone(),
+        wake: wake.clone(),
     });
     let ctx_ptr = Box::into_raw(ctx);
     unsafe {
@@ -336,7 +380,7 @@ unsafe extern "system" fn wnd_proc(
                 match (lparam.0 as u32) & 0xFFFF {
                     WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd, ctx),
                     WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                        let _ = ctx.events.send(TrayEvent::ShowWindow);
+                        notify(ctx, TrayEvent::ShowWindow);
                     }
                     _ => {}
                 }
@@ -346,21 +390,23 @@ unsafe extern "system" fn wnd_proc(
         WM_COMMAND => {
             if let Some(ctx) = ctx {
                 match wparam.0 & 0xFFFF {
-                    MENU_SHOW => {
-                        let _ = ctx.events.send(TrayEvent::ShowWindow);
-                    }
-                    MENU_TOGGLE => {
-                        let _ = ctx.events.send(TrayEvent::ToggleConnection);
-                    }
-                    MENU_QUIT => {
-                        let _ = ctx.events.send(TrayEvent::Quit);
-                    }
+                    MENU_SHOW => notify(ctx, TrayEvent::ShowWindow),
+                    MENU_TOGGLE => notify(ctx, TrayEvent::ToggleConnection),
+                    MENU_QUIT => notify(ctx, TrayEvent::Quit),
                     _ => {}
                 }
             }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn notify(ctx: &TrayCtx, event: TrayEvent) {
+    let _ = ctx.events.send(event);
+    let wake = ctx.wake.lock().ok().and_then(|slot| slot.clone());
+    if let Some(wake) = wake {
+        wake(event);
     }
 }
 

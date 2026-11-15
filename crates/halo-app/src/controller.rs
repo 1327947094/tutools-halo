@@ -534,6 +534,10 @@ impl HaloController {
             return;
         }
         self.shutdown_done = true;
+        // 退出前先把屏幕还给设备（歌词模式 → 场景/时钟），再断开。
+        // 原版 _restore_screen_on_exit 也是这个顺序；Disconnect 只关 HID，
+        // 不会替设备切回时钟。
+        self.device.send(DeviceCommand::LeaveLyricMode);
         self.device.send(DeviceCommand::Disconnect);
         // 播放器线程只停表，不写 HID；Drop 里还会再兜底发一次 Shutdown。
         self.player.send(crate::player_worker::PlayerCommand::Shutdown);

@@ -653,6 +653,10 @@ impl DeviceManager {
             Ok(()) => {
                 if let Some(context) = self.contexts.active_mut() {
                     context.lyric_display_active = true;
+                    // 原版 _send_lyric_lane_with_layout_locked 在这里置
+                    // _lyric_screen_restore_pending；离开歌词模式时靠它决定
+                    // 是否要把屏幕切回场景/时钟。
+                    context.lyric_screen_restore_pending = true;
                     context.lyric_lane_layout = Some(layout);
                     context.lyric_lane_color = Some(color);
                 }
@@ -674,7 +678,53 @@ impl DeviceManager {
         if let Some(context) = self.contexts.active_mut() {
             context.lyric_display_active = false;
             context.music_lyrics_modified = false;
+            // 不清 lyric_screen_restore_pending：调用方还要据此切回场景/时钟。
+        }
+        Ok(())
+    }
+
+    /// 离开歌词模式：关歌词 lane → 恢复 source-0 文字 → 屏幕切回场景/时钟。
+    ///
+    /// 原版 `DeviceManager.leave_lyric_mode` 不是只发一条“关闭音乐歌词”：
+    /// 它先 `_restore_music_lyrics_locked`、再 `_restore_custom_text_locked`，
+    /// 最后在 `_lyric_screen_restore_pending` 为真时按“最后场景 → 首屏 → 时钟”
+    /// 恢复屏幕。只关 source-0E 会让设备停在最后一帧歌词上（用户实测的暂停问题）。
+    pub fn restore_lyric_display(&mut self) -> HaloResult<()> {
+        let (pending, native_text_modified, last_scene) = self
+            .contexts
+            .active()
+            .map(|context| {
+                (
+                    context.lyric_screen_restore_pending,
+                    context.custom_text_modified,
+                    context.last_scene.clone(),
+                )
+            })
+            .unwrap_or((false, false, None));
+        self.restore_music_lyrics()?;
+        if native_text_modified {
+            // 没改过原生文字时不要发空文本：那会把设备自己显示的文字也擦掉。
+            self.restore_custom_text()?;
+        }
+        // 歌词走原生文字通道（center/left/...）时设备会切到「文字屏」，
+        // 只清空文字不会回到时钟。原版只在 lyric_screen_restore_pending 时
+        // 切屏；这里把「本轮确实改过原生文字」也算进去，否则用户暂停后
+        // 看到的是一块空文字屏（实测 CM_EE 仍是 mode=2）。
+        let restore_screen = pending || native_text_modified;
+        if restore_screen {
+            let (category, scene) = last_scene
+                .as_ref()
+                .map(|scene| (scene.category, scene.scene))
+                .unwrap_or((UiPreset::Clock as u8, 0));
+            let preset = UiPreset::from_byte(category).unwrap_or(UiPreset::Clock);
+            self.select_preset_scene(preset, scene)?;
+        }
+        if let Some(context) = self.contexts.active_mut() {
             context.lyric_screen_restore_pending = false;
+            context.lyric_display_active = false;
+            if restore_screen {
+                context.display_modified = true;
+            }
         }
         Ok(())
     }
@@ -806,6 +856,39 @@ mod tests {
             expected_lighting_array(model::PIXELBAR_AI).unwrap_err(),
             HaloError::UnsupportedModel
         );
+    }
+
+    #[test]
+    fn restore_lyric_display_returns_clock_after_native_text() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let io = IoHandle::spawn(
+            move |report: &[u8]| {
+                let _ = tx.send(report.to_vec());
+                Ok(64)
+            },
+            |_timeout: u32| Ok(Vec::new()),
+            Default::default(),
+        );
+        let mut manager = DeviceManager::new();
+        manager.begin_connect();
+        manager
+            .finish_connect("id".into(), "label".into(), model::PIXELBAR_PRO, io)
+            .unwrap();
+        manager
+            .send_custom_text("词", TextLayout::Center, TextColor::White)
+            .unwrap();
+        manager.restore_lyric_display().unwrap();
+
+        let frames: Vec<Vec<u8>> = rx.try_iter().collect();
+        let clock = build_preset_report(UiPreset::Clock, 0).unwrap();
+        assert!(
+            frames.iter().any(|frame| frame.as_slice() == clock.as_slice()),
+            "原生文字歌词离开后必须显式切回时钟，不能只清空文字"
+        );
+        let context = manager.contexts().get("id").unwrap();
+        assert!(!context.custom_text_modified);
+        assert!(!context.lyric_screen_restore_pending);
+        assert!(context.display_modified);
     }
 
     #[test]

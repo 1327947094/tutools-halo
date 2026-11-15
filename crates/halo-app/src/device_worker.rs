@@ -567,7 +567,7 @@ impl DevicePool {
                 self.manager.send_custom_text(&text, layout, color).map_err(show)
             }
             DeviceCommand::LeaveLyricMode => {
-                let result = self.manager.restore_music_lyrics().map_err(show);
+                let result = self.manager.restore_lyric_display().map_err(show);
                 self.snapshot.lyric_text = None;
                 result
             }
