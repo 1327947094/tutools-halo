@@ -853,6 +853,133 @@ pub fn led_strip(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool)
     }
 }
 
+/// 定高面板：先占位再画 surface/hairline，内容区固定高度，不随内容撑大。
+///
+/// 概览页要求「三卡自适应、不出现滚动条」，所以它不能用 `panel`（panel 的高度由
+/// 内容决定，内容一高就把页面顶出视口）。这里由调用方给定高度，超出的内容会被裁剪。
+pub fn panel_fixed(ui: &mut egui::Ui, height: f32) -> egui::Ui {
+    let width = ui.available_width().max(1.0);
+    let (outer, _) = ui.allocate_exact_size(
+        egui::vec2(width, height.max(1.0)),
+        egui::Sense::hover(),
+    );
+    {
+        let painter = ui.painter();
+        painter.rect_filled(outer, egui::Rounding::same(theme::CARD_RADIUS), colors::SURFACE);
+        painter.rect_stroke(outer, egui::Rounding::same(theme::CARD_RADIUS), theme::hairline());
+    }
+    let inner = outer.shrink(theme::CARD_MARGIN);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.set_width(inner.width());
+    child
+}
+
+/// 小频谱图标（概览「正在播放」卡右上角），纯装饰。
+///
+/// 高度给定后按固定权重画 5 根竖条，播放中带轻微呼吸；离线全灰。
+pub fn spectrum_glyph(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool) {
+    const WEIGHTS: [f32; 5] = [0.34, 0.62, 1.0, 0.52, 0.78];
+    let width = 34.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    let breath = if playing {
+        let time = ui.input(|input| input.time) as f32;
+        0.72 + 0.28 * ((time * std::f32::consts::TAU / 1.1).sin() * 0.5 + 0.5)
+    } else {
+        1.0
+    };
+    let gap = 3.0;
+    let bar = ((rect.width() - gap * (WEIGHTS.len() as f32 - 1.0)) / WEIGHTS.len() as f32)
+        .max(1.0);
+    for (index, weight) in WEIGHTS.iter().enumerate() {
+        let bar_height = (rect.height() * weight).max(3.0);
+        let x = rect.left() + index as f32 * (bar + gap);
+        let color = if !connected {
+            colors::HAIRLINE
+        } else if playing {
+            colors::SIGNAL.gamma_multiply(breath)
+        } else {
+            colors::LED[2]
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(x, rect.bottom() - bar_height),
+                egui::vec2(bar, bar_height),
+            ),
+            egui::Rounding::same(1.5),
+            color,
+        );
+    }
+}
+
+/// LED 均衡器：概览设备卡的设备示意（比 `led_strip` 更接近原版的高低柱）。
+///
+/// 30 根柱子高度按固定图案起伏，颜色取自设备四色 LED；离线熄灭成 hairline。
+pub fn led_equalizer(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool) {
+    let width = ui.available_width().max(120.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(theme::CARD_RADIUS),
+        egui::Color32::from_rgb(0x04, 0x06, 0x09),
+    );
+    painter.rect_stroke(rect, egui::Rounding::same(theme::CARD_RADIUS), theme::hairline());
+
+    const BARS: usize = 30;
+    const GAP: f32 = 2.0;
+    let inner = rect.shrink2(egui::vec2(10.0, 12.0));
+    let bar_width = ((inner.width() - GAP * (BARS as f32 - 1.0)) / BARS as f32).max(0.5);
+    let time = ui.input(|input| input.time) as f32;
+    let breath = if connected && playing {
+        0.75 + 0.25 * ((time * std::f32::consts::TAU / 1.2).sin() * 0.5 + 0.5)
+    } else {
+        1.0
+    };
+    for index in 0..BARS {
+        let phase = index as f32 / BARS as f32 * std::f32::consts::TAU;
+        let pattern = (phase * 2.0).sin() * 0.28 + (phase * 5.0 + 0.7).sin() * 0.18;
+        let energy = if connected && playing {
+            (0.55 + pattern + (time * 3.0 + index as f32 * 0.21).sin() * 0.12).clamp(0.22, 1.0)
+        } else {
+            0.58 + pattern * 0.35
+        };
+        let bar_height = (inner.height() * energy).clamp(3.0, inner.height());
+        let ratio = index as f32 / (BARS as f32 - 1.0);
+        let segment = ((ratio * 3.0) as usize).min(2);
+        let local = ratio * 3.0 - segment as f32;
+        let mut color =
+            colors::LED[segment].lerp_to_gamma(colors::LED[segment + 1], local.clamp(0.0, 1.0));
+        if !connected {
+            color = colors::HAIRLINE;
+        } else if playing {
+            color = color.gamma_multiply(breath);
+        }
+        let x = inner.left() + index as f32 * (bar_width + GAP);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(x, inner.bottom() - bar_height),
+                egui::vec2(bar_width, bar_height),
+            ),
+            egui::Rounding::same(1.0),
+            color,
+        );
+    }
+    // 原版在均衡器下方还有一条细电平线，这里只画基线，避免变成第二个进度条。
+    painter.rect_filled(
+        egui::Rect::from_min_size(
+            egui::pos2(inner.left(), inner.bottom() + 6.0),
+            egui::vec2(inner.width(), 2.0),
+        ),
+        egui::Rounding::same(1.0),
+        colors::HAIRLINE,
+    );
+}
+
 /// 播放进度：4 px 轨道 + signal 填充，点击/拖拽返回目标毫秒。
 pub fn media_progress(ui: &mut egui::Ui, position_ms: i64, duration_ms: i64) -> Option<u64> {
     let width = ui.available_width().max(80.0);

@@ -19,12 +19,16 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
 
     let view = controller.player().clone();
     widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
-        timeline_card(&mut columns[0], &view);
+        timeline_card(&mut columns[0], controller, &view);
         display_card(&mut columns[1], controller);
     });
 }
 
-fn timeline_card(ui: &mut egui::Ui, view: &crate::player_worker::PlayerView) {
+fn timeline_card(
+    ui: &mut egui::Ui,
+    controller: &HaloController,
+    view: &crate::player_worker::PlayerView,
+) {
     let line_count = view.document.lines.len();
     widgets::panel(ui, |ui| {
         let subtitle = format!("{line_count} 行");
@@ -37,11 +41,24 @@ fn timeline_card(ui: &mut egui::Ui, view: &crate::player_worker::PlayerView) {
         ui.add_space(theme::space::M);
 
         if line_count == 0 {
-            widgets::empty_state(
-                ui,
-                "当前来源还没有歌词",
-                "内置演示自带一份；洛雪走 /lyric-all；也可以把 .lrc 放进歌词目录",
-            );
+            let key = controller.settings().lyrics.source.clone();
+            let remaining = ui.available_height();
+            ui.add_space((remaining * 0.16).max(0.0));
+            ui.vertical_centered(|ui| {
+                crate::player_icons::player_mark(ui, &key, 64.0);
+                ui.add_space(theme::space::M);
+                ui.label(
+                    egui::RichText::new("还没在播放")
+                    .size(14.0)
+                    .color(colors::SOFT),
+                );
+                ui.add_space(theme::space::XS);
+                ui.label(
+                    egui::RichText::new("打开播放器播放一首歌，或把 .lrc 放进歌词目录")
+                        .size(12.0)
+                        .color(colors::MUTED),
+                );
+            });
             return;
         }
 

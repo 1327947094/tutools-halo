@@ -17,6 +17,8 @@ pub mod fonts;
 #[cfg(windows)]
 pub mod icons;
 #[cfg(windows)]
+pub mod player_icons;
+#[cfg(windows)]
 pub mod single_instance;
 #[cfg(windows)]
 pub mod startup;

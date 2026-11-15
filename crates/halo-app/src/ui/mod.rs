@@ -197,20 +197,27 @@ impl eframe::App for HaloApp {
                     .inner_margin(egui::Margin::symmetric(theme::PAGE_MARGIN, theme::PAGE_MARGIN)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match self.controller.page() {
-                            Page::Overview => pages::overview::show(ui, &mut self.controller),
-                            Page::Audio => pages::audio::show(ui, &mut self.controller),
-                            Page::Lyrics => pages::lyrics::show(ui, &mut self.controller),
-                            Page::Screen => pages::screen::show(ui, &mut self.controller),
-                            Page::Lighting => pages::lighting::show(ui, &mut self.controller),
-                            Page::Settings => pages::settings::show(ui, &mut self.controller),
-                            Page::Logs => pages::logs::show(ui, &mut self.controller),
-                        }
-                    });
+                let page = self.controller.page();
+                // 概览是固定一屏布局（三张卡按可用高度分配），不能套滚动容器；
+                // 其余页面内容可能超出视口，保留纵向滚动。
+                if page == Page::Overview {
+                    pages::overview::show(ui, &mut self.controller);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            match page {
+                                Page::Audio => pages::audio::show(ui, &mut self.controller),
+                                Page::Lyrics => pages::lyrics::show(ui, &mut self.controller),
+                                Page::Screen => pages::screen::show(ui, &mut self.controller),
+                                Page::Lighting => pages::lighting::show(ui, &mut self.controller),
+                                Page::Settings => pages::settings::show(ui, &mut self.controller),
+                                Page::Logs => pages::logs::show(ui, &mut self.controller),
+                                Page::Overview => {}
+                            }
+                        });
+                }
             });
     }
 

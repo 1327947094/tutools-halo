@@ -939,6 +939,95 @@ pub fn cover(ui: &mut egui::Ui, size: f32, artwork_url: &str, state: &ArtworkSta
     }
 }
 
+/// 带播放器徽标的封面：有图时在左下角叠一个播放器图标，没图时用播放器图标当默认封面。
+///
+/// 图标来自用户机器上已安装的播放器（halo-win::player_icons），取不到就画默认音符。
+pub fn cover_with_badge(
+    ui: &mut egui::Ui,
+    size: f32,
+    artwork_url: &str,
+    state: &ArtworkState,
+    player_key: &str,
+    player_label: &str,
+) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let rounding = egui::Rounding::same(crate::ui::theme::CONTROL_RADIUS);
+    if let Some(cover) = state.cover() {
+        if !artwork_url.is_empty() {
+            let texture = texture_for(ui.ctx(), artwork_url, cover);
+            let image = egui::Image::from_texture(egui::load::SizedTexture::from_handle(&texture))
+                .fit_to_exact_size(rect.size())
+                .rounding(rounding);
+            image.paint_at(ui, rect);
+            ui.painter()
+                .rect_stroke(rect, rounding, crate::ui::theme::hairline());
+            draw_player_badge(ui, rect, player_key);
+            if let ArtworkState::Failed(message) = state {
+                response.on_hover_text(message.as_str());
+            }
+            return;
+        }
+    }
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, rounding, crate::ui::theme::colors::RAISED);
+    painter.rect_stroke(rect, rounding, crate::ui::theme::hairline());
+    let icon_side = (size * 0.40).clamp(28.0, 96.0);
+    let icon_rect = egui::Rect::from_center_size(
+        rect.center() + egui::vec2(0.0, if size >= 96.0 { -8.0 } else { 0.0 }),
+        egui::vec2(icon_side, icon_side),
+    );
+    if !crate::player_icons::paint_icon_at(ui, player_key, icon_rect) {
+        crate::player_icons::paint_note(
+            painter,
+            icon_rect.center(),
+            size * 0.30,
+            crate::ui::theme::colors::MUTED,
+        );
+    }
+    if size >= 96.0 && !player_label.is_empty() {
+        painter.text(
+            egui::pos2(rect.center().x, icon_rect.bottom() + 8.0),
+            egui::Align2::CENTER_TOP,
+            player_label,
+            crate::ui::theme::body(13.0),
+            crate::ui::theme::colors::SOFT,
+        );
+    }
+    if let ArtworkState::Failed(message) = state {
+        response.on_hover_text(message.as_str());
+    }
+}
+
+/// 封面左下角的播放器徽标（22-40 px，圆角深底 + 图标）。
+fn draw_player_badge(ui: &egui::Ui, cover: egui::Rect, player_key: &str) {
+    let side = (cover.width() * 0.22).clamp(22.0, 40.0);
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(
+            cover.left() + 6.0,
+            cover.bottom() - side - 6.0,
+        ),
+        egui::vec2(side, side),
+    );
+    let rounding = egui::Rounding::same(8.0);
+    ui.painter().rect_filled(
+        rect,
+        rounding,
+        crate::ui::theme::colors::with_alpha(crate::ui::theme::colors::INK, 232),
+    );
+    ui.painter()
+        .rect_stroke(rect, rounding, crate::ui::theme::hairline());
+    let inset = rect.shrink(4.0);
+    if !crate::player_icons::paint_icon_at(ui, player_key, inset) {
+        crate::player_icons::paint_note(
+            ui.painter(),
+            rect.center(),
+            side * 0.52,
+            crate::ui::theme::colors::SOFT,
+        );
+    }
+}
+
 fn placeholder(ui: &egui::Ui, rect: egui::Rect, rounding: egui::Rounding) {
     let painter = ui.painter();
     painter.rect_filled(rect, rounding, crate::ui::theme::colors::RAISED);
@@ -946,11 +1035,10 @@ fn placeholder(ui: &egui::Ui, rect: egui::Rect, rounding: egui::Rounding) {
     // 大卡（132px）带一行空态文案；56px 的小封面只留音符，避免文字挤成一团。
     let size = rect.height();
     let glyph_offset = if size >= 96.0 { -8.0 } else { 0.0 };
-    painter.text(
+    crate::player_icons::paint_note(
+        painter,
         rect.center() + egui::vec2(0.0, glyph_offset),
-        egui::Align2::CENTER_CENTER,
-        "♪",
-        crate::ui::theme::display((size * 0.26).clamp(14.0, 34.0)),
+        (size * 0.34).clamp(18.0, 52.0),
         crate::ui::theme::colors::MUTED,
     );
     if size >= 96.0 {
