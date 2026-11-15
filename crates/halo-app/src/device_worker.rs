@@ -6,7 +6,7 @@
 //! 也就永远不会被一次设备超时卡住一帧。
 //!
 //! 歌词下发也在这条线程里（步骤 S4）：`LyricSlot` 是「单槽 latest-wins」，
-//! GUI/播放器线程只覆盖槽，本线程每 250 ms 取一次该发的行。谁也不排队，
+//! GUI/播放器线程只覆盖槽，本线程每 50 ms 取一次该发的行。谁也不排队，
 //! 于是慢写只会追平到当前行，不会把过期歌词一行行补发（spec §4.5）。
 
 use std::collections::VecDeque;
@@ -402,7 +402,7 @@ impl Drop for DeviceClient {
     }
 }
 
-/// 工作线程主循环：串行执行命令；每 250 ms 顺带看一眼歌词槽。
+/// 工作线程主循环：串行执行命令；每 50 ms 顺带看一眼歌词槽。
 fn worker_loop(
     rx: Receiver<DeviceCommand>,
     tx: Sender<DeviceEvent>,
