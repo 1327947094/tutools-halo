@@ -568,7 +568,7 @@ fn run_self_test(data_dir: &std::path::Path, write_allowed: bool) -> i32 {
 
     let original = client.snapshot().volume.unwrap_or(6);
     let target = if original == 7 { 6 } else { 7 };
-    client.send(device_worker::DeviceCommand::SetVolume(target));
+    client.send(device_worker::DeviceCommand::SetVolumeAndConfirm(target));
     if wait_for(&mut client, 10.0, |s| s.volume == Some(target)) {
         println!("[通过] 音量写入并回读：{original} -> {target}");
         log::info!("音量设置：{original} -> {target}（回读一致，随后回滚原值）");
@@ -583,7 +583,7 @@ fn run_self_test(data_dir: &std::path::Path, write_allowed: bool) -> i32 {
         );
         failures += 1;
     }
-    client.send(device_worker::DeviceCommand::SetVolume(original));
+    client.send(device_worker::DeviceCommand::SetVolumeAndConfirm(original));
     let _ = wait_for(&mut client, 10.0, |s| s.volume == Some(original));
     println!("[完成] 已回滚音量到 {original}");
 

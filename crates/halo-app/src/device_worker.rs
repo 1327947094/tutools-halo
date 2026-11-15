@@ -9,6 +9,7 @@
 //! GUI/播放器线程只覆盖槽，本线程每 250 ms 取一次该发的行。谁也不排队，
 //! 于是慢写只会追平到当前行，不会把过期歌词一行行补发（spec §4.5）。
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -273,6 +274,9 @@ pub enum DeviceCommand {
     Disconnect,
     RefreshState,
     SetVolume(u8),
+    /// 自检专用：写音量后回读确认，慢但能证明设备真的接受了写入。
+    /// 界面路径绝不走这条（固件异步应用，回读会排队并拿到旧值）。
+    SetVolumeAndConfirm(u8),
     SetSoundMode(SoundMode),
     SetLighting {
         effect: u8,
@@ -406,19 +410,31 @@ fn worker_loop(
     let mut pool = DevicePool::new();
     pool.publish(&tx);
     let ticker = tick(Duration::from_millis(LYRIC_TICK_MS));
+    // 排空 SetVolume 时遇到的非音量命令暂存到这里，保持原有顺序。
+    let mut pending: VecDeque<DeviceCommand> = VecDeque::new();
     loop {
+        if let Some(command) = pending.pop_front() {
+            if !execute_command(&mut pool, &tx, command) {
+                break;
+            }
+            continue;
+        }
         select! {
             recv(rx) -> message => match message {
                 Ok(DeviceCommand::Shutdown) | Err(_) => break,
-                Ok(other) => {
-                    if let Err(err) = pool.handle(other) {
-                        pool.snapshot.last_error = Some(err);
-                        let _ = tx.send(DeviceEvent::Toast(
-                            pool.snapshot.last_error.clone().unwrap_or_default(),
-                        ));
+                Ok(DeviceCommand::SetVolume(mut level)) => {
+                    // 拖滑块会连续投递 SetVolume。若逐条执行，每条都要等 120 ms
+                    // 回显排空，16 档拖满就会积压约 2 s；设备慢时还会更久。
+                    // 这里只保留队列里最后一个音量值，先把中间值丢掉再写。
+                    level = coalesce_volume(level, &rx, &mut pending);
+                    if !execute_command(&mut pool, &tx, DeviceCommand::SetVolume(level)) {
+                        break;
                     }
-                    pool.snapshot.revision = pool.snapshot.revision.wrapping_add(1);
-                    pool.publish(&tx);
+                }
+                Ok(other) => {
+                    if !execute_command(&mut pool, &tx, other) {
+                        break;
+                    }
                 }
             },
             recv(ticker) -> _ => {
@@ -431,6 +447,43 @@ fn worker_loop(
         }
     }
     pool.disconnect();
+}
+
+/// 把排队中的连续 SetVolume 收敛成最后一个值。
+///
+/// 遇到第一条非音量命令就停下并放进 `pending`，保证它不会被后来的音量命令
+/// 越过；它之后排队的音量命令留到下一轮再收敛。
+fn coalesce_volume(
+    mut level: u8,
+    rx: &Receiver<DeviceCommand>,
+    pending: &mut VecDeque<DeviceCommand>,
+) -> u8 {
+    while let Ok(next) = rx.try_recv() {
+        match next {
+            DeviceCommand::SetVolume(latest) => level = latest,
+            other => {
+                pending.push_back(other);
+                break;
+            }
+        }
+    }
+    level
+}
+
+/// 执行一条命令并发布快照；返回 false 表示收到 Shutdown。
+fn execute_command(pool: &mut DevicePool, tx: &Sender<DeviceEvent>, command: DeviceCommand) -> bool {
+    if let DeviceCommand::Shutdown = &command {
+        return false;
+    }
+    if let Err(err) = pool.handle(command) {
+        pool.snapshot.last_error = Some(err);
+        let _ = tx.send(DeviceEvent::Toast(
+            pool.snapshot.last_error.clone().unwrap_or_default(),
+        ));
+    }
+    pool.snapshot.revision = pool.snapshot.revision.wrapping_add(1);
+    pool.publish(tx);
+    true
 }
 
 /// 真正持有 DeviceManager 与 HID 句柄的一侧。
@@ -464,13 +517,24 @@ impl DevicePool {
             }
             DeviceCommand::RefreshState => self.refresh(),
             DeviceCommand::SetVolume(level) => {
+                // 只写不立刻回读：固件是异步应用音量的，写完马上 query 经常拿到旧值
+                // （旧版日志里就有「请求 1，设备返回 5」）。回读还会串行占用三倍
+                // HID 往返，滑块连续拖动时命令排队，用户要等几十秒。
+                // 写入成功即采用请求值；下一次 RefreshState/重连再与设备对齐。
+                self.manager.set_volume(level).map_err(show)?;
+                self.snapshot.volume = Some(level);
+                Ok(())
+            }
+            DeviceCommand::SetVolumeAndConfirm(level) => {
                 let audio = self.manager.set_volume_confirmed(level).map_err(show)?;
                 self.apply_audio(audio.volume, audio.sound_mode);
                 Ok(())
             }
             DeviceCommand::SetSoundMode(mode) => {
-                let audio = self.manager.set_sound_mode_confirmed(mode).map_err(show)?;
-                self.apply_audio(audio.volume, audio.sound_mode);
+                // 同上：写成功就更新界面，避免「点了没反应」；设备实际模式由
+                // 后续 RefreshState 校准（固件不会把合法的三种模式改成别的值）。
+                self.manager.set_sound_mode(mode).map_err(show)?;
+                self.snapshot.sound_mode = Some(mode);
                 Ok(())
             }
             DeviceCommand::SetLighting {
@@ -944,6 +1008,39 @@ mod tests {
     fn lyric_lane_keeps_the_full_line() {
         let line = "一二三四五六七八九十一二三四五六七八九十";
         assert_eq!(lyric_line_text(line, TextLayout::VerticalSwitch), line);
+    }
+
+    #[test]
+    fn coalesce_volume_keeps_only_the_last_value() {
+        let (tx, rx) = unbounded();
+        for level in [4, 5, 6, 16] {
+            tx.send(DeviceCommand::SetVolume(level)).unwrap();
+        }
+        let mut pending = VecDeque::new();
+        assert_eq!(coalesce_volume(4, &rx, &mut pending), 16);
+        assert!(pending.is_empty());
+        assert!(rx.try_recv().is_err(), "连续音量都应被收敛掉");
+    }
+
+    #[test]
+    fn coalesce_volume_stops_at_first_non_volume_command() {
+        let (tx, rx) = unbounded();
+        tx.send(DeviceCommand::SetVolume(8)).unwrap();
+        tx.send(DeviceCommand::SetVolume(2)).unwrap();
+        tx.send(DeviceCommand::RefreshState).unwrap();
+        tx.send(DeviceCommand::SetVolume(9)).unwrap();
+
+        let mut pending = VecDeque::new();
+        assert_eq!(coalesce_volume(8, &rx, &mut pending), 2);
+        assert!(matches!(
+            pending.pop_front(),
+            Some(DeviceCommand::RefreshState)
+        ));
+        assert!(pending.is_empty());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(DeviceCommand::SetVolume(9))
+        ));
     }
 
     #[test]
