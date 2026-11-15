@@ -1,6 +1,8 @@
 # F14 — 网易云音乐适配器
 
 - 状态：**代码完成、fixture 单测通过；真机内存读取未验证**（本执行环境拒绝跨进程序读取，见 §5）
+  - 2026-11-15 13:25 复测：`--player-self-test --player netease` 仍报「未找到网易云音乐进程或媒体会话」
+    （tasklist 能看到 cloudmusic.exe，属枚举/会话受限）；结论与 B-ENV-1 一致，无变化。
 - 影响范围：`crates/halo-players/src/netease.rs`、`gsmtc.rs`（本轮新增 AUMID 过滤）、`win32.rs`、`lib.rs`、`registry.rs`、`Cargo.toml`
 - 对照原版：`src_py/players__netease.py`（674 行）、`reports/spec_players.md` §6 / §11 / §12、`src_py/controller.py:24-31`
 

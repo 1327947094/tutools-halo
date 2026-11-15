@@ -4,7 +4,7 @@ Usage: powershell -ExecutionPolicy Bypass -File scripts/capture-pages.ps1 [-Exe 
 Requires: Windows PowerShell 5.1, System.Drawing.
 #>
 # Configure via environment (PowerShell 5.1 -File silently fails on some switches):
-# HALO_CAPTURE_EXE / HALO_CAPTURE_OUTDIR / HALO_CAPTURE_DATADIR / HALO_CAPTURE_PAGES.
+# HALO_CAPTURE_EXE / HALO_CAPTURE_OUTDIR / HALO_CAPTURE_DATADIR / HALO_CAPTURE_PAGES / HALO_CAPTURE_SIZES.
 $Exe = $env:HALO_CAPTURE_EXE
 if ([string]::IsNullOrWhiteSpace($Exe)) { $Exe = "target\release\halo.exe" }
 $OutDir = $env:HALO_CAPTURE_OUTDIR
@@ -19,11 +19,20 @@ if (-not [string]::IsNullOrWhiteSpace($env:HALO_CAPTURE_PAGES)) {
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 
-$sizes = @(
-    @{ W = 1100; H = 700 },
-    @{ W = 1280; H = 820 },
-    @{ W = 1440; H = 900 }
-)
+$sizes = @()
+if (-not [string]::IsNullOrWhiteSpace($env:HALO_CAPTURE_SIZES)) {
+    foreach ($item in $env:HALO_CAPTURE_SIZES.Split(",")) {
+        $parts = $item.Trim().Split("x")
+        if ($parts.Length -eq 2) { $sizes += @{ W = [int]$parts[0]; H = [int]$parts[1] } }
+    }
+}
+if ($sizes.Count -eq 0) {
+    $sizes = @(
+        @{ W = 1100; H = 700 },
+        @{ W = 1280; H = 820 },
+        @{ W = 1440; H = 900 }
+    )
+}
 
 Add-Type @"
 using System;

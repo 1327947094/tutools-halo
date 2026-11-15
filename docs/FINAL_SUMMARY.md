@@ -133,6 +133,7 @@
 | 每功能步骤文档 | `docs/steps/F00…F21-*.md`（22 篇） |
 | UI 方向/审计/截图 | `docs/ui/DESIGN_DIRECTION.md`、`AUDIT-before.md`、`AUDIT-after.md`、`U1-U3-implementation.md`、`U4-evidence.md`、`*.png`（21 张 debug 三档） |
 | release smoke | `docs/f21-smoke/*.png`（21 张，release 构建 + 真实数据目录） |
+| 最小尺寸 | `docs/ui/*-1040.png`（7 张，1040×680 逻辑，物理 1300×850） |
 | 门禁日志 | `target/f21-tests.log`（本机，不入库） |
 | 台账 | `docs/PROGRESS.md`、`docs/DECISIONS.md`、`docs/BLOCKERS.md` |
 

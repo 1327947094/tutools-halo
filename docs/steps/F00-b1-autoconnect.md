@@ -164,3 +164,12 @@ cargo build  -p halo-app --offline                                → exit 0
 2. **`select_preset` 的去留**：`ui/**` 重写删了唯一调用点，直接让 `clippy -D warnings` 变红。
    要么恢复设置页的灯效预设入口（对齐原版语义），要么把 `controller.select_preset` +
    `DeviceCommand::SelectPreset` 及其分支三处一起删掉 —— 不要只加 `#[allow(dead_code)]`。
+
+## 8. 2026-11-15 13:25 补验：1040×680 最小尺寸
+
+- 方法：`scripts/capture-pages.ps1` 新增 `HALO_CAPTURE_SIZES`（CSV，如 `1040x680`），窗口按
+  `GetDpiForWindow/96` 放大到物理 1300×850，再 PrintWindow；不是拖拽，但走的是同一个
+  `SetWindowPos` + `WM_SIZE` 路径。
+- 结果：七页在 1040×680 下左右页边距对称、无横向裁切；底部内容进入纵向滚动（概览设备卡按钮行、
+  设置外观组在视口下缘被截断，可滚动）。产物 `docs/ui/{overview,audio,lyrics,screen,lighting,settings,logs}-1040.png`。
+- 仍未验证：真实鼠标拖拽到最小尺寸的过程（本次是程序化 SetWindowPos）。
