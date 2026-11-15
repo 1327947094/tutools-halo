@@ -398,7 +398,7 @@ fn run_diagnose(data_dir: &std::path::Path, log_path: &std::path::Path) {
         }
 
         // 连上第一台候选，读一次固件与音量 —— 这是「能读能写」的最短证据链。
-        use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
+        use halo_device::io_thread::IoHandle;
         use halo_win::hid::create_backend;
 
         let mut backend = create_backend();
@@ -416,10 +416,10 @@ fn run_diagnose(data_dir: &std::path::Path, log_path: &std::path::Path) {
                     halo_core::HaloError::transport(err.to_string())
                 })
             },
-            move |_timeout: u32| {
+            move |timeout: u32| {
                 let mut guard = reader.lock();
                 guard
-                    .read_report(READ_TIMEOUT_MS)
+                    .read_report(timeout.max(1))
                     .map_err(|err| halo_core::HaloError::transport(err.to_string()))
             },
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

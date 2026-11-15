@@ -19,7 +19,7 @@ use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
 use halo_core::error::HaloError;
 use halo_core::protocol::commands::LightingState;
 use halo_core::protocol::constants::{model, SoundMode, TextColor, TextLayout, UiPreset};
-use halo_device::io_thread::{IoHandle, READ_TIMEOUT_MS};
+use halo_device::io_thread::IoHandle;
 use halo_core::protocol::text::custom_text_character_limit;
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
@@ -27,8 +27,10 @@ use halo_device::text_channel::{route, TextChannel};
 use halo_win::hid::DeviceInfo;
 use parking_lot::Mutex;
 
-/// 歌词槽的轮询周期。原版发送循环的等待超时就是 0.25 s（spec §4.5），此处等价。
-pub const LYRIC_TICK_MS: u64 = 250;
+/// 歌词槽的轮询周期。原版发送循环的等待超时是 0.25 s（spec §4.5），但 Rust
+/// 侧已经把 HID 写放到独立 IO 线程，0.25 s 只会让新行多等一拍；50 ms 足够
+/// 保持 20 Hz 的低开销，又不会让用户听感上“慢半拍”。
+pub const LYRIC_TICK_MS: u64 = 50;
 
 /// 下拉框里的一条设备候选。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -699,10 +701,12 @@ impl DevicePool {
                     .write_report(report)
                     .map_err(|err| HaloError::transport(err.to_string()))
             },
-            move |_timeout: u32| {
+            move |timeout: u32| {
                 let mut guard = reader.lock();
+                // 必须按请求里的单包超时读：drain_for 用 50 ms 切片，硬编码
+                // 1200 ms 会让排空一直卡到读超时，文字一次更新多等 0.5 s。
                 guard
-                    .read_report(READ_TIMEOUT_MS)
+                    .read_report(timeout.max(1))
                     .map_err(|err| HaloError::transport(err.to_string()))
             },
             Arc::new(AtomicBool::new(false)),
