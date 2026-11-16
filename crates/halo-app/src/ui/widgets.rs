@@ -63,9 +63,15 @@ pub fn measure(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
 /// 选择项按钮：未选中是幽灵态，选中是琥珀描边 + 琥珀字。
 pub fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
     let font = theme::body(13.0);
-    let width = text_width(ui, label, &font) + 26.0;
+    let width = (text_width(ui, label, &font) + 26.0).max(52.0);
+    choice_button_sized(ui, label, selected, width)
+}
+
+/// 定宽的选择项按钮：歌词页的「文字效果 / 对齐方式」要让一行按钮等宽铺满。
+pub fn choice_button_sized(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> bool {
+    let font = theme::body(13.0);
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width.max(52.0), 28.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
     let enabled = ui.is_enabled();
     if response.clicked() {
         response.request_focus();
@@ -375,6 +381,33 @@ pub fn small_button(ui: &mut egui::Ui, label: &str) -> bool {
 /// 主按钮：琥珀底 + ink 字，全界面唯一行动色。
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
     sized_button(ui, label, 0.0, theme::PRIMARY_HEIGHT, Kind::Primary)
+}
+
+/// 满宽主按钮：歌词来源卡里「选择本地 LRC」是整行按钮。
+pub fn wide_primary_button(ui: &mut egui::Ui, label: &str) -> bool {
+    sized_button(
+        ui,
+        label,
+        ui.available_width(),
+        theme::PRIMARY_HEIGHT,
+        Kind::Primary,
+    )
+}
+
+/// 满宽幽灵按钮（「恢复自动匹配」与来源按钮同宽）。
+pub fn wide_button(ui: &mut egui::Ui, label: &str) -> bool {
+    sized_button(
+        ui,
+        label,
+        ui.available_width(),
+        theme::CONTROL_HEIGHT,
+        Kind::Ghost,
+    )
+}
+
+/// 定宽幽灵按钮（歌词延迟的 ±100）。
+pub fn button_sized(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
+    sized_button(ui, label, width, theme::CONTROL_HEIGHT, Kind::Ghost)
 }
 
 /// 危险按钮：透明底 + danger 描边/文字。
