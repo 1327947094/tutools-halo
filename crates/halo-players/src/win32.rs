@@ -19,16 +19,17 @@ use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, 
 use windows::Win32::Globalization::MultiByteToWideChar;
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
-    TH32CS_SNAPMODULE32,
+    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
+    MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Memory::{
     MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_READ,
 };
 use windows::Win32::System::ProcessStatus::EnumProcesses;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
@@ -98,6 +99,60 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.handle) };
     }
+}
+
+/// 本进程 pid。
+pub fn current_pid() -> u32 {
+    unsafe { GetCurrentProcessId() }
+}
+
+/// 本进程所在的会话 id。沙箱/不同登录会话会让进程互相看不见。
+pub fn session_id(pid: u32) -> Option<u32> {
+    let mut session = 0u32;
+    unsafe { ProcessIdToSessionId(pid, &mut session) }.ok()?;
+    Some(session)
+}
+
+/// 父进程 pid（只用于诊断：看 app 是被谁拉起来的）。
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    let mut found = None;
+    while ok {
+        if entry.th32ProcessID == pid {
+            found = Some(entry.th32ParentProcessID);
+            break;
+        }
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    found
+}
+
+/// Toolhelp 版的全进程列表，只给诊断用：和 `process_names()`（EnumProcesses）
+/// 对拍，一眼看出哪条路被挡。
+pub fn toolhelp_process_names() -> Vec<(u32, String)> {
+    let mut result = Vec::new();
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return result;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    while ok {
+        result.push((entry.th32ProcessID, utf16_to_string(&entry.szExeFile)));
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    result
 }
 
 /// 按可执行文件名（大小写不敏感）找进程 id。

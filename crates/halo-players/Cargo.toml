@@ -40,6 +40,8 @@ windows = { version = "0.58", features = [
     # EnumProcesses：Toolhelp 快照在部分机器上只返回几十条（被安全软件 hook），
     # 进程枚举改走 EnumProcesses + QueryFullProcessImageNameW
     "Win32_System_ProcessStatus",
+    # ProcessIdToSessionId（诊断：看 app 和 cmd 是否在同一个会话）
+    "Win32_System_RemoteDesktop",
     # ReadProcessMemory / OpenFileMappingW / MapViewOfFile（酷我命名共享内存）
     "Win32_System_Memory",
     # EnumWindows / GetClassNameW / SendMessageTimeoutW / GetWindowRect

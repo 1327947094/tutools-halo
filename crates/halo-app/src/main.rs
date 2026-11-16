@@ -724,9 +724,47 @@ fn run_netease_probe() -> i32 {
     use halo_players::netease::{AUMID_CANDIDATES, MODULE_NAME};
     use halo_players::PlayerAdapter;
 
-    println!("== 网易云诊断（只读，不改设备、不改设置）==");
+    let mut report = String::new();
+    macro_rules! say {
+        ($($arg:tt)*) => {{
+            let line = format!($($arg)*);
+            println!("{line}");
+            report.push_str(&line);
+            report.push('\n');
+        }};
+    }
+
+    say!("== 网易云诊断（只读，不改设备、不改设置）==");
+    // 自身身份：如果 app 和普通 cmd 看到的进程数不一样，差别就出在这里
+    // （不同会话 / 被沙箱拉起 / 受限令牌）。
+    let pid = halo_players::win32::current_pid();
+    say!(
+        "[0] 自身 pid={pid} session={:?} 父进程={:?}",
+        halo_players::win32::session_id(pid),
+        halo_players::win32::parent_pid(pid)
+    );
+    say!(
+        "    exe={}",
+        std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|err| err.to_string())
+    );
+
     let processes = halo_players::win32::process_names();
-    println!("[1] 进程总数 {}", processes.len());
+    let toolhelp = halo_players::win32::toolhelp_process_names();
+    say!(
+        "[1] 进程总数：EnumProcesses {} / Toolhelp {}",
+        processes.len(),
+        toolhelp.len()
+    );
+    let mut sample: Vec<String> = toolhelp
+        .iter()
+        .take(12)
+        .map(|(pid, name)| format!("{pid}:{name}"))
+        .collect();
+    sample.sort();
+    say!("    Toolhelp 前 12 个：{}", sample.join("  "));
+
     let mut interesting: Vec<&(u32, String)> = processes
         .iter()
         .filter(|(_, name)| {
@@ -736,52 +774,69 @@ fn run_netease_probe() -> i32 {
         .collect();
     interesting.sort_by_key(|(pid, _)| *pid);
     if interesting.is_empty() {
-        println!("    名字里带 cloud / music / netease 的进程：没有");
+        say!("    名字里带 cloud / music / netease 的进程：没有");
     } else {
         for (pid, name) in interesting {
-            println!("    {pid}\t{name}");
+            say!("    {pid}\t{name}");
         }
     }
 
     let pids = halo_players::win32::process_ids_where(halo_players::netease::is_cloudmusic_process);
-    println!("[2] 网易云进程的 pid：{pids:?}");
+    say!("[2] 网易云进程的 pid：{pids:?}");
     if let Some(pid) = pids.first() {
         match halo_players::win32::module_info(*pid, MODULE_NAME) {
-            Some(module) => println!(
+            Some(module) => say!(
                 "[3] 模块 {MODULE_NAME}：base=0x{:x} size=0x{:x} path={}",
-                module.base, module.size, module.path
+                module.base,
+                module.size,
+                module.path
             ),
-            None => println!("[3] 模块 {MODULE_NAME}：未找到（3.x 新版可能不带这个 dll）"),
+            None => say!("[3] 模块 {MODULE_NAME}：未找到（3.x 新版可能不带这个 dll）"),
         }
     } else {
-        println!("[3] 模块：进程都没找到，跳过");
+        say!("[3] 模块：进程都没找到，跳过");
     }
 
     match halo_players::netease::playing_list::path() {
         Some(path) => {
             let exists = path.exists();
-            println!("[4] playingList：{}（存在：{exists}）", path.display());
+            say!("[4] playingList：{}（存在：{exists}）", path.display());
             if exists {
                 match std::fs::read_to_string(&path) {
-                    Ok(contents) => println!(
+                    Ok(contents) => say!(
                         "    大小 {} 字节，含 \"track\"：{}",
                         contents.len(),
                         contents.contains("\"track\"")
                     ),
-                    Err(err) => println!("    读取失败：{err}"),
+                    Err(err) => say!("    读取失败：{err}"),
                 }
             }
         }
-        None => println!("[4] playingList：解析不出路径（LOCALAPPDATA 缺失？）"),
+        None => say!("[4] playingList：解析不出路径（LOCALAPPDATA 缺失？）"),
     }
 
     let mut media = halo_players::gsmtc::GsmtcPlayer::for_aumids(&AUMID_CANDIDATES);
     let snapshot = media.poll();
-    println!(
+    say!(
         "[5] GSMTC（按 AUMID 过滤）：status={:?} title={:?} artist={:?} error={:?}",
-        snapshot.status, snapshot.track.title, snapshot.track.artist, snapshot.error
+        snapshot.status,
+        snapshot.track.title,
+        snapshot.track.artist,
+        snapshot.error
     );
     media.close();
+
+    // 双击启动时控制台一闪就没，把同样的内容落一份到 exe 旁边。
+    let target = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.join("netease-probe.txt")));
+    if let Some(target) = target {
+        if let Err(err) = std::fs::write(&target, &report) {
+            println!("（写 {} 失败：{err}）", target.display());
+        } else {
+            println!("（同样内容已写入 {}）", target.display());
+        }
+    }
     0
 }
 
