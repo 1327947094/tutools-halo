@@ -12,6 +12,17 @@ use crate::ui::pages::page_title;
 use crate::ui::theme::{self, colors};
 use crate::ui::widgets::{self, Chip};
 
+/// 两张卡片共用的行高：本帧按内容量一次，下一帧两张卡都按这个高度画。
+///
+/// 卡片高度不能靠内容自然撑开 —— 左边有曲目条、右边只有三块音效，自然高度差
+/// 五六十像素，底边对不齐。先画一帧量出较高的一张，再让两张都用 `panel_fixed`。
+const CARD_ROW_HEIGHT_DEFAULT: f32 = 500.0;
+const CARD_ROW_HEIGHT_MIN: f32 = 320.0;
+
+fn row_height_id() -> egui::Id {
+    egui::Id::new("audio-card-row-height")
+}
+
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     page_title(ui, "音效与音量", "音量与音效由音响本体执行，与系统音量无关");
 
@@ -19,10 +30,35 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     let volume = controller.device().volume;
     let mode = controller.device().sound_mode;
 
+    let row_height = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<f32>(row_height_id()))
+        .unwrap_or(CARD_ROW_HEIGHT_DEFAULT)
+        .max(CARD_ROW_HEIGHT_MIN);
+
+    let mut content_height = 0.0_f32;
     widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
-        volume_card(&mut columns[0], controller, connected, volume);
-        mode_card(&mut columns[1], controller, connected, mode);
+        content_height = content_height.max(volume_card(
+            &mut columns[0],
+            controller,
+            connected,
+            volume,
+            row_height,
+        ));
+        content_height = content_height.max(mode_card(
+            &mut columns[1],
+            controller,
+            connected,
+            mode,
+            row_height,
+        ));
     });
+    let measured = content_height + theme::CARD_MARGIN * 2.0;
+    if (measured - row_height).abs() > 0.5 {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(row_height_id(), measured));
+        ui.ctx().request_repaint();
+    }
 
     ui.add_space(theme::PAGE_SPACING);
     info_card(ui, controller);
@@ -33,24 +69,26 @@ fn volume_card(
     controller: &mut HaloController,
     connected: bool,
     volume: Option<u8>,
-) {
+    height: f32,
+) -> f32 {
     let view = controller.player().clone();
-    widgets::panel(ui, |ui| {
+    let mut body = widgets::panel_fixed(ui, height);
+    {
         let chip = if connected {
             ("已连接", Chip::Online)
         } else {
             ("设备离线", Chip::Offline)
         };
-        widgets::card_header(ui, "音量", Some(chip));
-        ui.add_space(theme::space::L);
+        widgets::card_header(&mut body, "音量", Some(chip));
+        body.add_space(theme::space::L);
 
         if view.has_track() {
-            current_track(ui, &view);
-            ui.add_space(theme::space::M);
-            ui.add_space(theme::space::S);
+            current_track(&mut body, &view);
+            body.add_space(theme::space::M);
+            body.add_space(theme::space::S);
         }
 
-        ui.horizontal(|ui| {
+        body.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(
                     volume
@@ -66,10 +104,10 @@ fn volume_card(
                     .color(colors::MUTED),
             );
         });
-        ui.add_space(theme::space::S);
+        body.add_space(theme::space::S);
 
         let mut level = volume.map(|value| value as i64).unwrap_or(0);
-        let changed = ui
+        let changed = body
             .add_enabled_ui(connected, |ui| {
                 widgets::slider(ui, &mut level, 0..=16, ui.available_width())
             })
@@ -78,8 +116,8 @@ fn volume_card(
             controller.set_volume(level.clamp(0, 16) as u8);
         }
 
-        ui.add_space(theme::space::M);
-        ui.horizontal(|ui| {
+        body.add_space(theme::space::M);
+        body.horizontal(|ui| {
             ui.add_enabled_ui(connected, |ui| {
                 for preset in [0i64, 4, 8, 12, 16] {
                     let label = if Some(preset as u8) == volume {
@@ -94,17 +132,18 @@ fn volume_card(
             });
         });
 
-        ui.add_space(theme::space::M);
+        body.add_space(theme::space::M);
         if volume == Some(0) && connected {
-            ui.label(
+            body.label(
                 egui::RichText::new("静音（0）—— 夜间与设备测试期间保持此值")
                     .size(12.0)
                     .color(colors::SUCCESS),
             );
         } else {
-            widgets::muted(ui, "写入后立即生效；设备测试前请置 0 并保持。");
+            widgets::muted(&mut body, "写入后立即生效；设备测试前请置 0 并保持。");
         }
-    });
+    }
+    body.min_rect().height()
 }
 
 /// 当前曲目条：56 px 封面 + 曲名/艺术家；封面没取到时保留 ♪ 占位。
@@ -137,11 +176,13 @@ fn mode_card(
     controller: &mut HaloController,
     connected: bool,
     mode: Option<SoundMode>,
-) {
-    widgets::panel(ui, |ui| {
-        widgets::card_header(ui, "音效模式", None);
-        ui.add_space(theme::space::M);
-        ui.add_enabled_ui(connected, |ui| {
+    height: f32,
+) -> f32 {
+    let mut body = widgets::panel_fixed(ui, height);
+    {
+        widgets::card_header(&mut body, "音效模式", None);
+        body.add_space(theme::space::M);
+        body.add_enabled_ui(connected, |ui| {
             for option in [SoundMode::Music, SoundMode::Game, SoundMode::Movie] {
                 if widgets::selectable_tile(ui, option.label(), mode_hint(option), mode == Some(option))
                 {
@@ -151,10 +192,11 @@ fn mode_card(
             }
         });
         if !connected {
-            ui.add_space(theme::space::S);
-            widgets::muted(ui, "连接音响后可切换");
+            body.add_space(theme::space::S);
+            widgets::muted(&mut body, "连接音响后可切换");
         }
-    });
+    }
+    body.min_rect().height()
 }
 
 fn info_card(ui: &mut egui::Ui, controller: &mut HaloController) {

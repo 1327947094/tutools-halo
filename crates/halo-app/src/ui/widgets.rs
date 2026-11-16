@@ -1028,12 +1028,29 @@ pub fn key_value_row(ui: &mut egui::Ui, label: &str, value: &str) {
                 .font(theme::body(13.5))
                 .color(colors::SOFT),
         );
+        let font = theme::number(13.0);
+        let available = ui.available_width().max(1.0);
+        let full_width = ui
+            .fonts(|fonts| {
+                fonts
+                    .layout_no_wrap(value.to_string(), font.clone(), colors::TEXT)
+                    .size()
+                    .x
+            });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(value)
-                    .font(theme::number(13.0))
-                    .color(colors::TEXT),
+            // 长值（设备序列号这类没有断点的长串）必须截断，否则 right_to_left
+            // 会把整行往左推，压到左边的键名上、还画出卡片外。
+            let response = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(value)
+                        .font(font)
+                        .color(colors::TEXT),
+                )
+                .truncate(),
             );
+            if full_width > available {
+                response.on_hover_text(value);
+            }
         });
     });
 }
