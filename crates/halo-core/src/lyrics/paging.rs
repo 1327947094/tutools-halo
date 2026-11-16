@@ -1,17 +1,15 @@
 //! 长歌词行分页（F30）。
 //!
-//! 真机实测（2026-11-16，`--lyric-probe-step`）：A106 一屏 32 个半列（16 个全角字）。
-//! 静态布局超过一屏的文本不是被截断、也不是固件自己滚，而是**整屏黑掉**；
-//! 滚动布局由固件自己滚，宽度按原版 `A106_SCROLL_TEXT_MAX_CHARACTERS` 给到 64 半列。
-//! 歌词 lane 的缓冲是 255 字节，整行发过去由固件滚，不分页。
+//! 真机实测（2026-11-16 / 11-17 两次复测）：A106 一屏 32 个半列（16 个全角字），
+//! 原生文字缓冲 48 字节。超过缓冲的文本不是被截断、也不是固件自己滚，而是**整屏黑掉**；
+//! 滚动布局同样只装得下 48 字节（20 个全角字 = 60 字节就黑屏，补发滚动方向帧、
+//! 包间加 40 ms 间隔都不改变这个结论）。
 //!
-//! 所以「长行显示完整」只能由客户端做：把一行切成 ≤ 通道容量的页，按行时长轮播。
+//! 所以「长行显示完整」只能由客户端做：把一行切成 ≤32 半列的页，按行时长轮播。
+//! 只有歌词 lane（上下切换）例外：它的缓冲是 255 字节，整行发过去由固件自己滚。
 
-/// 一页最多 32 个半列（= 16 个全角字 = 48 字节），静态布局与 lane 兜底用。
+/// 一页最多 32 个半列（= 16 个全角字 = 48 字节）。
 pub const PAGE_COLUMNS: usize = 32;
-
-/// 滚动布局一页最多 64 个半列（= 32 个全角字，原版 `A106_SCROLL_TEXT_MAX_CHARACTERS`）。
-pub const SCROLL_PAGE_COLUMNS: usize = 64;
 
 /// 单个字符占几个半列（与原版 `_custom_text_bytes` 一致：ASCII 1，其余 2）。
 fn char_columns(ch: char) -> usize {
@@ -22,17 +20,12 @@ fn char_columns(ch: char) -> usize {
     }
 }
 
-/// 把一行歌词按 32 半列切页。
-pub fn split_pages(text: &str) -> Vec<String> {
-    split_pages_with(text, PAGE_COLUMNS)
-}
-
-/// 按指定列宽把一行歌词切成若干页；空文本返回一个空页（用于清屏）。
+/// 把一行歌词切成若干页；空文本返回一个空页（用于清屏）。
 ///
 /// 切点尽量落在空格上（英文行不劈单词），但页至少用掉一半宽度才回退，
 /// 避免切出一堆三两个字母的页。
-pub fn split_pages_with(text: &str, page_columns: usize) -> Vec<String> {
-    let page_columns = page_columns.max(2);
+pub fn split_pages(text: &str) -> Vec<String> {
+    let page_columns = PAGE_COLUMNS;
     let clean: String = text
         .chars()
         .filter(|ch| !matches!(ch, '\n' | '\t' | '\u{0}'))
@@ -170,16 +163,8 @@ mod tests {
     }
 
     #[test]
-    fn scroll_pages_take_the_wider_limit() {
-        // 20 个全角字 = 40 半列：静态要分两页，滚动一页放得下（固件自己滚）。
-        let line = wide(20);
-        assert_eq!(split_pages(&line).len(), 2);
-        assert_eq!(split_pages_with(&line, SCROLL_PAGE_COLUMNS), vec![line.clone()]);
-        // 33 个全角字 = 66 半列，滚动才需要两页。
-        let long = wide(33);
-        let pages = split_pages_with(&long, SCROLL_PAGE_COLUMNS);
-        assert_eq!(pages.len(), 2);
-        assert_eq!(pages[0].chars().count(), 32);
-        assert_eq!(pages[1].chars().count(), 1);
+    fn a_wide_line_is_split_at_the_measured_buffer() {
+        // 20 个全角字 = 40 半列 > 32，必须分页（真机上 60 字节就是整屏黑）。
+        assert_eq!(split_pages(&wide(20)).len(), 2);
     }
 }

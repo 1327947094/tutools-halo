@@ -7,7 +7,7 @@ pub mod provider;
 pub mod timeline;
 
 pub use lrc::{parse_lrc, read_lrc, LrcDocument, LyricLine, LyricWord};
-pub use paging::{split_pages, split_pages_with, PAGE_COLUMNS, SCROLL_PAGE_COLUMNS};
+pub use paging::{split_pages, PAGE_COLUMNS};
 pub use pipeline::{
     directory_loader, effective_layout, DocumentLoader, LineKey, LyricPipeline, PipelineOutput,
     PlaybackInput,

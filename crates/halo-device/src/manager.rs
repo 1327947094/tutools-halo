@@ -626,6 +626,15 @@ impl DeviceManager {
 
         let outcome = (|| -> HaloResult<()> {
             if color_changed {
+                // 只换颜色时文字内容没变，设备很可能按「文本没变」跳过重绘，
+                // 于是效果帧里的 rgb 根本不生效。先发一个空文本包把文字层清掉，
+                // 让后面的文字包变成一次真正的重绘。
+                let blank = build_custom_text_reports_from_bytes(
+                    &[],
+                    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
+                )?;
+                self.write_frames(&[blank[0].as_slice()])?;
+                std::thread::sleep(TEXT_PACKET_GAP);
                 self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
                 std::thread::sleep(TEXT_PACKET_GAP);
             }
