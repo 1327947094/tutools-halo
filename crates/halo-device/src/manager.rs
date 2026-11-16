@@ -583,6 +583,17 @@ impl DeviceManager {
         if let Some(context) = self.contexts.active() {
             context.cooldowns.check_native(layout, now)?;
         }
+        // 原版 `_try_native_text_locked` 第一件事是 `_suspend_music_lyrics_locked`：
+        // 设备还停在歌词 lane 上时，直接发原生文字不会把屏幕切回文字屏，看起来
+        // 就是「切回静态/滚动没反应」。这里先关 lane。
+        if self
+            .contexts
+            .active()
+            .map(|context| context.music_lyrics_enabled == Some(true))
+            .unwrap_or(false)
+        {
+            self.restore_music_lyrics()?;
+        }
 
         // 真机实测（2026-11-16）：原生通道的文字缓冲是 48 字节 = 32 个半列。
         // 发 20 个全角字（60 字节）不是被截断，而是整屏黑掉，滚动布局也一样 ——
@@ -736,6 +747,17 @@ impl DeviceManager {
         };
 
         let outcome = (|| -> HaloResult<()> {
+            // 原版 `_send_lyric_lane_with_layout_locked` 在切 lane 之前先
+            // `_restore_custom_text_locked()`：原生文字层还占着屏幕时，lane 切过去
+            // 也看不见（表现为「从滚动切到上下切换就卡住」）。
+            if self
+                .contexts
+                .active()
+                .map(|context| context.custom_text_modified)
+                .unwrap_or(false)
+            {
+                self.restore_custom_text()?;
+            }
             if mode_changed {
                 let enable = build_lyric_enable_report(color, 0, true)?;
                 let layout_report = build_layout_report(layout, color, 0)?;

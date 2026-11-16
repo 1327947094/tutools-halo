@@ -52,3 +52,4 @@
 | 2026-11-16 23:25 | 歌词 lane 先切模式再发文本：enable → layout →（60 ms 排空）→ 文本包 | 原版 `_send_lyric_lane_with_layout_locked` 就是这个顺序，并在切完后 query 确认；我们反着发（文本→enable→layout）时真机单发一次屏幕上什么都不出现，连发几次才显出来 —— 模式切换把先到的文本吃掉了（用户报「上下切换时歌词卡住不动」m01876） | F31；manager::send_lyric_text + LYRIC_MODE_SETTLE |
 | 2026-11-16 23:25 | 原生文字在效果帧之后按布局补一帧：静态发对齐、滚动发方向 | 原版 `_try_native_text_locked` 两条分支各发一帧；生产路径只发静态那一帧，滚动布局在真机上根本不滚（探针补上滚动帧后 16 全角字才正常滚动） | F31；manager::send_custom_text |
 | 2026-11-16 23:25 | QQ 音乐本地 .qrc 缓存没命中就每 1.5 s 重查，最多 8 次 | 换歌那一拍 QQ 音乐常常还没把 .qrc 落盘，只查一次会让整首歌都没有歌词（用户报「切歌时偶尔读不到」m01876）；重查只在 local_lrc 为空时进行，命中即停 | F15 修订；qqmusic::apply_cached_lrc + LYRICS_LOOKUP_* |
+| 2026-11-16 23:38 | 切通道必须先清另一条通道：发原生文字前关歌词 lane，发 lane 前清原生文字 | 原版 `_try_native_text_locked` 开头就 `_suspend_music_lyrics_locked()`，`_send_lyric_lane_with_layout_locked` 开头就 `_restore_custom_text_locked()`；我们两条路互不清场，设备停在上一通道的屏幕状态，表现为「滚动→上下切换卡住、之后怎么点都不变」（用户 m02095） | F31；manager::send_custom_text + send_lyric_text |
