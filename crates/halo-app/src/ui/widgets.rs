@@ -1032,7 +1032,14 @@ pub fn key_value_row(ui: &mut egui::Ui, label: &str, value: &str) {
                 .font(theme::body(13.5))
                 .color(colors::SOFT),
         );
-        let font = theme::number(13.0);
+        // Consolas 没有中文字形：`theme::number()` 的等宽族把雅黑排在后面，
+        // 中英混排时拉丁走 Consolas、汉字走雅黑，两种字体的基线与字面高度对不齐，
+        // 一行里英文看着比中文高一截。纯 ASCII 仍用等宽，含汉字就整行交给正文族。
+        let font = if value.is_ascii() {
+            theme::number(13.0)
+        } else {
+            theme::body(13.0)
+        };
         let remaining = ui.available_width().max(1.0);
         let (galley, truncated) = ui.fonts(|fonts| {
             let full = fonts
