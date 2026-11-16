@@ -408,7 +408,9 @@ mod imp {
                 Err(message) => return PlayerSnapshot::unavailable("windows", message),
             };
             let Some(session) = session else {
-                return PlayerSnapshot::default();
+                // 没有可用的媒体会话也要带上 player_id：上层靠它区分「哪个播放器
+                // 不可用」，空 id 会被当成未知来源。
+                return PlayerSnapshot::unavailable("windows", "当前没有可用的媒体会话");
             };
             match snapshot_from(self, &session) {
                 Ok(snapshot) => snapshot,

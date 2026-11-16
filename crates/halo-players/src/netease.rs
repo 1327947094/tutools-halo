@@ -309,6 +309,119 @@ struct NativeState {
     dll_path: String,
 }
 
+/// 网易云歌词：公开 API 按歌曲 id 取 LRC 文本。
+///
+/// 原版 `players/netease.py:_load_lyrics` 就是请求
+/// `https://music.163.com/api/song/lyric?id=…&lv=-1&kv=-1&tv=-1` 取 `lrc.lyric`。
+/// 请求放在后台线程（原版 `NeteaseLyricRefresh`），poll 只读缓存 —— 一次 HTTP
+/// 不能把 0.3 s 的采样节拍拖住。
+pub mod lyric_api {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use serde_json::Value;
+
+    /// 接口地址（原版 `_load_lyrics`）。
+    pub const ENDPOINT: &str = "https://music.163.com/api/song/lyric";
+    /// 单次请求超时。原版 `lyric_timeout` 是 2 s 量级，这里取 3 s 留一点余量。
+    pub const TIMEOUT: Duration = Duration::from_secs(3);
+    /// 空歌词的重试间隔（换歌那一拍接口常常还没就绪）。
+    pub const RETRY_SECONDS: f64 = 1.5;
+    /// 最多试几次：8 次 ≈ 12 秒，够一首歌前奏过去。
+    pub const MAX_ATTEMPTS: u32 = 8;
+
+    /// 从接口回包里取 `lrc.lyric`；空歌词（纯音乐）当没有。
+    pub fn parse_response(body: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(body).ok()?;
+        let lyric = value.get("lrc")?.get("lyric")?.as_str()?;
+        if lyric.trim().is_empty() {
+            None
+        } else {
+            Some(lyric.to_string())
+        }
+    }
+
+    /// 同步请求一次歌词；网络/解析失败都返回 `None`，由缓存决定要不要重试。
+    pub fn fetch(song_id: &str) -> Option<String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .into();
+        let url = format!("{ENDPOINT}?id={song_id}&lv=-1&kv=-1&tv=-1");
+        let mut response = agent
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("Referer", "https://music.163.com/")
+            .header("User-Agent", "Mozilla/5.0 Tutools-Halo/1.0")
+            .call()
+            .ok()?;
+        let body = response.body_mut().read_to_string().ok()?;
+        parse_response(&body)
+    }
+
+    /// 每首歌一份的歌词缓存（换歌清空、空结果按间隔重试、在途请求去重）。
+    #[derive(Debug, Default)]
+    pub struct Cache {
+        song_id: String,
+        text: String,
+        attempts: u32,
+        next_try_at: f64,
+        in_flight: bool,
+    }
+
+    impl Cache {
+        /// 换歌就清空（`get` 与 `should_fetch` 都走这里，调用顺序不影响结果）。
+        fn sync(&mut self, song_id: &str) {
+            if self.song_id != song_id {
+                self.song_id = song_id.to_string();
+                self.text.clear();
+                self.attempts = 0;
+                self.next_try_at = 0.0;
+                self.in_flight = false;
+            }
+        }
+
+        /// 返回当前这首歌可用的歌词（没有就空串）。
+        pub fn get(&mut self, song_id: &str) -> String {
+            self.sync(song_id);
+            self.text.clone()
+        }
+
+        /// 现在该不该发起一次后台请求；该发时顺手记账（占位、次数、下次时间）。
+        pub fn should_fetch(&mut self, song_id: &str, now: f64) -> bool {
+            self.sync(song_id);
+            if self.in_flight
+                || !self.text.is_empty()
+                || self.attempts >= MAX_ATTEMPTS
+                || now < self.next_try_at
+            {
+                return false;
+            }
+            self.in_flight = true;
+            self.attempts += 1;
+            self.next_try_at = now + RETRY_SECONDS;
+            true
+        }
+
+        /// 后台请求回来了。换过歌的旧结果直接丢掉。
+        pub fn finish(&mut self, song_id: &str, text: Option<String>) {
+            if self.song_id != song_id {
+                return;
+            }
+            self.in_flight = false;
+            if let Some(text) = text {
+                if !text.trim().is_empty() {
+                    self.text = text;
+                    self.attempts = MAX_ATTEMPTS;
+                }
+            }
+        }
+    }
+
+    /// 共享句柄：poll 线程读、后台线程写。
+    pub type Shared = std::sync::Arc<Mutex<Cache>>;
+}
+
 /// 适配器。
 pub struct NeteasePlayer {
     clock: ClockFn,
@@ -319,6 +432,7 @@ pub struct NeteasePlayer {
     native: Option<NativeState>,
     metadata: Option<(String, TrackInfo, i64)>,
     media: Option<Box<dyn PlayerAdapter>>,
+    lyrics: lyric_api::Shared,
 }
 
 impl Default for NeteasePlayer {
@@ -340,6 +454,7 @@ impl NeteasePlayer {
             native: None,
             metadata: None,
             media: None,
+            lyrics: lyric_api::Shared::default(),
         }
     }
 
@@ -464,6 +579,31 @@ impl NeteasePlayer {
         Some((local.track, local.duration_ms))
     }
 
+    /// 当前这首歌的歌词：读缓存，没命中就起一个后台线程补拉。
+    ///
+    /// 与原版一致：换歌先清空，接口没就绪就按 `RETRY_SECONDS` 重试，
+    /// 在途请求不重复发（一首歌最多 `MAX_ATTEMPTS` 次）。
+    fn lyrics_for(&mut self, song_id: &str) -> String {
+        let now = (self.clock)();
+        let mut cache = self.lyrics.lock().unwrap_or_else(|err| err.into_inner());
+        let text = cache.get(song_id);
+        if text.is_empty() && cache.should_fetch(song_id, now) {
+            let slot = std::sync::Arc::clone(&self.lyrics);
+            let id = song_id.to_string();
+            let spawned = std::thread::Builder::new()
+                .name("NeteaseLyricRefresh".to_string())
+                .spawn(move || {
+                    let text = lyric_api::fetch(&id);
+                    let mut cache = slot.lock().unwrap_or_else(|err| err.into_inner());
+                    cache.finish(&id, text);
+                });
+            if spawned.is_err() {
+                cache.finish(song_id, None);
+            }
+        }
+        text
+    }
+
     fn degraded(&mut self, message: &str) -> PlayerSnapshot {
         let mut snapshot = self.media().poll();
         snapshot.player_id = "netease".to_string();
@@ -494,7 +634,7 @@ impl NeteasePlayer {
             position_ms,
             duration_ms,
             rate: 1.0,
-            lrc_text: String::new(),
+            lrc_text: self.lyrics_for(&song_id),
             lyric_line: String::new(),
             lrc_invalidated: false,
             player_id: "netease".to_string(),
@@ -597,6 +737,69 @@ mod tests {
         image[table + 20..table + 24].copy_from_slice(&0x200u32.to_le_bytes());
         image[0x200..0x200 + payload.len()].copy_from_slice(payload);
         image
+    }
+
+    #[test]
+    fn lyric_response_takes_the_lrc_field() {
+        let body = r#"{"lrc":{"version":1,"lyric":"[00:00.000]歌名\n[00:12.300]第一句"},"code":200}"#;
+        assert_eq!(
+            lyric_api::parse_response(body).as_deref(),
+            Some("[00:00.000]歌名\n[00:12.300]第一句")
+        );
+    }
+
+    #[test]
+    fn empty_or_broken_lyric_response_is_none() {
+        // 纯音乐：接口回的是空歌词。
+        assert_eq!(lyric_api::parse_response(r#"{"lrc":{"lyric":""}}"#), None);
+        // 纯音乐有时回 nolyric / uncollected。
+        assert_eq!(
+            lyric_api::parse_response(r#"{"nolyric":true,"code":200}"#),
+            None
+        );
+        assert_eq!(lyric_api::parse_response("<html>502</html>"), None);
+    }
+
+    #[test]
+    fn lyric_cache_resets_on_track_change() {
+        let mut cache = lyric_api::Cache::default();
+        assert_eq!(cache.get("1"), "");
+        assert!(cache.should_fetch("1", 0.0));
+        cache.finish("1", Some("[00:00.000]A".to_string()));
+        assert_eq!(cache.get("1"), "[00:00.000]A");
+        // 换歌：旧歌词立刻消失，不能把上一首的歌词挂到新歌上。
+        assert_eq!(cache.get("2"), "");
+        // 旧请求晚到也不能写进新歌。
+        cache.finish("1", Some("[00:00.000]B".to_string()));
+        assert_eq!(cache.get("2"), "");
+    }
+
+    #[test]
+    fn lyric_cache_retries_empty_results_until_the_limit() {
+        let mut cache = lyric_api::Cache::default();
+        assert!(cache.should_fetch("7", 0.0));
+        // 在途期间不重复发。
+        assert!(!cache.should_fetch("7", 0.0));
+        cache.finish("7", None);
+        // 到点之前不发。
+        assert!(!cache.should_fetch("7", 1.0));
+        // 到点后再发。
+        assert!(cache.should_fetch("7", lyric_api::RETRY_SECONDS));
+        cache.finish("7", Some("[00:00.000]有词".to_string()));
+        assert_eq!(cache.get("7"), "[00:00.000]有词");
+        // 已经有词就不再请求。
+        assert!(!cache.should_fetch("7", 1e9));
+    }
+
+    #[test]
+    fn lyric_cache_gives_up_after_max_attempts() {
+        let mut cache = lyric_api::Cache::default();
+        for attempt in 0..lyric_api::MAX_ATTEMPTS {
+            let now = attempt as f64 * lyric_api::RETRY_SECONDS;
+            assert!(cache.should_fetch("9", now), "第 {attempt} 次应该发");
+            cache.finish("9", None);
+        }
+        assert!(!cache.should_fetch("9", 1e9), "超过上限后不再请求");
     }
 
     #[test]

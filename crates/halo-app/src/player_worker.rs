@@ -108,6 +108,8 @@ pub enum PlayerCommand {
     /// 换适配器（设置页 / 歌词页的来源下拉框）。
     Select(String),
     SetLayout(TextLayout),
+    /// 颜色通道保留（固件目前不认，见 controller::set_text_color）。
+    #[allow(dead_code)]
     SetColor(TextColor),
     SetOffset(i64),
     /// 设置页改歌词目录时使用（本轮设置页仍是静态控件，接线先留着）。
@@ -204,6 +206,7 @@ impl PlayerClient {
         self.send(PlayerCommand::SetLayout(layout));
     }
 
+    #[allow(dead_code)]
     pub fn set_color(&self, color: TextColor) {
         self.send(PlayerCommand::SetColor(color));
     }

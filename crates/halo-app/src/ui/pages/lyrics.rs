@@ -8,7 +8,7 @@
 
 use eframe::egui;
 
-use halo_core::protocol::constants::{TextColor, TextLayout};
+use halo_core::protocol::constants::TextLayout;
 use halo_players::registry::PLAYER_OPTIONS;
 
 use crate::controller::HaloController;
@@ -170,7 +170,6 @@ fn options_card(
         .unwrap_or("内置演示");
     let current =
         TextLayout::parse(&controller.settings().device.text_layout).unwrap_or(TextLayout::Center);
-    let current_color = settings_color(controller);
     let sync_enabled = controller.settings().lyrics.sync_enabled;
     let offset_ms = controller.settings().lyrics.offset_ms;
     let manual = controller.manual_lrc_path().map(std::path::Path::to_path_buf);
@@ -226,12 +225,6 @@ fn options_card(
         Some(effect.index()),
     ) {
         controller.set_text_layout(effect.target(picked, current));
-    }
-
-    // 文字颜色是这一版自己的功能（原版没有），收成一行小圆点，不占版面。
-    body.add_space(theme::space::S);
-    if let Some(picked) = color_row(&mut body, current_color) {
-        controller.set_text_color(picked);
     }
 
     body.add_space(theme::space::L);
@@ -324,46 +317,6 @@ fn delay_row(ui: &mut egui::Ui, controller: &mut HaloController, offset_ms: i64)
     });
 }
 
-/// 文字颜色：一排小圆点，选中的外面套一圈亮边。
-fn color_row(ui: &mut egui::Ui, current: TextColor) -> Option<TextColor> {
-    const COLORS: [TextColor; 7] = [
-        TextColor::White,
-        TextColor::Red,
-        TextColor::Green,
-        TextColor::Blue,
-        TextColor::Yellow,
-        TextColor::Cyan,
-        TextColor::Magenta,
-    ];
-    let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for color in COLORS {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-            let (red, green, blue) = color.rgb();
-            let painter = ui.painter();
-            painter.circle_filled(
-                rect.center(),
-                7.0,
-                egui::Color32::from_rgb(red, green, blue),
-            );
-            if color == current {
-                painter.circle_stroke(
-                    rect.center(),
-                    9.0,
-                    egui::Stroke::new(1.5_f32, colors::TEXT),
-                );
-            }
-            if response.clicked() {
-                picked = Some(color);
-            }
-            response.on_hover_text(color_label(color));
-        }
-    });
-    picked
-}
-
 /// 文字效果的三个档：静态 / 滚动 / 上下切换。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {
@@ -414,35 +367,6 @@ impl Effect {
     }
 }
 
-fn settings_color(controller: &HaloController) -> TextColor {
-    match controller
-        .settings()
-        .device
-        .text_color
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "red" => TextColor::Red,
-        "green" => TextColor::Green,
-        "blue" => TextColor::Blue,
-        "yellow" => TextColor::Yellow,
-        "cyan" => TextColor::Cyan,
-        "magenta" => TextColor::Magenta,
-        _ => TextColor::White,
-    }
-}
-
-fn color_label(color: TextColor) -> &'static str {
-    match color {
-        TextColor::White => "白",
-        TextColor::Red => "红",
-        TextColor::Green => "绿",
-        TextColor::Blue => "蓝",
-        TextColor::Yellow => "黄",
-        TextColor::Cyan => "青",
-        TextColor::Magenta => "品红",
-    }
-}
 
 fn format_time(milliseconds: i64) -> String {
     let seconds = milliseconds.max(0) / 1000;

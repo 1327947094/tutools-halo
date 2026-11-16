@@ -246,7 +246,9 @@ impl HaloController {
         self.player.set_layout(layout);
     }
 
-    /// 文字颜色。
+    /// 文字颜色。设备固件不认文字颜色（2026-11-17 真机实测，原版也从未把
+    /// 这个入口接到界面上），界面已撤掉控件；通道保留，等固件支持再打开。
+    #[allow(dead_code)]
     pub fn set_text_color(&mut self, color: TextColor) {
         self.settings.device.text_color = color_name(color).to_string();
         self.player.set_color(color);
@@ -647,6 +649,7 @@ fn settings_color(settings: &AppSettings) -> TextColor {
     }
 }
 
+#[allow(dead_code)]
 fn color_name(color: TextColor) -> &'static str {
     match color {
         TextColor::White => "white",

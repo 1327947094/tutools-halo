@@ -20,7 +20,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 
 # 洛雪音乐走本地 HTTP Open API（127.0.0.1，无 TLS 需求），因此关掉默认 feature：
 # 默认会拉 rustls + gzip，本轮纯 loopback 场景用不到，少一层依赖与编译时间。
-ureq = { version = "3.5.2", default-features = false }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(windows)'.dependencies]
 # GSMTC（Windows 媒体会话）：只需要 Windows.Media.Control + 集合 + WinRT 初始化。
