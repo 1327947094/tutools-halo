@@ -14,19 +14,21 @@ use std::ffi::c_void;
 use std::mem::size_of;
 
 use parking_lot::Mutex;
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Globalization::MultiByteToWideChar;
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
-    MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
+    TH32CS_SNAPMODULE32,
 };
 use windows::Win32::System::Memory::{
     MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_READ,
 };
+use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
@@ -100,24 +102,7 @@ impl Drop for Process {
 
 /// 按可执行文件名（大小写不敏感）找进程 id。
 pub fn process_ids(exe_name: &str) -> Vec<u32> {
-    let mut result = Vec::new();
-    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return result;
-    };
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while ok {
-        if utf16_to_string(&entry.szExeFile).eq_ignore_ascii_case(exe_name) {
-            result.push(entry.th32ProcessID);
-        }
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
-    }
-    let _ = unsafe { CloseHandle(snapshot) };
-    result
+    process_ids_where(|name| name.eq_ignore_ascii_case(exe_name))
 }
 
 /// 按谓词找进程 id（进程名大小写不敏感）。网易云 3.x 会起多个同前缀进程，
@@ -130,24 +115,55 @@ pub fn process_ids_where(predicate: impl Fn(&str) -> bool) -> Vec<u32> {
         .collect()
 }
 
-/// 全部进程的 `(pid, 可执行文件名)`，诊断用（`--netease-probe`）。
+/// 全部进程的 `(pid, 可执行文件名)`。
+///
+/// 不用 Toolhelp：实测这台机器上 `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)`
+/// 在 release 里只返回 31 条（普通 cmd 里 `Get-Process` 有 384 条），
+/// 很可能被安全软件 hook 了。`EnumProcesses` 走的是另一条内核路径，稳定得多；
+/// 文件名用 `QueryFullProcessImageNameW` 取，系统进程打不开就跳过。
 pub fn process_names() -> Vec<(u32, String)> {
-    let mut result = Vec::new();
-    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return result;
-    };
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while ok {
-        result.push((entry.th32ProcessID, utf16_to_string(&entry.szExeFile)));
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    let mut pids = vec![0u32; 1024];
+    let mut needed = 0u32;
+    loop {
+        let ok = unsafe { EnumProcesses(pids.as_mut_ptr(), (pids.len() * 4) as u32, &mut needed) };
+        if ok.is_err() {
+            return Vec::new();
+        }
+        if (needed as usize) < pids.len() * 4 {
+            break;
+        }
+        // 缓冲区不够（进程数在枚举过程中变多）：翻倍重来。
+        pids = vec![0u32; pids.len() * 2];
     }
-    let _ = unsafe { CloseHandle(snapshot) };
-    result
+    pids.truncate((needed as usize) / 4);
+    pids.into_iter()
+        .filter(|pid| *pid != 0)
+        .filter_map(|pid| image_name(pid).map(|name| (pid, name)))
+        .collect()
+}
+
+/// 单个进程的可执行文件名（不含路径）。打不开（系统进程 / 受保护进程）返回 `None`。
+fn image_name(pid: u32) -> Option<String> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    let _ = unsafe { CloseHandle(handle) };
+    ok.ok()?;
+    let path = String::from_utf16_lossy(&buffer[..size as usize]);
+    Some(
+        path.rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(path.as_str())
+            .to_string(),
+    )
 }
 
 /// 已加载模块：基址、大小、磁盘路径。
