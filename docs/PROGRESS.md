@@ -40,4 +40,4 @@
 | P9 | F27 | 音量/音效写入延迟 | done | b3db195 | 界面改乐观写入不等待回读；工作线程合并连续 SetVolume 只写最后值；真机单写 633ms、回读 275ms；453 passed/16 ignored |
 | P10 | F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 | 托盘唤醒先原生 ShowWindow；LeaveLyricMode 改 restore_lyric_display（文字+场景+时钟）；隐藏退出/Toggle 真机脚本过；454 passed/16 ignored；QQ 暂停界面待用户复测 |
 | P11 | F29 | 歌词下发延迟 | done | c9d930d | 按批写帧 + 30ms 排空一次；IO 读按请求超时；tick 250→50；真机单次 0.9s→约 0.04s；454 passed/16 ignored；QQ UI 端到端待复测 |
-| P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（下限 1.2 s）；467 passed/16 ignored；真实播放待复测 |
+| P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（1.2–3.5 s，上限见 4687df6）；467 passed/16 ignored；真实播放待复测 |
