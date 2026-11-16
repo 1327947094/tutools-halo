@@ -624,7 +624,7 @@ mod imp {
                 match snapshot_from(&mut state, &session) {
                     Ok(snapshot) => println!(
                         "gsmtc #{index} aumid={aumid:?} raw_status={raw_status} \
-                         status={:?} pos={}ms dur={}ms title={:?} artist={:?} album={:?} art={}B",
+                         status={:?} pos={}ms dur={}ms title={:?} artist={:?} album={:?} art={}B magic={}",
                         snapshot.status,
                         snapshot.position_ms,
                         snapshot.duration_ms,
@@ -636,7 +636,13 @@ mod imp {
                             .artwork
                             .as_ref()
                             .map(|bytes| bytes.len())
-                            .unwrap_or(0)
+                            .unwrap_or(0),
+                        snapshot
+                            .track
+                            .artwork
+                            .as_ref()
+                            .map(|bytes| format!("{:02x?}", &bytes[..bytes.len().min(4)]))
+                            .unwrap_or_else(|| "-".to_string())
                     ),
                     Err(message) => {
                         println!("gsmtc #{index} aumid={aumid:?} raw_status={raw_status} error={message:?}");
