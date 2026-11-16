@@ -53,3 +53,5 @@
 | 2026-11-16 23:25 | 原生文字在效果帧之后按布局补一帧：静态发对齐、滚动发方向 | 原版 `_try_native_text_locked` 两条分支各发一帧；生产路径只发静态那一帧，滚动布局在真机上根本不滚（探针补上滚动帧后 16 全角字才正常滚动） | F31；manager::send_custom_text |
 | 2026-11-16 23:25 | QQ 音乐本地 .qrc 缓存没命中就每 1.5 s 重查，最多 8 次 | 换歌那一拍 QQ 音乐常常还没把 .qrc 落盘，只查一次会让整首歌都没有歌词（用户报「切歌时偶尔读不到」m01876）；重查只在 local_lrc 为空时进行，命中即停 | F15 修订；qqmusic::apply_cached_lrc + LYRICS_LOOKUP_* |
 | 2026-11-16 23:38 | 切通道必须先清另一条通道：发原生文字前关歌词 lane，发 lane 前清原生文字 | 原版 `_try_native_text_locked` 开头就 `_suspend_music_lyrics_locked()`，`_send_lyric_lane_with_layout_locked` 开头就 `_restore_custom_text_locked()`；我们两条路互不清场，设备停在上一通道的屏幕状态，表现为「滚动→上下切换卡住、之后怎么点都不变」（用户 m02095） | F31；manager::send_custom_text + send_lyric_text |
+| 2026-11-16 23:55 | 分页宽度按通道给：静态 32 半列、滚动 64 半列（原版 `A106_SCROLL_TEXT_MAX_CHARACTERS`=32 字）、歌词 lane 整行不分页 | 滚动布局由固件自己滚，只要不超过它支持的宽度就不该翻页（用户 m02154）；静态一屏 32 半列不变 | F30 修订；paging::split_pages_with + device_worker::send_due_lyric |
+| 2026-11-16 23:55 | 原生文字多包之间加 40 ms 间隔；换色时把效果/模式帧放到文字包之前 | 原版 `_write_custom_text_reports_locked` 每包等回执，我们连灌两包（60 字节）真机整屏黑掉；设备先到先画，文字包先到会用旧颜色画一遍且同内容不重画（用户 m02154 换色无反应） | F31；manager::send_custom_text + TEXT_PACKET_GAP |

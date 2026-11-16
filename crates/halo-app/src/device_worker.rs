@@ -20,7 +20,7 @@ use halo_core::error::HaloError;
 use halo_core::protocol::commands::LightingState;
 use halo_core::protocol::constants::{model, SoundMode, TextColor, TextLayout, UiPreset};
 use halo_device::io_thread::IoHandle;
-use halo_core::lyrics::paging::split_pages;
+use halo_core::lyrics::paging::{split_pages, split_pages_with, SCROLL_PAGE_COLUMNS};
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
 use halo_device::text_channel::{route, TextChannel};
@@ -727,7 +727,15 @@ impl DevicePool {
         }
         let now_ms = self.started.elapsed().as_millis() as i64;
         if let Some(pending) = slot.take_due(now_ms, sync_enabled) {
-            let pages = split_pages(&pending.command.text);
+            // 每页宽度按通道给：静态一屏 32 半列，滚动由固件自己滚、给到 64 半列
+            // （原版 A106_SCROLL_TEXT_MAX_CHARACTERS），歌词 lane 整行发过去不分页。
+            let pages = match lyric_channel(pending.command.layout) {
+                TextChannel::LyricLane => vec![pending.command.text.clone()],
+                TextChannel::Native if pending.command.layout.is_scroll() => {
+                    split_pages_with(&pending.command.text, SCROLL_PAGE_COLUMNS)
+                }
+                TextChannel::Native => split_pages(&pending.command.text),
+            };
             let first = pages[0].clone();
             return match self.write_lyric(&first, pending.command.layout, pending.command.color) {
                 Ok(()) => {

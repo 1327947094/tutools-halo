@@ -51,6 +51,8 @@ pub struct DeviceContext {
     pub custom_scroll_active: bool,
     pub custom_scroll_layout: Option<TextLayout>,
     pub custom_scroll_color: Option<TextColor>,
+    /// 上一次原生文字用的颜色：换色时要先把模式帧发下去，否则首帧仍用旧颜色重画。
+    pub custom_text_color: Option<TextColor>,
     pub custom_text_visible_reports: Option<Vec<[u8; 64]>>,
 
     // --- 原生滚动 4 ---

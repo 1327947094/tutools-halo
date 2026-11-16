@@ -18,7 +18,7 @@ use halo_core::protocol::commands::{
 };
 use halo_core::protocol::constants::{
     model, Command, SoundMode, TextColor, TextLayout, UiPreset,
-    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH, A106_STABLE_LYRIC_COLUMNS,
+    A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
 };
 use halo_core::protocol::response::parse_response_frame;
 use halo_core::protocol::text::{
@@ -84,6 +84,9 @@ pub const MIN_RECONNECT_SECONDS: f64 = 0.5;
 /// 原版在这里 `query_music_lyric_state()` 确认设备已经切到目标效果；我们只排空
 /// 不解析回包，用一个固定的短间隔代替（远小于一帧歌词的显示时间）。
 const LYRIC_MODE_SETTLE: std::time::Duration = std::time::Duration::from_millis(60);
+
+/// 原生文字多包之间的间隔：原版每包等设备回执，这里用固定间隔代替。
+const TEXT_PACKET_GAP: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// 设备管理器：状态机 + 上下文 + 在途连接。
 #[derive(Debug, Default)]
@@ -595,12 +598,9 @@ impl DeviceManager {
             self.restore_music_lyrics()?;
         }
 
-        // 真机实测（2026-11-16）：原生通道的文字缓冲是 48 字节 = 32 个半列。
-        // 发 20 个全角字（60 字节）不是被截断，而是整屏黑掉，滚动布局也一样 ——
-        // 所以这里按「一屏 16 个全角字」封顶，更长的行由上层分页
-        // （`halo_core::lyrics::paging`）切成多页轮播。
-        let max_characters =
-            custom_text_character_limit(layout).min(A106_STABLE_LYRIC_COLUMNS as usize);
+        // 原版按布局给上限：静态 16 字（32 半列，一屏），滚动 32 字（64 半列，
+        // 固件自己滚）。更长的一行由上层分页（`halo_core::lyrics::paging`）。
+        let max_characters = custom_text_character_limit(layout);
         let bytes = custom_text_bytes(text, max_characters)?;
         let reports = build_custom_text_reports_from_bytes(
             &bytes,
@@ -616,12 +616,31 @@ impl DeviceManager {
             build_custom_static_report(layout, color, 0)?
         };
 
+        // 换色时把模式帧（颜色在这里面）放到文字包前面：设备是按「先到先画」的，
+        // 文字包先到会用旧颜色画一遍，同内容再发不会重画（用户反馈换色没反应）。
+        let color_changed = self
+            .contexts
+            .active()
+            .map(|context| context.custom_text_modified && context.custom_text_color != Some(color))
+            .unwrap_or(false);
+
         let outcome = (|| -> HaloResult<()> {
-            // 顺序与原版一致：先发文字包，再发效果/对齐；最后统一排空回显。
-            let mut frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
-            frames.push(effect.as_slice());
-            frames.push(mode.as_slice());
-            self.write_frames(&frames)?;
+            if color_changed {
+                self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
+                std::thread::sleep(TEXT_PACKET_GAP);
+            }
+            // 文字包之间留一拍：原版 `_write_custom_text_reports_locked` 每包都等
+            // 设备回执，连着灌两包（60 字节 = 2 包）时真机整屏黑掉。
+            for (index, report) in reports.iter().enumerate() {
+                self.write_frames(&[report.as_slice()])?;
+                if index + 1 < reports.len() {
+                    std::thread::sleep(TEXT_PACKET_GAP);
+                }
+            }
+            if !color_changed {
+                // 再发效果帧与静态/滚动帧；最后统一排空回显。
+                self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
+            }
             Ok(())
         })();
 
@@ -633,6 +652,7 @@ impl DeviceManager {
                     context.custom_scroll_active = layout.is_scroll();
                     context.custom_scroll_layout = Some(layout);
                     context.custom_scroll_color = Some(color);
+                    context.custom_text_color = Some(color);
                     // 失败回退用的「设备原生文字」快照在成功后再覆盖。
                     context.custom_text_snapshot = Some(CustomTextSnapshot {
                         package_max_length: A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
