@@ -215,11 +215,6 @@ fn info_card(ui: &mut egui::Ui, controller: &mut HaloController) {
             .and_then(model::display_name)
             .unwrap_or("—");
         widgets::key_value_row(ui, "型号", model_name);
-        widgets::key_value_row(
-            ui,
-            "序列号",
-            device.selected.as_deref().unwrap_or("—"),
-        );
         widgets::key_value_row(ui, "固件", device.firmware.as_deref().unwrap_or("—"));
         let lighting = device
             .lighting

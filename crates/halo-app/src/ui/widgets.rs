@@ -1021,6 +1021,10 @@ pub fn media_progress(ui: &mut egui::Ui, position_ms: i64, duration_ms: i64) -> 
 }
 
 /// 键值行：左标签 + 说明，右值（设置页的行式布局）。
+///
+/// 值一律贴着右内边距右对齐；比剩余宽度还长时按剩余宽度截断（末尾省略号），
+/// 悬停显示全文。不能交给 `Label::truncate()`：它在 `right_to_left` 里按整段
+/// 可用宽度排版，长值会从键名右侧一路铺到右边缘，和短值对不齐、还会顶出卡片。
 pub fn key_value_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(
@@ -1029,29 +1033,39 @@ pub fn key_value_row(ui: &mut egui::Ui, label: &str, value: &str) {
                 .color(colors::SOFT),
         );
         let font = theme::number(13.0);
-        let available = ui.available_width().max(1.0);
-        let full_width = ui
-            .fonts(|fonts| {
-                fonts
-                    .layout_no_wrap(value.to_string(), font.clone(), colors::TEXT)
-                    .size()
-                    .x
-            });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // 长值（设备序列号这类没有断点的长串）必须截断，否则 right_to_left
-            // 会把整行往左推，压到左边的键名上、还画出卡片外。
-            let response = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(value)
-                        .font(font)
-                        .color(colors::TEXT),
-                )
-                .truncate(),
+        let remaining = ui.available_width().max(1.0);
+        let (galley, truncated) = ui.fonts(|fonts| {
+            let full = fonts
+                .layout_no_wrap(value.to_string(), font.clone(), colors::TEXT)
+                .size()
+                .x;
+            let truncated = full > remaining;
+            let mut job = egui::text::LayoutJob::single_section(
+                value.to_string(),
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color: colors::TEXT,
+                    ..Default::default()
+                },
             );
-            if full_width > available {
-                response.on_hover_text(value);
+            if truncated {
+                job.wrap.max_width = remaining;
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
             }
+            (fonts.layout_job(job), truncated)
         });
+        let size = galley.size();
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(remaining, size.y), egui::Sense::hover());
+        ui.painter().galley(
+            egui::pos2(rect.right() - size.x, rect.center().y - size.y * 0.5),
+            galley,
+            colors::TEXT,
+        );
+        if truncated {
+            response.on_hover_text(value);
+        }
     });
 }
 
