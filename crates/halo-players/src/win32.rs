@@ -120,6 +120,26 @@ pub fn process_ids(exe_name: &str) -> Vec<u32> {
     result
 }
 
+/// 全部进程的 `(pid, 可执行文件名)`，诊断用（`--netease-probe`）。
+pub fn process_names() -> Vec<(u32, String)> {
+    let mut result = Vec::new();
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return result;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    while ok {
+        result.push((entry.th32ProcessID, utf16_to_string(&entry.szExeFile)));
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    result
+}
+
 /// 已加载模块：基址、大小、磁盘路径。
 #[derive(Debug, Clone)]
 pub struct ModuleInfo {

@@ -662,9 +662,14 @@ impl PlayerAdapter for NeteasePlayer {
                 // - 进程不可见且 GSMTC 里也没有它的会话：受限环境或没启动；
                 // - 会话在（或进程在）、但内存布局读不动：降级到它的会话。
                 if !self.process_running() {
+                    // 把「枚举到多少进程」写进提示：如果这个数字明显偏小，说明
+                    // 进程列表被会话/权限挡住了，而不是网易云没开。
+                    let visible = crate::win32::process_names().len();
                     PlayerSnapshot::unavailable(
                         "netease",
-                        "未找到网易云音乐进程或媒体会话，请先打开网易云音乐",
+                        format!(
+                            "未找到网易云音乐进程或媒体会话（当前只枚举到 {visible} 个进程），请先打开网易云音乐"
+                        ),
                     )
                 } else {
                     self.degraded("网易云内存状态不可用，已降级到 Windows 媒体会话")

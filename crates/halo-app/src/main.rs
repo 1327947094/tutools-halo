@@ -86,6 +86,8 @@ pub struct CliOptions {
     pub self_test_read_only: bool,
     /// 无窗口自检：只验「播放器 → 歌词流水线」这一段（不需要设备）。
     pub player_self_test: bool,
+    /// 只读诊断：进程枚举 / cloudmusic.dll / playingList / GSMTC 会话四环。
+    pub netease_probe: bool,
     /// 无窗口自检：真机全链路（demo → 流水线 → 单槽 → HID → 还原）。
     pub lyric_self_test: bool,
     /// 无窗口自检：长句探针 —— 超宽文本在三种通道上的固件行为（截断/自滚/缩小）。
@@ -120,6 +122,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 options.self_test_read_only = true;
             }
             "--player-self-test" => options.player_self_test = true,
+            "--netease-probe" => options.netease_probe = true,
             "--lyric-self-test" => options.lyric_self_test = true,
             "--lyric-long-line-self-test" => options.lyric_long_line_self_test = true,
             "--lyric-probe-step" => {
@@ -170,7 +173,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 println!(
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
 [--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--self-test-readonly] \
-[--player-self-test] [--lyric-self-test] [--lyric-long-line-self-test] \
+[--player-self-test] [--netease-probe] [--lyric-self-test] [--lyric-long-line-self-test] \
 [--lyric-probe-step <n>] [--lyric-probe-text <文本>] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
@@ -224,6 +227,10 @@ fn main() {
     if options.diagnose {
         run_diagnose(&data_dir, &log_path);
         return;
+    }
+
+    if options.netease_probe {
+        std::process::exit(run_netease_probe());
     }
 
     if options.tray_self_test {
@@ -708,6 +715,82 @@ fn wait_for(
 ///
 /// 与 `--self-test`（验设备接线）、`--diagnose`（验设备库）的分工：这个只回答
 /// 「歌词有没有逐行算出来」，所以不需要插设备。
+/// `--netease-probe`：只读诊断「为什么说找不到网易云」。
+///
+/// 沙箱里看不到别的进程，只能靠用户在自己的会话里跑这一条：把进程枚举、模块、
+/// playingList、GSMTC 会话四环逐条打印出来，一眼就能看出断在哪。
+#[cfg(windows)]
+fn run_netease_probe() -> i32 {
+    use halo_players::netease::{AUMID_CANDIDATES, MODULE_NAME, PROCESS_NAME};
+    use halo_players::PlayerAdapter;
+
+    println!("== 网易云诊断（只读，不改设备、不改设置）==");
+    let processes = halo_players::win32::process_names();
+    println!("[1] 进程总数 {}", processes.len());
+    let mut interesting: Vec<&(u32, String)> = processes
+        .iter()
+        .filter(|(_, name)| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("cloud") || lower.contains("music") || lower.contains("netease")
+        })
+        .collect();
+    interesting.sort_by_key(|(pid, _)| *pid);
+    if interesting.is_empty() {
+        println!("    名字里带 cloud / music / netease 的进程：没有");
+    } else {
+        for (pid, name) in interesting {
+            println!("    {pid}\t{name}");
+        }
+    }
+
+    let pids = halo_players::win32::process_ids(PROCESS_NAME);
+    println!("[2] {PROCESS_NAME} 的 pid：{pids:?}");
+    if let Some(pid) = pids.first() {
+        match halo_players::win32::module_info(*pid, MODULE_NAME) {
+            Some(module) => println!(
+                "[3] 模块 {MODULE_NAME}：base=0x{:x} size=0x{:x} path={}",
+                module.base, module.size, module.path
+            ),
+            None => println!("[3] 模块 {MODULE_NAME}：未找到（3.x 新版可能不带这个 dll）"),
+        }
+    } else {
+        println!("[3] 模块：进程都没找到，跳过");
+    }
+
+    match halo_players::netease::playing_list::path() {
+        Some(path) => {
+            let exists = path.exists();
+            println!("[4] playingList：{}（存在：{exists}）", path.display());
+            if exists {
+                match std::fs::read_to_string(&path) {
+                    Ok(contents) => println!(
+                        "    大小 {} 字节，含 \"track\"：{}",
+                        contents.len(),
+                        contents.contains("\"track\"")
+                    ),
+                    Err(err) => println!("    读取失败：{err}"),
+                }
+            }
+        }
+        None => println!("[4] playingList：解析不出路径（LOCALAPPDATA 缺失？）"),
+    }
+
+    let mut media = halo_players::gsmtc::GsmtcPlayer::for_aumids(&AUMID_CANDIDATES);
+    let snapshot = media.poll();
+    println!(
+        "[5] GSMTC（按 AUMID 过滤）：status={:?} title={:?} artist={:?} error={:?}",
+        snapshot.status, snapshot.track.title, snapshot.track.artist, snapshot.error
+    );
+    media.close();
+    0
+}
+
+#[cfg(not(windows))]
+fn run_netease_probe() -> i32 {
+    println!("网易云适配器只在 Windows 上可用");
+    0
+}
+
 fn run_player_self_test(data_dir: &std::path::Path, override_key: Option<String>) -> i32 {
     println!("Tutools-Halo {} 播放器自检", halo_core::APP_VERSION);
     let store = halo_core::config::SettingsStore::new(data_dir);
