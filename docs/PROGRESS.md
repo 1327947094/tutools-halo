@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-16 01:06（F30 25f1d2e 全 done；workspace 467 passed / 16 ignored，clippy 绿） |
+> 最近更新：2026-11-16 19:45（F30 分页改为「最后一页停住不循环」；QRC 取消首部元数据过滤；workspace 468 passed / 16 ignored，clippy 绿） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -35,9 +35,9 @@
 | P6 | F22 | FINAL_SUMMARY | done | 766a3f2 | docs/FINAL_SUMMARY.md：22 篇步骤文档索引、偏差、B-ENV-1/2/3 待办 |
 | P7 | F23 | 播放器图标提取 | done | 61a71fd | halo-win 672 行 + 7 单测；真机 QQ/网易云 256×256；UI 接线完成 |
 | P7 | F24 | 概览「控制中心」重做 | done | 61a71fd | 三卡自适应 + 无滚动 + 图标空态；1040/1100/1280/1440 截图 |
-| P7 | F25 | QQ 本地 QRC 歌词 | done | b61948d | 11B 魔数 + 128B 循环 XOR；只削首部元数据；松花 98→75 行；真机 1100 截图 |
+| P7 | F25 | QQ 本地 QRC 歌词 | done | b61948d | 11B 魔数 + 128B 循环 XOR；首部元数据过滤已于 2026-11-16 取消（与原版一致，松花 98 行全保留）；真机 1100 截图 |
 | P8 | F26 | 托盘退出/暂停回时钟/进度跟随 | done | 8b519e6 | quit_requested 绕过 close_to_tray；暂停 2s 发 LeaveLyricMode；seek 后拖>750ms/前拖≥1s 采信上报；451 passed/16 ignored |
 | P9 | F27 | 音量/音效写入延迟 | done | b3db195 | 界面改乐观写入不等待回读；工作线程合并连续 SetVolume 只写最后值；真机单写 633ms、回读 275ms；453 passed/16 ignored |
 | P10 | F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 | 托盘唤醒先原生 ShowWindow；LeaveLyricMode 改 restore_lyric_display（文字+场景+时钟）；隐藏退出/Toggle 真机脚本过；454 passed/16 ignored；QQ 暂停界面待用户复测 |
 | P11 | F29 | 歌词下发延迟 | done | c9d930d | 按批写帧 + 30ms 排空一次；IO 读按请求超时；tick 250→50；真机单次 0.9s→约 0.04s；454 passed/16 ignored；QQ UI 端到端待复测 |
-| P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（1.2–3.5 s，上限见 4687df6）；467 passed/16 ignored；真实播放待复测 |
+| P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（1.2–3.5 s，上限见 4687df6）、翻到最后一页停住不循环；468 passed/16 ignored；真实播放待复测 |

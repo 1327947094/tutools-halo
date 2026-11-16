@@ -638,8 +638,11 @@ mod tests {
 
         let lrc = cache.load_lrc("歌", "A", 200_000).expect("应解出 LRC");
         let lines: Vec<&str> = lrc.lines().collect();
-        assert_eq!(lines.len(), 32, "过滤元数据后应剩 32 行正文");
-        assert_eq!(lines.first().copied(), Some("[00:24.611]你在故事的扉页"));
+        assert_eq!(lines.len(), 46, "与原版一致：正文 32 行 + 14 行元数据");
+        assert_eq!(
+            lines.first().copied(),
+            Some("[00:00.000]女鞋 (Live) - 黄子弘凡")
+        );
 
         let cached = cache.state.lock().lyrics.get(&path).cloned();
         assert_eq!(cached, Some(Some(lrc.clone())), "解码结果应按路径缓存");
@@ -807,8 +810,11 @@ mod tests {
                     lines.len(),
                     lines.first()
                 );
-                assert_eq!(lines.len(), 32);
-                assert_eq!(lines.first().copied(), Some("[00:24.611]你在故事的扉页"));
+                assert_eq!(lines.len(), 46);
+                assert_eq!(
+                    lines.first().copied(),
+                    Some("[00:00.000]女鞋 (Live) - 黄子弘凡")
+                );
             }
             None => panic!("默认目录里没有命中女鞋 (Live)：{directories:#?}"),
         }

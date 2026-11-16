@@ -606,8 +606,7 @@ fn utf8_width(first: u8) -> usize {
 ///
 /// `content` 可以是解密后的 QRC XML（自动取 `LyricContent`），也可以已经是纯正文。
 /// 只输出带 [start,len] 的歌词行，时间轴原样保留（不会把第一句挪到 0 秒）。
-/// 开头连续的元数据行（「歌名 - 歌手」、制作名单、版权声明）会被削掉；
-/// 一旦遇到第一句正文就停止过滤，后面即使长得像「词：」也照常保留。
+/// 开头的「歌名 - 歌手」、制作名单、版权声明也原样保留 —— 与原版一致（m01066）。
 pub fn qrc_to_lrc(content: &str) -> Option<String> {
     let extracted;
     let body = if content.contains("LyricContent") {
@@ -616,9 +615,7 @@ pub fn qrc_to_lrc(content: &str) -> Option<String> {
     } else {
         content
     };
-    let title = header_value(body, "ti");
-    let artist = header_value(body, "ar");
-    let mut timed: Vec<(i64, String)> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     for raw in body.lines() {
         let line = raw.trim();
         let Some(rest) = line.strip_prefix('[') else {
@@ -642,122 +639,12 @@ pub fn qrc_to_lrc(content: &str) -> Option<String> {
         if text.is_empty() {
             continue;
         }
-        timed.push((start, text.to_string()));
+        lines.push(format!("{}{}", support::timestamp(start), text));
     }
-    if timed.is_empty() {
+    if lines.is_empty() {
         return None;
     }
-    let mut first = first_lyric_index(&timed, title.as_deref(), artist.as_deref());
-    if first >= timed.len() {
-        log::warn!("QRC 开头 {} 行全是元数据，回退保留全部", timed.len());
-        first = 0;
-    }
-    let mut lines = Vec::with_capacity(timed.len() - first);
-    for (start, text) in &timed[first..] {
-        lines.push(format!("{}{}", support::timestamp(*start), text));
-    }
     Some(lines.join("\n"))
-}
-
-/// 跳过开头连续的元数据行；返回第一句正文的下标。
-fn first_lyric_index(timed: &[(i64, String)], title: Option<&str>, artist: Option<&str>) -> usize {
-    let mut index = 0usize;
-    while index < timed.len() {
-        let text = timed[index].1.as_str();
-        let header = index == 0 && is_title_artist_line(text, title, artist);
-        if !header && !is_credit_line(text) && !is_legal_line(text) {
-            break;
-        }
-        index += 1;
-    }
-    index
-}
-
-/// 读 QRC 头部的 `[ti:...]` / `[ar:...]`。
-fn header_value(body: &str, key: &str) -> Option<String> {
-    for line in body.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix('[') else {
-            continue;
-        };
-        let Some(rest) = rest.strip_prefix(key) else {
-            continue;
-        };
-        let Some(rest) = rest.strip_prefix(':') else {
-            continue;
-        };
-        let Some(value) = rest.strip_suffix(']') else {
-            continue;
-        };
-        let value = value.trim();
-        if !value.is_empty() {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
-
-/// 首行常见格式「歌名 - 歌手」：与 QRC 的 title/artist 对得上，或没有头部信息时按
-/// 「短 - 短」两段式兜底。只看第一行。
-fn is_title_artist_line(text: &str, title: Option<&str>, artist: Option<&str>) -> bool {
-    let Some((left, right)) = text.split_once(" - ") else {
-        return false;
-    };
-    let left = left.trim();
-    let right = right.trim();
-    if left.is_empty() || right.is_empty() {
-        return false;
-    }
-    let title_hit = title.is_some_and(|title| {
-        !title.is_empty() && (left == title || left.starts_with(title) || title.starts_with(left))
-    });
-    let artist_hit = artist.is_some_and(|artist| {
-        !artist.is_empty() && (right == artist || right.ends_with(artist) || artist.contains(right))
-    });
-    if title.is_some() || artist.is_some() {
-        return title_hit || artist_hit;
-    }
-    left.chars().count() <= 40
-        && right.chars().count() <= 60
-        && !text.contains('：')
-        && !text.contains(':')
-}
-
-/// 常见制作名单标签（不区分 ASCII 大小写；`/` 分隔的复合标签逐个匹配）。
-const CREDIT_LABELS: &[&str] = &[
-    "词", "曲", "词曲", "词曲唱", "作词", "作曲", "编曲", "制作", "制作人", "制作统筹",
-    "音乐总监", "音响总监", "声乐指导", "音乐工程", "声音编辑", "混音", "混音助理", "母带",
-    "母带工程师", "录音", "录音师", "录音室", "录音棚", "弦乐", "弦乐统筹", "弦乐录音",
-    "弦乐录音师", "吉他", "电吉他", "木吉他", "贝斯", "鼓", "键盘", "小号", "唢呐", "笛子",
-    "二胡", "琵琶", "古筝", "和声", "和声编写", "和声演唱", "伴唱", "合唱", "人声", "童声",
-    "演唱", "原唱", "监制", "出品", "出品人", "发行", "统筹", "企划", "策划", "推广",
-    "推广营销", "营销", "封面", "设计", "视觉", "摄影", "OP", "SP", "版权", "导演", "剪辑",
-    "制片", "编剧", "Producer", "Composer", "Lyricist", "Arranger", "Mix", "Master",
-    "Guitar", "Bass", "Drums", "Vocals", "Recording", "Label", "Publisher", "Engineer",
-    "Studio", "Design", "Cover", "Director", "A&R",
-];
-
-/// 「词：…」「制作人：…」「OP/SP：…」这类制作名单行。
-fn is_credit_line(text: &str) -> bool {
-    let Some((label, _)) = text.split_once([':', '：']) else {
-        return false;
-    };
-    label.split('/').any(|part| {
-        let part = part.trim();
-        !part.is_empty()
-            && CREDIT_LABELS
-                .iter()
-                .any(|label| label.eq_ignore_ascii_case(part))
-    })
-}
-
-/// 版权/授权声明（「未经著作权人许可…违者必究」）。
-fn is_legal_line(text: &str) -> bool {
-    [
-        "©", "版权", "未经许可", "未经授权", "著作权", "违者必究", "QQ音乐", "酷狗", "网易云",
-    ]
-    .iter()
-    .any(|marker| text.contains(marker))
 }
 
 /// 一个 UIA 时钟标签的文本与包围盒。
@@ -1467,12 +1354,17 @@ mod tests {
 
         let lrc = qrc_to_lrc(&xml).expect("XML 应能直接转 LRC");
         let lines: Vec<&str> = lrc.lines().collect();
-        assert_eq!(
-            lines.first().copied(),
-            Some("[00:24.611]你在故事的扉页"),
-            "开头 14 行是歌名/制作名单，应被削掉，正文时间轴保持原值"
+        println!("nvxie lrc lines={}", lines.len());
+        println!("nvxie lrc[0]={:?}", lines.first());
+        assert!(
+            lines.iter().any(|line| line.ends_with("你在故事的扉页")),
+            "正文应保留: {lines:?}"
         );
-        assert_eq!(lines.len(), 32, "过滤后应剩 32 行正文，实际 {}", lines.len());
+        assert!(
+            lines[0].starts_with("[00:00.000]"),
+            "首行是 0 秒的歌名/制作名单（与原版一致）: {:?}",
+            lines[0]
+        );
         assert!(
             lines.iter().all(|line| starts_with_timestamp(line)),
             "每行都必须带 [mm:ss.xxx] 时间轴: {lines:?}"
@@ -1489,7 +1381,7 @@ mod tests {
     const SONGHUA_QRC: &[u8] = include_bytes!("../testdata/qrc/songhua_qm.qrc");
 
     #[test]
-    fn real_songhua_qrc_drops_leading_metadata_block() {
+    fn real_songhua_qrc_keeps_the_metadata_block() {
         let xml = qrc::decrypt(SONGHUA_QRC).expect("真实样本应解密成功");
         let lrc = qrc_to_lrc(&xml).expect("应能转成 LRC");
         let lines: Vec<&str> = lrc.lines().collect();
@@ -1497,38 +1389,37 @@ mod tests {
         for (index, line) in lines.iter().take(3).enumerate() {
             println!("songhua lrc[{index}]={line:?}");
         }
-        assert!(lines.len() < 98, "元数据行应被削掉，实际 {} 行", lines.len());
-        assert_eq!(lines.first().copied(), Some("[00:09.910]小皮球 架脚踢"));
-        assert_ne!(
+        assert_eq!(lines.len(), 98, "与原版一致：正文 75 行 + 23 行元数据");
+        assert_eq!(
             lines.first().copied(),
             Some("[00:00.000]松花 - 浮萍草/东北宣传队"),
-            "首行应是正文而不是「歌名 - 歌手」"
+            "首行应是「歌名 - 歌手」"
         );
-        assert_eq!(lines.len(), 75);
         assert!(
             lines.iter().all(|line| starts_with_timestamp(line)),
             "每行都必须带 [mm:ss.xxx] 时间轴"
         );
         assert!(
-            lines
-                .iter()
-                .all(|line| !line.contains("词：") && !line.contains("著作权")),
-            "制作名单和版权声明不应出现在歌词里"
+            lines.iter().any(|line| line.contains("词："))
+                && lines.iter().any(|line| line.contains("著作权")),
+            "制作名单和版权声明也要保留"
         );
     }
 
-    /// 只削开头连续块：正文开始后即使长得像制作名单也保留。
+    /// 元数据行原样保留（与原版 qrc_text_to_lrc 一致，m01066）。
     #[test]
-    fn qrc_conversion_trims_only_the_leading_metadata_block() {
+    fn qrc_conversion_keeps_the_leading_metadata_block() {
         let content = "[ti:某歌]\n[ar:某人]\n[0,1000]某歌 - 某人\n[1000,1000]词：甲\n[2000,1000]曲：乙\n[3000,1000]第一句歌词\n[4000,1000]作词：这不是制作名单";
         assert_eq!(
             qrc_to_lrc(content).as_deref(),
-            Some("[00:03.000]第一句歌词\n[00:04.000]作词：这不是制作名单"),
-            "遇到第一句正文后应立即停止过滤"
+            Some(
+                "[00:00.000]某歌 - 某人\n[00:01.000]词：甲\n[00:02.000]曲：乙\n\
+                 [00:03.000]第一句歌词\n[00:04.000]作词：这不是制作名单"
+            )
         );
     }
 
-    /// 全部行都像元数据时回退保留全部（并记 warn），不能返回空歌词。
+    /// 全部行都像元数据时也照常保留，不能返回空歌词。
     #[test]
     fn qrc_conversion_keeps_all_lines_when_everything_looks_like_metadata() {
         assert_eq!(
@@ -1537,12 +1428,12 @@ mod tests {
         );
     }
 
-    /// 没有制作名单时，「歌名 - 歌手」首行也按元数据削掉。
+    /// 没有制作名单时，「歌名 - 歌手」首行也保留。
     #[test]
-    fn qrc_conversion_drops_the_header_line_without_credits() {
+    fn qrc_conversion_keeps_the_header_line_without_credits() {
         assert_eq!(
             qrc_to_lrc("[ti:某歌]\n[ar:某人]\n[0,1000]某歌 - 某人\n[1000,1000]第一句").as_deref(),
-            Some("[00:01.000]第一句")
+            Some("[00:00.000]某歌 - 某人\n[00:01.000]第一句")
         );
     }
 
@@ -1577,11 +1468,13 @@ mod tests {
         snapshot.lyric_line = "播放器给的单行".to_string();
         player.apply_cached_lrc(&mut snapshot);
         assert!(
-            snapshot.lrc_text.starts_with("[00:24.611]你在故事的扉页"),
-            "命中缓存后应填整份 LRC: {:?}",
+            snapshot
+                .lrc_text
+                .starts_with("[00:00.000]女鞋 (Live) - 黄子弘凡"),
+            "命中缓存后应填整份 LRC（含开头的歌名/制作名单）: {:?}",
             snapshot.lrc_text
         );
-        assert_eq!(snapshot.lrc_text.lines().count(), 32);
+        assert_eq!(snapshot.lrc_text.lines().count(), 46);
         assert!(
             snapshot.lyric_line.is_empty(),
             "有整份时间轴时单行歌词应清空"
@@ -1622,7 +1515,9 @@ mod tests {
         let mut snapshot = snapshot_for("歌", "A", 300_000);
         player.apply_cached_lrc(&mut snapshot);
         assert!(
-            snapshot.lrc_text.starts_with("[00:24.611]"),
+            snapshot
+                .lrc_text
+                .starts_with("[00:00.000]女鞋 (Live) - 黄子弘凡"),
             "不应被上一首的时长按「时长不符」筛掉: {:?}",
             snapshot.lrc_text
         );
@@ -1663,7 +1558,11 @@ mod tests {
             lines.first(),
             lines.get(1)
         );
-        assert_eq!(lines.len(), 32);
-        assert_eq!(lines.first().copied(), Some("[00:24.611]你在故事的扉页"));
+        assert_eq!(lines.len(), 46);
+        assert_eq!(
+            lines.first().copied(),
+            Some("[00:00.000]女鞋 (Live) - 黄子弘凡")
+        );
+        assert_eq!(lines.get(1).copied(), Some("[00:01.974]词：薛之谦"));
     }
 }

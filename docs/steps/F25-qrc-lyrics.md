@@ -14,7 +14,8 @@ QQ 音乐只看 GSMTC 时拿不到歌词（`lrc_text` 为空）。桌面端 QQ �
 2. 从解出的 XML 的 `LyricContent` 属性取正文并做 HTML 反转义；
 3. 新增 `QrcCache`：发现缓存目录、按「歌手 / 歌名 / 时长」匹配文件、按路径缓存解码结果；
 4. `QqMusicPlayer` 在每次 `poll()` 后把命中的 LRC 填进 `PlayerSnapshot.lrc_text`；
-5. 只输出正文：削掉 `LyricContent` 开头连续的「歌名 - 歌手」/制作名单/版权声明，时间轴保持原值。
+5. 与原版一致：QRC 里所有带时间的行都输出（含开头的「歌名 - 歌手」、制作名单、版权声明），
+   时间轴保持原值。初版曾削掉开头元数据，2026-11-16 按用户要求取消，见 §10。
 
 ## 2. 解码链路
 
@@ -36,15 +37,12 @@ XOR 密钥（128 字节 hex，照原版）：
 629F5B0900C35E95239F13117ED8923FBC90BB740EC347743D90AA3F51D8F411849FDE951DC3C609D59FFA66F9D8F0F7A090A1D6F3C3F3D6A190A0F7F0D8F966FA9FD509C6C31D95DE9F8411F4D8513FAA903D7447C30E74BB90BC3F92D87E11139F23955EC300095B9F6266A1D852F76790CAD64AC34AD6CA9067F752D8A166
 ```
 
-**元数据过滤**（只削开头连续块，`qrc_to_lrc`）：
+**元数据过滤：已取消（2026-11-16）**
 
-- 第 0 行起逐行判断，命中才丢；遇到第一行不命中立即停止，之后的行即使长得像「词：」也保留；
-- 命中规则：`歌名 - 歌手`（与 `[ti:]`/`[ar:]` 对得上；没有头部信息时按「短 - 短」两段式兜底）、
-  `CREDIT_LABELS` 里的制作名单标签（词/曲/编曲/制作/混音/母带/吉他/贝斯/鼓/和声/录音/监制/出品/
-  发行/统筹/企划/封面/OP/SP 等，`/` 分隔的复合标签逐个匹配）、版权声明关键字（`©`、版权、
-  未经许可、未经授权、著作权、违者必究、QQ音乐、酷狗、网易云）；
-- 至少保留 1 行；若整份都像元数据，回退保留全部并用 `log::warn!` 记一次；
-- 正文时间轴不做任何平移（第一句在 24.611 s 就还是 24.611 s，不合成 0 秒）。
+初版在 `qrc_to_lrc` 里削掉开头连续的「歌名 - 歌手」/制作名单/版权声明，用户对比原版后要求
+「与原版完全一致」（m01066）：原版 `qrc_text_to_lrc` 不做任何过滤。现在所有带时间的行都原样输出，
+时间轴不平移（第一句在 24.611 s 就还是 24.611 s，不合成 0 秒）。代价是设备上也会逐行显示
+「词：林夕」「曲：周华健」这类行 —— 这是用户要的行为。
 
 ## 3. 缓存目录发现（`QrcCache::default_directories`）
 
@@ -105,11 +103,11 @@ QRC 相关新增测试：
 
 | 测试 | 覆盖 |
 |---|---|
-| `real_qrc_fixture_decodes_and_converts` | 女鞋真实样本：XML → 32 行、首行 `[00:24.611]你在故事的扉页`、无逐字标签、每行带时间轴 |
-| `real_songhua_qrc_drops_leading_metadata_block` | 松花真实样本：98 → 75 行、首行 `[00:09.910]小皮球 架脚踢`、不含制作名单/版权声明、打印前 3 行 |
-| `qrc_conversion_trims_only_the_leading_metadata_block` | 只削开头连续块，正文里的「作词：」保留 |
-| `qrc_conversion_keeps_all_lines_when_everything_looks_like_metadata` | 全部命中元数据时回退保留全部 |
-| `qrc_conversion_drops_the_header_line_without_credits` | 没有制作名单时「歌名 - 歌手」首行也削掉 |
+| `real_qrc_fixture_decodes_and_converts` | 女鞋真实样本：XML → 46 行（32 正文 + 14 元数据）、首行 `[00:00.000]女鞋 (Live) - 黄子弘凡`、无逐字标签、每行带时间轴 |
+| `real_songhua_qrc_keeps_the_metadata_block` | 松花真实样本：98 行全保留、首行 `[00:00.000]松花 - 浮萍草/东北宣传队`、含「词：」与版权声明 |
+| `qrc_conversion_keeps_the_leading_metadata_block` | 开头元数据原样保留（与原版一致） |
+| `qrc_conversion_keeps_all_lines_when_everything_looks_like_metadata` | 全是元数据时也照常输出 |
+| `qrc_conversion_keeps_the_header_line_without_credits` | 没有制作名单时「歌名 - 歌手」首行也保留 |
 | `qrc_magic_is_eleven_bytes_and_alignment_is_checked_after_stripping` | 魔数 11 字节、`Misaligned` 检查在剥魔数之后 |
 | `cached_qrc_lrc_is_attached_and_cleared_on_track_change` | 命中填 `lrc_text`、清 `lyric_line`、不覆盖已有 `lrc_text`、换歌清空 |
 | `stale_duration_from_previous_track_does_not_hide_lyrics` | 上一首时长残留时仍能命中 |
@@ -128,26 +126,25 @@ QRC 相关新增测试：
 qrc real file: bytes=3403
 qrc real xml: bytes=6339
 qrc real lyric content: bytes=6143
-qrc real lrc: lines=32 first=Some("[00:24.611]你在故事的扉页") second=Some("[00:29.160]我看见漫天星辰的碎片")
-qrc cache hit: lines=32 first=Some("[00:24.611]你在故事的扉页")
+qrc real lrc: lines=46 first=Some("[00:00.000]女鞋 (Live) - 黄子弘凡") second=Some("[00:01.974]词：薛之谦")
+qrc cache hit: lines=46 first=Some("[00:00.000]女鞋 (Live) - 黄子弘凡")
 test result: ok. 2 passed; 0 failed
 ```
 
-松花（真实样本，`real_songhua_qrc_drops_leading_metadata_block` 的 `--nocapture` 输出）：
+松花（真实样本，`real_songhua_qrc_keeps_the_metadata_block` 的 `--nocapture` 输出）：
 
 ```
-songhua lrc lines=75
-songhua lrc[0]="[00:09.910]小皮球 架脚踢"
-songhua lrc[1]="[00:12.421]马兰开花二十一"
-songhua lrc[2]="[00:15.113]二五六 二五七"
+songhua lrc lines=98
+songhua lrc[0]="[00:00.000]松花 - 浮萍草/东北宣传队"
+songhua lrc[1]="[00:01.331]词：浮萍草"
+songhua lrc[2]="[00:02.066]曲：浮萍草"
 ```
 
-（修复前 98 行，前 23 行是「松花 - 浮萍草/东北宣传队」、词/曲/编曲/…、版权声明。）
+（2026-11-16 取消过滤前是 75 行，开头 23 行被削掉；现在与原版一致全保留。）
 
 ## 7. 未验证项与已知风险
 
-1. 元数据过滤是启发式：`CREDIT_LABELS` 之外的新标签可能漏进歌词；只削开头连续块，
-   如果制作名单出现在正文中间不会被删。
+1. ~~元数据过滤是启发式~~（已取消）：开头元数据现在照常进歌词，设备上也会显示「词：…」「曲：…」。
 2. 真实样本只有女鞋、松花两首；`_qmts` / `_qmRoma` 没有真实文件，只验证了文件名解析与优先级。
 3. 匹配依赖 `title` 规范化后精确相等；歌名里的 `feat.`、版本后缀（如 `(Live)`）与快照不完全一致时
    会匹配不到，此时按无歌词处理（不猜）。
@@ -161,7 +158,9 @@ songhua lrc[2]="[00:15.113]二五六 二五七"
 
 - `docs/ui/qq-playing/overview-1100.png`：QQ 音乐正在播放「松花 / 浮萍草/东北宣传队 / 松花江的浮萍」，
   概览显示「LRC 实时同步 · 75 行」，设备已连接（花再 Halo 2026 款 · 37350A）。
+  （该截图拍于取消元数据过滤之前；现在会显示 98 行。）
 - `docs/ui/qq-playing/lyrics-1100.png`：歌词页时间轴首句「小皮球 架脚踢」，前 23 行元数据不再出现。
+  （同上，拍于旧行为；现在开头会先出现「松花 - 浮萍草/东北宣传队」「词：…」「曲：…」。）
 - 复现：把数据目录 `settings.json` 的 `lyrics.source` 设为 `qqmusic`，运行
   `HALO_CAPTURE_EXE=target/debug/halo.exe HALO_CAPTURE_PAGES=overview,lyrics powershell -File scripts/capture-pages.ps1`。
 

@@ -558,6 +558,8 @@ impl LyricPager {
     }
 
     /// 到点则推进一页；`None` 表示这一拍不翻。
+    ///
+    /// 走到最后一页就停住（不循环），之后也不再排下一拍。
     fn next_page(&mut self) -> Option<String> {
         if self.pages.len() <= 1 {
             return None;
@@ -565,7 +567,12 @@ impl LyricPager {
         if Instant::now() < self.next_at? {
             return None;
         }
-        self.index = (self.index + 1) % self.pages.len();
+        let next = self.index + 1;
+        if next >= self.pages.len() {
+            self.next_at = None;
+            return None;
+        }
+        self.index = next;
         self.next_at = Some(Instant::now() + self.dwell);
         Some(self.pages[self.index].clone())
     }
@@ -1158,6 +1165,26 @@ mod tests {
         assert_eq!(pager.dwell, Duration::from_millis(1_600), "4.8 s ÷ 3 页");
         assert!(pager.next_at.is_some());
         assert!(pager.next_page().is_none(), "还没到点，不能立刻翻页");
+    }
+
+    #[test]
+    fn the_last_page_stays_put_instead_of_looping() {
+        let mut pager = LyricPager::default();
+        pager.start(
+            vec!["第一页".to_string(), "第二页".to_string()],
+            TextLayout::Center,
+            TextColor::White,
+            None,
+        );
+        // 把下一拍拨到过去，模拟到点。
+        pager.next_at = Some(Instant::now() - Duration::from_millis(1));
+        assert_eq!(pager.next_page().as_deref(), Some("第二页"));
+        assert_eq!(pager.index, 1);
+
+        pager.next_at = Some(Instant::now() - Duration::from_millis(1));
+        assert!(pager.next_page().is_none(), "最后一页停住，不再回卷");
+        assert!(pager.next_at.is_none(), "停住后不再排下一拍");
+        assert_eq!(pager.index, 1);
     }
 
     #[test]
