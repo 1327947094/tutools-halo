@@ -49,3 +49,6 @@
 | 2026-11-16 19:35 | 分页翻到最后一页就停住，不循环 | 用户要求「不用循环，就固定在最后一页」（m00960）：尾奏里反复回卷比停在最后一页更像卡住 | F30；LyricPager::next_page |
 | 2026-11-16 19:45 | 取消 QRC 首部元数据过滤：歌名/制作名单/版权声明原样进歌词（推翻 2026-11-15 16:05 的「只输出正文」） | 用户要「与原版完全一致」（m01066）：原版 `qrc_text_to_lrc` 不做任何过滤，所以有些歌我们这边看不到开头的歌名/词/曲；代价是设备上也会逐行显示这些行 | F25 修订；qqmusic::qrc_to_lrc |
 | 2026-11-16 21:05 | 封面优先取 GSMTC 缩略图字节（`TrackInfo.artwork`），URL 仅作后备 | QQ 音乐（UIA）与 GSMTC 都不给封面 URL，原版 `players__media_artwork.py` 就是读媒体会话缩略图；真机实测 QQMusic.exe 会话有 33 000 字节缩略图 | F07 修订；gsmtc::read_thumbnail + ArtworkLoader::sync_bytes |
+| 2026-11-16 23:25 | 歌词 lane 先切模式再发文本：enable → layout →（60 ms 排空）→ 文本包 | 原版 `_send_lyric_lane_with_layout_locked` 就是这个顺序，并在切完后 query 确认；我们反着发（文本→enable→layout）时真机单发一次屏幕上什么都不出现，连发几次才显出来 —— 模式切换把先到的文本吃掉了（用户报「上下切换时歌词卡住不动」m01876） | F31；manager::send_lyric_text + LYRIC_MODE_SETTLE |
+| 2026-11-16 23:25 | 原生文字在效果帧之后按布局补一帧：静态发对齐、滚动发方向 | 原版 `_try_native_text_locked` 两条分支各发一帧；生产路径只发静态那一帧，滚动布局在真机上根本不滚（探针补上滚动帧后 16 全角字才正常滚动） | F31；manager::send_custom_text |
+| 2026-11-16 23:25 | QQ 音乐本地 .qrc 缓存没命中就每 1.5 s 重查，最多 8 次 | 换歌那一拍 QQ 音乐常常还没把 .qrc 落盘，只查一次会让整首歌都没有歌词（用户报「切歌时偶尔读不到」m01876）；重查只在 local_lrc 为空时进行，命中即停 | F15 修订；qqmusic::apply_cached_lrc + LYRICS_LOOKUP_* |

@@ -31,6 +31,12 @@ pub const FAILURE_GRACE_SECONDS: f64 = 2.5;
 /// 静止多久判定暂停（spec §2.7 的 0.9 s）。
 pub const QUIET_SECONDS: f64 = 0.9;
 
+/// 换歌后本地 QRC 缓存还没落盘时，隔多久再查一次。
+pub const LYRICS_LOOKUP_INTERVAL_SECONDS: f64 = 1.5;
+
+/// 同一首歌最多重查几次（约 12 s，够 QQ 音乐把 .qrc 写出来）。
+pub const LYRICS_LOOKUP_LIMIT: u8 = 8;
+
 /// QRC 密文的魔数（原版 _QRC_MAGIC）：真实文件的前 11 字节，第 12 字节已经是密文。
 pub const QRC_MAGIC: [u8; 11] = [
     0x98, 0x25, 0xB0, 0xAC, 0xE3, 0x02, 0x83, 0x68, 0xE8, 0xFC, 0x6C,
@@ -797,6 +803,9 @@ pub struct QqMusicPlayer {
     local_lrc: String,
     /// 本地歌词对应的曲目键；`None` 表示还没查过缓存。
     lyrics_track_key: Option<String>,
+    /// 同一首歌上一次查 QRC 缓存的时刻（秒）与已查次数。
+    lyrics_lookup_at: f64,
+    lyrics_lookup_attempts: u8,
     /// 已经向 GSMTC 要过封面的曲目键；UIA 读不到封面，只在换歌时补一次。
     artwork_track_key: String,
     qrc_cache: QrcCache,
@@ -825,6 +834,8 @@ impl QqMusicPlayer {
             tracker: StatusTracker::new(QUIET_SECONDS),
             local_lrc: String::new(),
             lyrics_track_key: None,
+            lyrics_lookup_at: 0.0,
+            lyrics_lookup_attempts: 0,
             artwork_track_key: String::new(),
             qrc_cache,
             last: PlayerSnapshot::unavailable("qqmusic", "QQ 音乐尚未连接"),
@@ -868,16 +879,28 @@ impl QqMusicPlayer {
     /// 用本地 QRC 缓存回填快照歌词。
     ///
     /// 三个出口（UIA 成功 / 降级 GSMTC / 宽限期沿用上一份）都收敛到 `poll` 里的这一次调用。
-    /// 以 `track.key()` 为键：只在换歌时查一次缓存，之后每次 poll 都把同一份文本重新贴上去
-    /// （歌词流水线只在 `lrc_text` 变化时重解析，重复填很便宜）；没命中就不动快照。
+    /// 以 `track.key()` 为键；命中之后每次 poll 都把同一份文本重新贴上去（歌词流水线
+    /// 只在 `lrc_text` 变化时重解析，重复填很便宜）。
+    ///
+    /// 换歌那一拍 QQ 音乐常常还没把 `.qrc` 缓存落盘 —— 只查一次就会让整首歌都没有
+    /// 歌词（「切歌时偶尔读不到」的真因）。所以没命中时隔
+    /// [`LYRICS_LOOKUP_INTERVAL_SECONDS`] 重查，最多 [`LYRICS_LOOKUP_LIMIT`] 次。
     fn apply_cached_lrc(&mut self, snapshot: &mut PlayerSnapshot) {
         if snapshot.track.title.is_empty() {
             return;
         }
         let key = snapshot.track.key();
+        let now = (self.clock)();
         if self.lyrics_track_key.as_deref() != Some(key.as_str()) {
             self.lyrics_track_key = Some(key);
             self.local_lrc.clear();
+            self.lyrics_lookup_at = 0.0;
+            self.lyrics_lookup_attempts = 0;
+        }
+        let due = self.local_lrc.is_empty()
+            && self.lyrics_lookup_attempts < LYRICS_LOOKUP_LIMIT
+            && now >= self.lyrics_lookup_at;
+        if due {
             // 换歌那一拍如果 UIA 没读到时钟，duration 还是上一首的；用 0 表示「未知」，
             // 免得上一首的时长把正确文件按「时长不符」筛掉。
             let duration_ms =
@@ -892,6 +915,8 @@ impl QqMusicPlayer {
             {
                 self.local_lrc = lrc;
             }
+            self.lyrics_lookup_attempts += 1;
+            self.lyrics_lookup_at = now + LYRICS_LOOKUP_INTERVAL_SECONDS;
         }
         if !self.local_lrc.is_empty() {
             if snapshot.lrc_text.is_empty() {
@@ -913,6 +938,8 @@ impl QqMusicPlayer {
             tracker: StatusTracker::new(QUIET_SECONDS),
             local_lrc: String::new(),
             lyrics_track_key: None,
+            lyrics_lookup_at: 0.0,
+            lyrics_lookup_attempts: 0,
             artwork_track_key: String::new(),
             qrc_cache,
             last: PlayerSnapshot::unavailable("qqmusic", "测试"),
@@ -1083,6 +1110,8 @@ impl PlayerAdapter for QqMusicPlayer {
         self.throttle.clear();
         self.local_lrc.clear();
         self.lyrics_track_key = None;
+        self.lyrics_lookup_at = 0.0;
+        self.lyrics_lookup_attempts = 0;
         if let Some(media) = self.media.as_mut() {
             media.close();
         }

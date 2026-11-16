@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-16 21:05（F07 修订：封面改从 GSMTC 缩略图取，QQ 播放时有图；workspace 469 passed / 16 ignored，clippy 绿） |
+> 最近更新：2026-11-16 23:28（F31 修订：歌词 lane 先切模式再发文本、滚动补方向帧、QRC 缓存未命中重查；workspace 469 passed / 16 ignored，clippy 绿） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -41,3 +41,4 @@
 | P10 | F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 | 托盘唤醒先原生 ShowWindow；LeaveLyricMode 改 restore_lyric_display（文字+场景+时钟）；隐藏退出/Toggle 真机脚本过；454 passed/16 ignored；QQ 暂停界面待用户复测 |
 | P11 | F29 | 歌词下发延迟 | done | c9d930d | 按批写帧 + 30ms 排空一次；IO 读按请求超时；tick 250→50；真机单次 0.9s→约 0.04s；454 passed/16 ignored；QQ UI 端到端待复测 |
 | P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（1.2–3.5 s，上限见 4687df6）、翻到最后一页停住不循环；468 passed/16 ignored；真实播放待复测 |
+| P12 | F31 | 歌词通道时序与切歌取词 | doing | - | lane 改为 enable→layout→文本（原版顺序）；原生滚动补 build_custom_scroll_report；QRC 缓存未命中每 1.5 s 重查 8 次；469 passed/16 ignored；release 23:28 已重编，待用户复测 |

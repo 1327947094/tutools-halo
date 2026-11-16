@@ -79,6 +79,12 @@ pub const NO_DEVICE_DETAIL: &str = "未发现支持的花环音响（2025 / 2026
 /// 自动重连的最小间隔（原版 `monitor` 里 `max(0.5, interval)`）。
 pub const MIN_RECONNECT_SECONDS: f64 = 0.5;
 
+/// 歌词 lane 切模式之后、发文本之前的等待。
+///
+/// 原版在这里 `query_music_lyric_state()` 确认设备已经切到目标效果；我们只排空
+/// 不解析回包，用一个固定的短间隔代替（远小于一帧歌词的显示时间）。
+const LYRIC_MODE_SETTLE: std::time::Duration = std::time::Duration::from_millis(60);
+
 /// 设备管理器：状态机 + 上下文 + 在途连接。
 #[derive(Debug, Default)]
 pub struct DeviceManager {
@@ -590,15 +596,20 @@ impl DeviceManager {
             A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
         )?;
         let effect = build_custom_text_effect_report(layout, color, 0)?;
-        let align = build_custom_static_report(layout, color, 0)?;
+        // 原版 `_try_native_text_locked` 在效果帧之后按布局再补一帧：静态发对齐、
+        // 滚动发方向/速度。只发静态那一帧时，滚动布局在真机上根本不滚 ——
+        // 探针里补上滚动帧之后 16 个全角字才正常滚动。
+        let mode = if layout.is_scroll() {
+            build_custom_scroll_report(layout, color, 0)?
+        } else {
+            build_custom_static_report(layout, color, 0)?
+        };
 
         let outcome = (|| -> HaloResult<()> {
             // 顺序与原版一致：先发文字包，再发效果/对齐；最后统一排空回显。
             let mut frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
             frames.push(effect.as_slice());
-            if layout.is_static() {
-                frames.push(align.as_slice());
-            }
+            frames.push(mode.as_slice());
             self.write_frames(&frames)?;
             Ok(())
         })();
@@ -704,23 +715,37 @@ impl DeviceManager {
     }
 
     /// 发送歌词 lane 文本（source-0E），带 5 s 失败冷却。
+    ///
+    /// 顺序照原版 `_send_lyric_lane_with_layout_locked`：**先切模式**
+    /// （`build_lyric_enable_report` → `build_layout_report`），等设备切过去，
+    /// 再发文本包。反过来的顺序（文本先到、模式后到）真机实测单发一次什么都
+    /// 不显示，连发几次才显出来 —— 模式切换把先到的文本吃掉了。
     pub fn send_lyric_text(&mut self, text: &str, layout: TextLayout, color: TextColor) -> HaloResult<()> {
         if route(layout)? != TextChannel::LyricLane {
             return Err(HaloError::UnsupportedTextLayout);
         }
         let now = std::time::Instant::now();
-        if let Some(context) = self.contexts.active() {
-            context.cooldowns.check_lyric_lane(now)?;
-        }
+        let mode_changed = match self.contexts.active() {
+            Some(context) => {
+                context.cooldowns.check_lyric_lane(now)?;
+                context.lyric_lane_layout != Some(layout)
+                    || context.lyric_lane_color != Some(color)
+                    || context.music_lyrics_enabled != Some(true)
+            }
+            None => true,
+        };
 
         let outcome = (|| -> HaloResult<()> {
+            if mode_changed {
+                let enable = build_lyric_enable_report(color, 0, true)?;
+                let layout_report = build_layout_report(layout, color, 0)?;
+                self.write_frames(&[enable.as_slice(), layout_report.as_slice()])?;
+                // 原版在这里 query 一次歌词状态确认切过去了；我们只排空不解析回包，
+                // 用一个远小于一帧显示时间的间隔代替。
+                std::thread::sleep(LYRIC_MODE_SETTLE);
+            }
             let reports = build_lyric_text_reports(text, false)?;
-            let enable = build_lyric_enable_report(color, 0, true)?;
-            let layout_report = build_layout_report(layout, color, 0)?;
-            // 先发歌词包，再开显示、发布局；最后统一排空回显。
-            let mut frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
-            frames.push(enable.as_slice());
-            frames.push(layout_report.as_slice());
+            let frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
             self.write_frames(&frames)?;
             Ok(())
         })();
@@ -735,6 +760,7 @@ impl DeviceManager {
                     context.lyric_screen_restore_pending = true;
                     context.lyric_lane_layout = Some(layout);
                     context.lyric_lane_color = Some(color);
+                    context.music_lyrics_enabled = Some(true);
                 }
                 Ok(())
             }
@@ -754,6 +780,8 @@ impl DeviceManager {
         if let Some(context) = self.contexts.active_mut() {
             context.lyric_display_active = false;
             context.music_lyrics_modified = false;
+            // 关掉之后同一布局再回来必须重新发 enable，否则只发文本、lane 不亮。
+            context.music_lyrics_enabled = Some(false);
             // 不清 lyric_screen_restore_pending：调用方还要据此切回场景/时钟。
         }
         Ok(())
@@ -798,6 +826,8 @@ impl DeviceManager {
         if let Some(context) = self.contexts.active_mut() {
             context.lyric_screen_restore_pending = false;
             context.lyric_display_active = false;
+            // 同上：离开歌词模式后 lane 已关，再回来要重发 enable。
+            context.music_lyrics_enabled = Some(false);
             if restore_screen {
                 context.display_modified = true;
             }
