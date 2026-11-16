@@ -502,14 +502,21 @@ pub(crate) const LYRIC_PAGE_DWELL: Duration = Duration::from_millis(2400);
 /// 每页最短停留：一行 3 秒却有 3 页时，均分会变成 1 秒一闪，不如让末页被下一行截掉。
 const MIN_PAGE_DWELL: Duration = Duration::from_millis(1200);
 
+/// 每页最长停留：末行后面常跟几十秒尾奏，按「到曲终」均分会让最后一页等半分钟；
+/// 超过这个值就按这个值翻页，让整行在尾奏里循环显示。
+const MAX_PAGE_DWELL: Duration = Duration::from_millis(3500);
+
 /// 一行分 `pages` 页时每页停多久：把这一行的显示时间均分给各页。
 ///
 /// 用户定的规则（m00653）：「改为当前这句歌词的显示时间/页数」—— 翻页跟着歌走，
 /// 而不是固定节拍；时间轴未知时才退回 `LYRIC_PAGE_DWELL`。
+/// 上下再夹一层：太短的行别闪成 1 秒，太长的尾奏别让末页等半分钟。
 fn page_dwell(duration_ms: Option<i64>, pages: usize) -> Duration {
     let pages = pages.max(1) as u64;
     match duration_ms.filter(|ms| *ms > 0) {
-        Some(ms) => Duration::from_millis(ms as u64 / pages).max(MIN_PAGE_DWELL),
+        Some(ms) => {
+            Duration::from_millis(ms as u64 / pages).clamp(MIN_PAGE_DWELL, MAX_PAGE_DWELL)
+        }
         None => LYRIC_PAGE_DWELL,
     }
 }
@@ -1157,6 +1164,7 @@ mod tests {
     fn page_dwell_follows_the_line_duration() {
         assert_eq!(page_dwell(Some(6_000), 3), Duration::from_millis(2_000));
         assert_eq!(page_dwell(Some(3_000), 3), MIN_PAGE_DWELL, "太短的行有下限");
+        assert_eq!(page_dwell(Some(40_000), 2), MAX_PAGE_DWELL, "尾奏再长也别等半分钟");
         assert_eq!(page_dwell(None, 2), LYRIC_PAGE_DWELL, "时间轴未知用兜底");
         assert_eq!(page_dwell(Some(0), 2), LYRIC_PAGE_DWELL, "0 当未知");
     }
