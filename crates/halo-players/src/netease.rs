@@ -24,6 +24,16 @@ use crate::tracker::StatusTracker;
 
 /// 进程名（原版 `_PROCESS_KEYS`）。
 pub const PROCESS_NAME: &str = "cloudmusic.exe";
+
+/// 网易云的进程判定：以 `cloudmusic` 开头，但排除 `cloudmusic_reporter.exe`。
+///
+/// 3.x 客户端会同时起多个同前缀进程（任务管理器里能看到三四个「网易云音乐」），
+/// 名字精确等于 `cloudmusic.exe` 太脆；reporter 子进程不带 `cloudmusic.dll`，
+/// 让它进来只会把模块查找引偏。
+pub fn is_cloudmusic_process(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("cloudmusic") && !lower.contains("reporter")
+}
 /// 网易云在 GSMTC 里可能的 AUMID（大小写不敏感）。
 ///
 /// 第一个是实测的进程名（桌面版可执行文件），GSMTC 通常直接报可执行文件名；
@@ -488,7 +498,7 @@ impl NeteasePlayer {
     /// 不可见**不能**直接判「没打开播放器」——GSMTC 走的是用户媒体会话，看得到。
     #[cfg(windows)]
     fn process_running(&mut self) -> bool {
-        if !crate::win32::process_ids(PROCESS_NAME).is_empty() {
+        if !crate::win32::process_ids_where(is_cloudmusic_process).is_empty() {
             return true;
         }
         self.media_session_available()
@@ -502,28 +512,40 @@ impl NeteasePlayer {
     /// 解析原生状态；返回 `(song_id, position_ms)`。
     #[cfg(windows)]
     fn read_native(&mut self) -> Option<(String, i64)> {
-        let pids = crate::win32::process_ids(PROCESS_NAME);
-        let pid = *pids.first()?;
-        let stale = self
+        let pids = crate::win32::process_ids_where(is_cloudmusic_process);
+        // 缓存里的 pid 还在就继续用；否则从候选里挑**真正加载了 cloudmusic.dll**
+        // 的那个（3.x 同时有几个同前缀进程，第一个不一定带 dll）。
+        let cached = self
             .native
             .as_ref()
-            .is_none_or(|state| state.pid != pid);
-        if stale {
-            let module = crate::win32::module_info(pid, MODULE_NAME)?;
-            let image = std::fs::read(&module.path).ok()?;
-            let offsets = NativeOffsets::from_image(&image)?;
-            log::debug!(
-                "netease offsets schedule=0x{:x} player=0x{:x}",
-                offsets.schedule_rva,
-                offsets.player_rva
-            );
-            self.native = Some(NativeState {
-                pid,
-                module_base: module.base,
-                offsets,
-                dll_path: module.path,
-            });
-        }
+            .map(|state| state.pid)
+            .filter(|pid| pids.contains(pid));
+        let pid = match cached {
+            Some(pid) => pid,
+            None => {
+                let mut chosen = None;
+                for pid in &pids {
+                    if let Some(module) = crate::win32::module_info(*pid, MODULE_NAME) {
+                        let image = std::fs::read(&module.path).ok()?;
+                        let offsets = NativeOffsets::from_image(&image)?;
+                        log::debug!(
+                            "netease pid={pid} offsets schedule=0x{:x} player=0x{:x}",
+                            offsets.schedule_rva,
+                            offsets.player_rva
+                        );
+                        self.native = Some(NativeState {
+                            pid: *pid,
+                            module_base: module.base,
+                            offsets,
+                            dll_path: module.path,
+                        });
+                        chosen = Some(*pid);
+                        break;
+                    }
+                }
+                chosen?
+            }
+        };
         let state = self.native.as_ref()?;
         let process = crate::win32::Process::open(pid)?;
         let position = process.read_f64(state.module_base + state.offsets.schedule_rva)?;
@@ -745,6 +767,17 @@ mod tests {
     }
 
     #[test]
+    fn cloudmusic_process_matching_accepts_variants_but_not_the_reporter() {
+        assert!(is_cloudmusic_process("cloudmusic.exe"));
+        assert!(is_cloudmusic_process("CloudMusic.exe"));
+        assert!(is_cloudmusic_process("cloudmusic3.exe"));
+        // 3.x 的 reporter 子进程不带 cloudmusic.dll，不能拿来读内存。
+        assert!(!is_cloudmusic_process("cloudmusic_reporter.exe"));
+        assert!(!is_cloudmusic_process("QQMusic.exe"));
+        assert!(!is_cloudmusic_process(""));
+    }
+
+    #[test]
     fn lyric_response_takes_the_lrc_field() {
         let body = r#"{"lrc":{"version":1,"lyric":"[00:00.000]歌名\n[00:12.300]第一句"},"code":200}"#;
         assert_eq!(
@@ -902,7 +935,7 @@ mod tests {
     fn real_machine_reads_current_track() {
         #[cfg(windows)]
         {
-            let pids = crate::win32::process_ids(PROCESS_NAME);
+            let pids = crate::win32::process_ids_where(is_cloudmusic_process);
             println!(
                 "netease diagnostics: process_ids({PROCESS_NAME})={pids:?}（{} 个）",
                 pids.len()

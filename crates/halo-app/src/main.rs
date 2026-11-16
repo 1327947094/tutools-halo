@@ -721,7 +721,7 @@ fn wait_for(
 /// playingList、GSMTC 会话四环逐条打印出来，一眼就能看出断在哪。
 #[cfg(windows)]
 fn run_netease_probe() -> i32 {
-    use halo_players::netease::{AUMID_CANDIDATES, MODULE_NAME, PROCESS_NAME};
+    use halo_players::netease::{AUMID_CANDIDATES, MODULE_NAME};
     use halo_players::PlayerAdapter;
 
     println!("== 网易云诊断（只读，不改设备、不改设置）==");
@@ -743,8 +743,8 @@ fn run_netease_probe() -> i32 {
         }
     }
 
-    let pids = halo_players::win32::process_ids(PROCESS_NAME);
-    println!("[2] {PROCESS_NAME} 的 pid：{pids:?}");
+    let pids = halo_players::win32::process_ids_where(halo_players::netease::is_cloudmusic_process);
+    println!("[2] 网易云进程的 pid：{pids:?}");
     if let Some(pid) = pids.first() {
         match halo_players::win32::module_info(*pid, MODULE_NAME) {
             Some(module) => println!(

@@ -120,6 +120,16 @@ pub fn process_ids(exe_name: &str) -> Vec<u32> {
     result
 }
 
+/// 按谓词找进程 id（进程名大小写不敏感）。网易云 3.x 会起多个同前缀进程，
+/// 名字精确匹配不够用。
+pub fn process_ids_where(predicate: impl Fn(&str) -> bool) -> Vec<u32> {
+    process_names()
+        .into_iter()
+        .filter(|(_, name)| predicate(name))
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
 /// 全部进程的 `(pid, 可执行文件名)`，诊断用（`--netease-probe`）。
 pub fn process_names() -> Vec<(u32, String)> {
     let mut result = Vec::new();
