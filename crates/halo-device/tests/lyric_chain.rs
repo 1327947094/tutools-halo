@@ -132,6 +132,7 @@ fn snapshot(title: &str, position_ms: i64, lrc: &str, lyric_line: &str) -> Playe
             artist: "歌手".to_string(),
             album: "专辑".to_string(),
             artwork_url: String::new(),
+            artwork: None,
         },
         position_ms,
         duration_ms: 210_000,

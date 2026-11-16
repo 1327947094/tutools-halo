@@ -807,31 +807,45 @@ impl ArtworkLoader {
 
     /// 每个 tick 调一次：URL 变了才动作；命中缓存立即 Ready，否则开线程（立刻返回）。
     pub fn sync(&mut self, url: &str) {
-        if self.url == url {
+        self.start(url, None);
+    }
+
+    /// 播放器直接给了封面字节（GSMTC 缩略图）：键变了才解码一次，仍然在后台线程做。
+    pub fn sync_bytes(&mut self, key: &str, bytes: Arc<[u8]>) {
+        self.start(key, Some(bytes));
+    }
+
+    fn start(&mut self, key: &str, bytes: Option<Arc<[u8]>>) {
+        if self.url == key {
             return;
         }
-        self.url = url.to_string();
+        self.url = key.to_string();
         self.generation = self.generation.wrapping_add(1);
-        if url.is_empty() {
+        if key.is_empty() {
             self.state = ArtworkState::None;
             return;
         }
-        if let Some(cover) = self.cache.get(url) {
+        if let Some(cover) = self.cache.get(key) {
             self.state = ArtworkState::Ready(cover);
             return;
         }
-        if let Err(reject) = validate_url(url) {
-            self.state = ArtworkState::Failed(reject.message().to_string());
-            return;
+        if bytes.is_none() {
+            if let Err(reject) = validate_url(key) {
+                self.state = ArtworkState::Failed(reject.message().to_string());
+                return;
+            }
         }
         self.state = ArtworkState::Loading;
         let generation = self.generation;
-        let target = url.to_string();
+        let target = key.to_string();
         let sender = self.sender.clone();
         let spawned = std::thread::Builder::new()
             .name("halo-artwork".to_string())
             .spawn(move || {
-                let result = fetch_cover(&target);
+                let result = match bytes {
+                    Some(bytes) => decode_cover(&bytes, ""),
+                    None => fetch_cover(&target),
+                };
                 // 播放器线程退出后没人收，直接丢。
                 let _ = sender.send(FetchOutcome {
                     generation,
@@ -869,6 +883,12 @@ impl ArtworkLoader {
 
     pub fn state(&self) -> &ArtworkState {
         &self.state
+    }
+
+    /// 当前封面的标识：有 URL 时是 URL，播放器直接给字节时是曲目键。
+    /// GUI 用它做纹理缓存键，所以「有封面但没 URL」也必须非空。
+    pub fn key(&self) -> &str {
+        &self.url
     }
 }
 
@@ -1322,5 +1342,33 @@ mod tests {
         // 魔数兜底：Content-Type 写错也能解。
         let cover = decode_cover(&bytes, "application/octet-stream").unwrap();
         assert_eq!((cover.width, cover.height), (640, 400));
+    }
+
+    // ---- 播放器直接给字节（GSMTC 缩略图）----
+
+    #[test]
+    fn bytes_feed_skips_the_network() {
+        let source = image::RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let mut loader = ArtworkLoader::new();
+        loader.sync_bytes("从南到北|刘淼|再见", Arc::from(bytes));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            loader.poll();
+            if matches!(loader.state(), ArtworkState::Ready(_)) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "封面解码超时");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // 同一个键再喂一次：命中缓存，不再开线程。
+        loader.sync_bytes("从南到北|刘淼|再见", Arc::from(vec![0u8; 4]));
+        assert!(matches!(loader.state(), ArtworkState::Ready(_)));
     }
 }

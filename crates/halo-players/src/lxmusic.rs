@@ -204,7 +204,7 @@ impl LxMusicPlayer {
             title: string_of("name"),
             artist: string_of("singer"),
             album: string_of("albumName"),
-            artwork_url: string_of("picUrl"),
+            artwork_url: string_of("picUrl"),            artwork: None,
         };
         let playing = matches!(data.get("status"), Some(Value::Bool(true)))
             || matches!(data.get("status").and_then(|value| value.as_str()), Some("playing"));

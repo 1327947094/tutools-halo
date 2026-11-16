@@ -10,6 +10,8 @@
 
 pub use halo_core::playback::PlaybackStatus;
 
+use std::sync::Arc;
+
 use halo_core::playback::track_key;
 
 /// 曲目信息。
@@ -19,6 +21,9 @@ pub struct TrackInfo {
     pub artist: String,
     pub album: String,
     pub artwork_url: String,
+    /// 播放器直接给的封面字节（GSMTC 缩略图）。有值时优先于 `artwork_url`，
+    /// 解码与缩放交给上层（`halo-app::artwork`）。
+    pub artwork: Option<Arc<[u8]>>,
 }
 
 impl TrackInfo {

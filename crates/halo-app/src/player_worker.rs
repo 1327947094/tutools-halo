@@ -359,8 +359,14 @@ impl PlayerWorker {
 
     fn tick(&mut self) -> PlayerView {
         let snapshot = self.adapter.poll();
-        // 封面只在这里收发结果：sync 仅在 URL 变化时开线程，poll 用 try_recv。
-        self.artwork.sync(&snapshot.track.artwork_url);
+        // 封面只在这里收发结果：sync 仅在键变化时开线程，poll 用 try_recv。
+        // GSMTC 会给封面字节；其它播放器只给 URL。
+        match &snapshot.track.artwork {
+            Some(bytes) => self
+                .artwork
+                .sync_bytes(&snapshot.track.key(), Arc::clone(bytes)),
+            None => self.artwork.sync(&snapshot.track.artwork_url),
+        }
         self.artwork.poll();
         let input = to_input(&snapshot);
         let output = self.pipeline.update(&input);
@@ -426,7 +432,8 @@ impl PlayerWorker {
             title: snapshot.track.title.clone(),
             artist: snapshot.track.artist.clone(),
             album: snapshot.track.album.clone(),
-            artwork_url: snapshot.track.artwork_url.clone(),
+            // 纹理键用加载器当前的键：播放器直接给字节时没有 URL，但封面仍然要画。
+            artwork_url: self.artwork.key().to_string(),
             artwork: self.artwork.state().clone(),
             position_ms: output.timeline.position_ms,
             duration_ms: output.timeline.duration_ms,

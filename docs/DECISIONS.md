@@ -48,3 +48,4 @@
 | 2026-11-16 00:45 | 真机探针命令保留在 main.rs：--lyric-long-line-self-test（12 步交互）、--lyric-probe-step <n>（单步；11 = 分页演示） | 固件行为只能靠硬件确认；探针走 SendProbeText + send_raw_custom_text 绕开分页与截断，生产路径不受影响 | F30；main.rs |
 | 2026-11-16 19:35 | 分页翻到最后一页就停住，不循环 | 用户要求「不用循环，就固定在最后一页」（m00960）：尾奏里反复回卷比停在最后一页更像卡住 | F30；LyricPager::next_page |
 | 2026-11-16 19:45 | 取消 QRC 首部元数据过滤：歌名/制作名单/版权声明原样进歌词（推翻 2026-11-15 16:05 的「只输出正文」） | 用户要「与原版完全一致」（m01066）：原版 `qrc_text_to_lrc` 不做任何过滤，所以有些歌我们这边看不到开头的歌名/词/曲；代价是设备上也会逐行显示这些行 | F25 修订；qqmusic::qrc_to_lrc |
+| 2026-11-16 21:05 | 封面优先取 GSMTC 缩略图字节（`TrackInfo.artwork`），URL 仅作后备 | QQ 音乐（UIA）与 GSMTC 都不给封面 URL，原版 `players__media_artwork.py` 就是读媒体会话缩略图；真机实测 QQMusic.exe 会话有 33 000 字节缩略图 | F07 修订；gsmtc::read_thumbnail + ArtworkLoader::sync_bytes |

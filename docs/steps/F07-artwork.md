@@ -161,3 +161,35 @@ fragment（`#...`）在解析时丢掉，查询串保留。
 ## 12. 耗时
 
 约 40 分钟（2026-11-15 05:38–06:05 CST）：勘察与依赖 API 核对 ~12 min（windows 0.58 / egui 0.29 的签名逐个从 vendored 源码核对）、实现 ~15 min、编译与修 1 条方向断言 ~8 min、文档 ~5 min。
+
+## 13. 修订：封面改从 GSMTC 缩略图取（2026-11-16）
+
+§10 第 1 条说的「QQ 音乐（UIA）与 GSMTC 都不提供封面 URL」只对 URL 成立 —— **GSMTC 提供缩略图字节**。
+原版 `players__media_artwork.py` 就是从 Windows 媒体会话读缩略图（`_read_thumbnail_bytes`，上限 2 MiB、2 s 超时、后台线程），
+Rust 移植时把 `artwork_url` 填成空串就结束了，于是 QQ 播放时永远没有封面。
+
+改动：
+
+| 位置 | 内容 |
+| --- | --- |
+| `crates/halo-players/src/base.rs` | `TrackInfo.artwork: Option<Arc<[u8]>>`：播放器直接给的封面字节，优先于 `artwork_url` |
+| `crates/halo-players/src/gsmtc.rs` | `read_thumbnail`：`IMediaProperties.Thumbnail()` → `OpenReadAsync` → `DataReader`，先看 `Size()`，0 或 >2 MiB 放弃；`ArtworkSlot` 以曲目键缓存，**每首歌只读一次**（读失败也记下来，不每拍重试） |
+| `crates/halo-players/src/qqmusic.rs` | UIA 只给文字，换歌时向 GSMTC 的 QQ 会话补一次缩略图；`same_track` 把标题/歌手按集合比较（窗口标题与媒体会话可能颠倒），防止把上一首的封面贴到新歌 |
+| `crates/halo-app/src/artwork.rs` | `ArtworkLoader::sync_bytes(key, bytes)` 与 `sync(url)` 共用同一套线程/缓存/generation，只是把 `fetch_cover` 换成 `decode_cover(bytes, "")`（走魔数识别） |
+| `crates/halo-app/src/player_worker.rs` | 有字节走 `sync_bytes(track.key())`，否则仍走 `sync(artwork_url)` |
+
+真机取证（`cargo test -p halo-players --offline real_machine_lists_media_sessions -- --ignored --nocapture`）：
+
+```
+gsmtc #0 aumid="QQMusic.exe" raw_status=5 status=Paused pos=90836ms dur=160100ms title="从南到北" artist="刘淼" album="再见" art=33000B
+gsmtc #1 aumid="MSEdge" raw_status=5 ... art=14158B
+```
+
+QQ 会话确实带 33 000 字节缩略图；`qqmusic::tests::real_machine_reads_current_track` 的每轮输出也带 `art=33000B`。
+
+已知代价与边界：
+
+1. 缩略图读在播放线程上同步做（每首歌一次）；原版放在守护线程 + 2 s 超时，这里没做。真机读数在毫秒级，先接受这个取舍。
+2. 只认 `jpeg/png`（§11 第 1 条），缩略图若是 WebP 仍会失败。
+3. `same_track` 比对不上时不贴封面，下一拍再试；一直对不上就一直没封面（不会贴错）。
+4. 封面缓存键从 URL 换成 `track.key()`（`标题|歌手|专辑`），同一首歌重播命中缓存、不重读缩略图。

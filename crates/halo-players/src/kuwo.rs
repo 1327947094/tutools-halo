@@ -225,7 +225,7 @@ impl KuwoPlayer {
                 title: section.title.clone(),
                 artist: section.artist.clone(),
                 album: section.album.clone(),
-                artwork_url: String::new(),
+                artwork_url: String::new(),                artwork: None,
             },
             position_ms: section.position_ms,
             duration_ms: section.duration_ms,

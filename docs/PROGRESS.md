@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-16 19:45（F30 分页改为「最后一页停住不循环」；QRC 取消首部元数据过滤；workspace 468 passed / 16 ignored，clippy 绿） |
+> 最近更新：2026-11-16 21:05（F07 修订：封面改从 GSMTC 缩略图取，QQ 播放时有图；workspace 469 passed / 16 ignored，clippy 绿） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -17,7 +17,7 @@
 | P1 | F04 | 字体注册与选择 | done | e7e5e0c | 自写 name 表解析 + HKLM 族查找 + FR_PRIVATE；halo-display 已写；缩放不应用 |
 | P1 | F05 | 日志贯通 | done | e7e5e0c | facade→RollingFile 2MB×3+LogRing；--self-test 五行贯通 |
 | P1 | F06 | 设置页补全 | done | 849180c | 启动/外观/诊断组补全；6 单测；卸载入口按安装器存在性显示 |
-| P2 | F07 | 封面管线 | done | cdc083b | WinHTTP+EXIF+16项/12MB LRU；真机出图未验证（无封面 URL 源） |
+| P2 | F07 | 封面管线 | done | cdc083b | WinHTTP+EXIF+16项/12MB LRU；11-16 修订：GSMTC 缩略图直读，QQ 播放有封面 |
 | P2 | F08 | 手选 LRC/目录 | done | 60ff41e | GetOpenFileNameW 原生对话框 + manual 优先级最高；父目录去重入 settings；9 单测 |
 | P2 | F09 | GB18030 | done | 88d9405 | CP54936 解码；UTF-8 优先保留原版歧义（「女鞋」字节合法 UTF-8），9 单测 |
 | P3 | F10 | 场景索引 | done | 88d9405 | 189 场景/41312/官方 603；13 单测；资产在 crates/halo-app/assets/ |

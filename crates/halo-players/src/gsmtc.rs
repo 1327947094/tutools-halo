@@ -49,6 +49,7 @@ pub fn select_first_session_index(aumids: &[String], wants: &[String]) -> Option
 #[cfg(windows)]
 mod imp {
     use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+    use std::sync::Arc;
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
@@ -61,8 +62,13 @@ mod imp {
     use windows::Foundation::TimeSpan;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
+        GlobalSystemMediaTransportControlsSessionMediaProperties,
     };
+    use windows::Storage::Streams::DataReader;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    /// 缩略图上限（原版 `MAX_MEDIA_ARTWORK_BYTES`）：超过就当没有，绝不为封面拉大块内存。
+    const MAX_MEDIA_ARTWORK_BYTES: u64 = 2 * 1024 * 1024;
 
     /// 媒体信息（标题/歌手/时长）的采样间隔。播放状态另算，因此这里可以粗一些。
     pub const POLL_INTERVAL_SECONDS: f64 = 0.3;
@@ -269,6 +275,53 @@ mod imp {
         clock: ClockFn,
         /// `None` = 读当前会话；`Some` = 只认这些 AUMID（按顺序）。
         filter: Option<Vec<String>>,
+        /// 当前曲目的缩略图（每首歌只读一次）。
+        artwork: ArtworkSlot,
+    }
+
+    /// 一首歌读一次缩略图：键变了才重读，读失败也记下来，避免每拍重试。
+    #[derive(Default)]
+    struct ArtworkSlot {
+        key: String,
+        bytes: Option<Arc<[u8]>>,
+        tried: bool,
+    }
+
+    impl ArtworkSlot {
+        fn get(&mut self, key: &str, properties: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Arc<[u8]>> {
+            if self.key != key {
+                self.key = key.to_string();
+                self.bytes = None;
+                self.tried = false;
+            }
+            if !self.tried {
+                self.tried = true;
+                self.bytes = read_thumbnail(properties);
+                match &self.bytes {
+                    Some(bytes) => log::debug!("gsmtc 缩略图 {} 字节", bytes.len()),
+                    None => log::debug!("gsmtc 当前曲目没有可用缩略图"),
+                }
+            }
+            self.bytes.clone()
+        }
+    }
+
+    /// 读 Windows 媒体会话的缩略图（有界：先看 Size，超过 2 MiB 直接放弃）。
+    fn read_thumbnail(properties: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Arc<[u8]>> {
+        let reference = properties.Thumbnail().ok()?;
+        let stream = reference.OpenReadAsync().ok()?.get().ok()?;
+        let size = stream.Size().ok()?;
+        if size == 0 || size > MAX_MEDIA_ARTWORK_BYTES {
+            return None;
+        }
+        let reader = DataReader::CreateDataReader(&stream).ok()?;
+        let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
+        if u64::from(loaded) < size {
+            return None;
+        }
+        let mut buffer = vec![0u8; size as usize];
+        reader.ReadBytes(&mut buffer).ok()?;
+        Some(buffer.into())
     }
 
     impl MediaState {
@@ -280,6 +333,7 @@ mod imp {
                 error: None,
                 clock,
                 filter,
+                artwork: ArtworkSlot::default(),
             }
         }
 
@@ -356,7 +410,7 @@ mod imp {
             let Some(session) = session else {
                 return PlayerSnapshot::default();
             };
-            match snapshot_from(&session) {
+            match snapshot_from(self, &session) {
                 Ok(snapshot) => snapshot,
                 Err(message) => {
                     self.mark_stale();
@@ -412,6 +466,7 @@ mod imp {
 
     /// 读一次会话 → 纯数据快照。
     fn snapshot_from(
+        state: &mut MediaState,
         session: &GlobalSystemMediaTransportControlsSession,
     ) -> Result<PlayerSnapshot, String> {
         let properties = session
@@ -462,18 +517,24 @@ mod imp {
             Err(_) => (PlaybackStatus::Stopped, 1.0),
         };
 
+        let mut track = TrackInfo {
+            title,
+            artist,
+            album,
+            artwork_url: String::new(),
+            artwork: None,
+        };
+        // 缩略图每首歌读一次：键不变就用缓存，键变了（换歌）才重新打开流。
+        let key = track.key();
+        track.artwork = state.artwork.get(&key, &properties);
+
         Ok(PlayerSnapshot {
-            status: if title.is_empty() {
+            status: if track.title.is_empty() {
                 PlaybackStatus::Unavailable
             } else {
                 status
             },
-            track: TrackInfo {
-                title,
-                artist,
-                album,
-                artwork_url: String::new(),
-            },
+            track,
             position_ms,
             duration_ms,
             rate,
@@ -559,16 +620,23 @@ mod imp {
                     .and_then(|info| info.PlaybackStatus().ok())
                     .map(|status| status.0)
                     .unwrap_or(-1);
-                match snapshot_from(&session) {
+                let mut state = MediaState::new(None);
+                match snapshot_from(&mut state, &session) {
                     Ok(snapshot) => println!(
                         "gsmtc #{index} aumid={aumid:?} raw_status={raw_status} \
-                         status={:?} pos={}ms dur={}ms title={:?} artist={:?} album={:?}",
+                         status={:?} pos={}ms dur={}ms title={:?} artist={:?} album={:?} art={}B",
                         snapshot.status,
                         snapshot.position_ms,
                         snapshot.duration_ms,
                         snapshot.track.title,
                         snapshot.track.artist,
-                        snapshot.track.album
+                        snapshot.track.album,
+                        snapshot
+                            .track
+                            .artwork
+                            .as_ref()
+                            .map(|bytes| bytes.len())
+                            .unwrap_or(0)
                     ),
                     Err(message) => {
                         println!("gsmtc #{index} aumid={aumid:?} raw_status={raw_status} error={message:?}");

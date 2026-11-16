@@ -101,7 +101,7 @@ impl PlayerAdapter for DemoPlayer {
                 title: self.title.clone(),
                 artist: self.artist.clone(),
                 album: "内置演示".to_string(),
-                artwork_url: String::new(),
+                artwork_url: String::new(),                artwork: None,
             },
             position_ms: self.position_ms(),
             duration_ms: self.duration_ms,

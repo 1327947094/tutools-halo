@@ -735,6 +735,22 @@ pub fn explicit_status(buttons: &[String]) -> Option<PlaybackStatus> {
     }
 }
 
+/// UIA（窗口标题）与 GSMTC（媒体会话）对同一首歌的写法可能颠倒，
+/// 标题/歌手按集合比较，避免把上一首的封面贴到新歌上。
+fn same_track(a: &TrackInfo, b: &TrackInfo) -> bool {
+    let norm = support::normalize_identity;
+    let (a_title, a_artist) = (norm(&a.title), norm(&a.artist));
+    let (b_title, b_artist) = (norm(&b.title), norm(&b.artist));
+    if a_title.is_empty() || b_title.is_empty() {
+        return false;
+    }
+    (a_title == b_title || a_title == b_artist)
+        && (a_artist.is_empty()
+            || b_artist.is_empty()
+            || a_artist == b_artist
+            || a_artist == b_title)
+}
+
 /// 主窗口打分（原版 _choose_window）。
 fn window_score(title: &str) -> i32 {
     let trimmed = title.trim();
@@ -781,6 +797,8 @@ pub struct QqMusicPlayer {
     local_lrc: String,
     /// 本地歌词对应的曲目键；`None` 表示还没查过缓存。
     lyrics_track_key: Option<String>,
+    /// 已经向 GSMTC 要过封面的曲目键；UIA 读不到封面，只在换歌时补一次。
+    artwork_track_key: String,
     qrc_cache: QrcCache,
     last: PlayerSnapshot,
     closed: bool,
@@ -807,6 +825,7 @@ impl QqMusicPlayer {
             tracker: StatusTracker::new(QUIET_SECONDS),
             local_lrc: String::new(),
             lyrics_track_key: None,
+            artwork_track_key: String::new(),
             qrc_cache,
             last: PlayerSnapshot::unavailable("qqmusic", "QQ 音乐尚未连接"),
             closed: false,
@@ -894,6 +913,7 @@ impl QqMusicPlayer {
             tracker: StatusTracker::new(QUIET_SECONDS),
             local_lrc: String::new(),
             lyrics_track_key: None,
+            artwork_track_key: String::new(),
             qrc_cache,
             last: PlayerSnapshot::unavailable("qqmusic", "测试"),
             closed: false,
@@ -974,6 +994,19 @@ impl QqMusicPlayer {
         if track.is_empty() {
             let media = self.media().poll();
             track = media.track;
+        }
+        // UIA 只给文字：封面向 GSMTC 的 QQ 会话要一次缩略图（每首歌只问一次）。
+        if track.artwork.is_none() && !track.is_empty() {
+            let key = track.key();
+            if key != self.artwork_track_key {
+                let media = self.media().poll();
+                if same_track(&track, &media.track) {
+                    if let Some(bytes) = media.track.artwork {
+                        track.artwork = Some(bytes);
+                        self.artwork_track_key = key;
+                    }
+                }
+            }
         }
         let explicit = explicit_status(&observation.buttons);
         let (mut position_ms, mut duration_ms) = (self.last.position_ms, self.last.duration_ms);
@@ -1248,13 +1281,19 @@ mod tests {
             }
             println!(
                 "qqmusic round {round}: source={source} status={:?} title={:?} artist={:?} \
-                 album={:?} position={}ms duration={}ms error={:?}",
+                 album={:?} position={}ms duration={}ms art={}B error={:?}",
                 snapshot.status,
                 snapshot.track.title,
                 snapshot.track.artist,
                 snapshot.track.album,
                 snapshot.position_ms,
                 snapshot.duration_ms,
+                snapshot
+                    .track
+                    .artwork
+                    .as_ref()
+                    .map(|bytes| bytes.len())
+                    .unwrap_or(0),
                 snapshot.error
             );
             if std::time::Instant::now() >= deadline {

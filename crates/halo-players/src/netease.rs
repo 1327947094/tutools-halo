@@ -275,7 +275,7 @@ pub mod playing_list {
                     title,
                     artist,
                     album: album_name,
-                    artwork_url: artwork,
+                    artwork_url: artwork,                    artwork: None,
                 },
                 duration_ms: duration.max(0),
             });
