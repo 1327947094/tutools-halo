@@ -92,6 +92,8 @@ pub struct CliOptions {
     pub lyric_long_line_self_test: bool,
     /// 长句探针的单步版：`0` = 还原，`1..5` = 发其中一步就退出（文字留在屏上）。
     pub lyric_probe_step: Option<usize>,
+    /// `--lyric-probe-text <文本>`：走生产路径发任意一段文字（诊断单行用）。
+    pub lyric_probe_text: Option<String>,
     /// 无窗口自检：托盘图标 NIM_ADD → 300 ms → NIM_DELETE，不常驻。
     pub tray_self_test: bool,
     /// 无窗口自检：HKCU Run 写入 → 读回 → 清理，退出码 0/3（3=环境拒绝写注册表）。
@@ -131,6 +133,13 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 );
                 index += 1;
             }
+            "--lyric-probe-text" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--lyric-probe-text 需要一段文本".to_string())?;
+                options.lyric_probe_text = Some(value.clone());
+                index += 1;
+            }
             "--tray-self-test" => options.tray_self_test = true,
             "--startup-self-test" => options.startup_self_test = true,
             "--version" | "-V" => options.version = true,
@@ -162,7 +171,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
 [--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--self-test-readonly] \
 [--player-self-test] [--lyric-self-test] [--lyric-long-line-self-test] \
-[--lyric-probe-step <n>] [--tray-self-test] [--startup-self-test] [--version]"
+[--lyric-probe-step <n>] [--lyric-probe-text <文本>] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -243,6 +252,10 @@ fn main() {
 
     if let Some(step) = options.lyric_probe_step {
         std::process::exit(run_probe_step(step));
+    }
+
+    if let Some(text) = options.lyric_probe_text.clone() {
+        std::process::exit(run_probe_text(&text));
     }
 
     // F01：只有 GUI 模式才占单实例互斥量；--self-test / --diagnose 等无窗口
@@ -1158,6 +1171,70 @@ fn run_probe_step(step: usize) -> i32 {
             .unwrap_or_else(|| "5 s 内没等到下发结果".to_string());
         println!("[失败] {label}：{error}");
         1
+    }
+}
+
+/// `--lyric-probe-text <文本>`：把一段任意文字走**生产路径**发下去，用于诊断单行。
+///
+/// 与 `--lyric-probe-step` 的区别：那条走 `SendProbeText`（不截断），这条走
+/// `SendCustomText`（分页 + 16 字封顶），发出去的字节就是歌词真正会发的字节。
+fn run_probe_text(text: &str) -> i32 {
+    use halo_core::protocol::constants::{TextColor, TextLayout};
+    use halo_core::protocol::text::custom_text_bytes;
+
+    let columns: usize = text
+        .chars()
+        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+        .sum();
+    let bytes = match custom_text_bytes(text, 16) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            println!("[失败] 计算字节失败：{err}");
+            return 1;
+        }
+    };
+    let sent = String::from_utf8_lossy(&bytes);
+    println!(
+        "[统计] {} 字 / {} 列 / UTF-8 {} 字节 → 实际下发 {} 字节：{sent}",
+        text.chars().count(),
+        columns,
+        text.len(),
+        bytes.len()
+    );
+
+    let mut device = device_worker::DeviceClient::spawn();
+    device.set_sync_enabled(false);
+    device.send(device_worker::DeviceCommand::Scan);
+    if !wait_for(&mut device, 5.0, |s| !s.devices.is_empty()) {
+        println!("[跳过] 5 s 内没扫到候选（无设备机器上属正常）");
+        return 0;
+    }
+    let selection_id = device.snapshot().devices[0].selection_id.clone();
+    device.send(device_worker::DeviceCommand::Connect(selection_id));
+    if !wait_for(&mut device, 15.0, |s| s.connected) {
+        println!(
+            "[失败] 连接超时：{:?}",
+            device.snapshot().last_error.clone().unwrap_or_default()
+        );
+        return 1;
+    }
+
+    device.send(device_worker::DeviceCommand::SendCustomText {
+        text: text.to_string(),
+        layout: TextLayout::Center,
+        color: TextColor::White,
+    });
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let error = device.snapshot().last_error.clone();
+    match error {
+        Some(error) => {
+            println!("[失败] {error}");
+            1
+        }
+        None => {
+            println!("[已发送] 生产路径（Center）");
+            0
+        }
     }
 }
 
