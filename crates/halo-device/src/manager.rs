@@ -626,16 +626,14 @@ impl DeviceManager {
 
         let outcome = (|| -> HaloResult<()> {
             if color_changed {
-                // 只换颜色时文字内容没变，设备很可能按「文本没变」跳过重绘，
-                // 于是效果帧里的 rgb 根本不生效。先发一个空文本包把文字层清掉，
-                // 让后面的文字包变成一次真正的重绘。
+                // 只换颜色时文字内容没变，设备按「文本没变」跳过重绘，效果帧里的
+                // rgb 白发了。先发空文本包把文字层清掉，后面的文字包才算一次真正的
+                // 重绘；颜色帧仍然放在文字包之后（原版顺序：文本 → 效果 → 对齐/方向）。
                 let blank = build_custom_text_reports_from_bytes(
                     &[],
                     A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
                 )?;
                 self.write_frames(&[blank[0].as_slice()])?;
-                std::thread::sleep(TEXT_PACKET_GAP);
-                self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
                 std::thread::sleep(TEXT_PACKET_GAP);
             }
             // 文字包之间留一拍：原版 `_write_custom_text_reports_locked` 每包都等
@@ -646,10 +644,8 @@ impl DeviceManager {
                     std::thread::sleep(TEXT_PACKET_GAP);
                 }
             }
-            if !color_changed {
-                // 再发效果帧与静态/滚动帧；最后统一排空回显。
-                self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
-            }
+            // 再发效果帧与静态/滚动帧（颜色在这两帧里）；最后统一排空回显。
+            self.write_frames(&[effect.as_slice(), mode.as_slice()])?;
             Ok(())
         })();
 
@@ -774,6 +770,11 @@ impl DeviceManager {
             }
             None => true,
         };
+        let color_changed = self
+            .contexts
+            .active()
+            .map(|context| context.lyric_lane_color != Some(color))
+            .unwrap_or(false);
 
         let outcome = (|| -> HaloResult<()> {
             // 原版 `_send_lyric_lane_with_layout_locked` 在切 lane 之前先
@@ -798,6 +799,13 @@ impl DeviceManager {
             let reports = build_lyric_text_reports(text, false)?;
             let frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
             self.write_frames(&frames)?;
+            if color_changed {
+                // 只换颜色时文本没变，设备不会重绘；补发一次动画选择帧（颜色在
+                // 这一帧里），让 lane 用新颜色重画一遍。
+                let layout_report = build_layout_report(layout, color, 0)?;
+                std::thread::sleep(LYRIC_MODE_SETTLE);
+                self.write_frames(&[layout_report.as_slice()])?;
+            }
             Ok(())
         })();
 
