@@ -5,10 +5,10 @@
 //! 字符上限本来就是设备侧的规则：静态布局 16 字、滚动布局 32 字（计划 §2.5）；
 //! 这里在前端就拦住超限，避免发出会被设备拒绝的帧。
 //!
-//! 场景网格（F11/F13）只读本地目录里的索引与资源文件：索引里的 preview_url /
-//! resource_url 是联网地址，这里一律不碰；选中结果只留在本页 egui memory。
-//! 网格在卡内滚动、下发条固定在卡底（F12：行内二次确认之后才走 `controller.apply_scene`，
-//! 守卫（连接 / 型号 / 保留号 / 文件长度）都在 controller 里，本页只负责画原因）。
+//! 场景网格（F11/F13/F32）只读本地目录与 TempoHub 缓存里的资源文件：索引里的
+//! preview_url / resource_url 是联网地址，这里一律不碰；没有本地资源文件的场景不显示。
+//! 「下发到设备」在卡顶说明行（F32）：选中且可下发时才亮，行内二次确认之后才走
+//! `controller.apply_scene`，守卫（连接 / 型号 / 保留号 / 文件长度）都在 controller 里，本页只负责画原因。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     text_card(ui, controller, connected);
 
     ui.add_space(theme::PAGE_SPACING);
-    // 场景卡吃掉剩余高度：网格在卡内滚动，下发条固定在卡底，不跟着 189 个场景跑到页面最下面。
+    // 场景卡吃掉剩余高度：网格在卡内滚动，不跟着 189 个场景跑到页面最下面。
     let height = (ui.available_height() - 2.0).max(420.0);
     scene_card(ui, controller, height);
 }
@@ -176,6 +176,10 @@ const SCENE_DIR_EDIT_ID: &str = "halo-scene-directory-editing";
 const IMPORT_BUTTON_WIDTH: f32 = 176.0;
 /// 「清除预览缓存」按钮宽度。
 const CLEAR_BUTTON_WIDTH: f32 = 112.0;
+/// 「下发到设备」按钮宽度（F32：从卡底搬到卡顶，和上面两颗同一行）。
+const SEND_SCENE_BUTTON_WIDTH: f32 = 112.0;
+/// 确认态的「取消」按钮宽度。
+const CANCEL_BUTTON_WIDTH: f32 = 60.0;
 
 /// 场景卡最小宽度：两列时每格至少这么宽，再窄就退成一列。
 const SCENE_CELL_MIN_WIDTH: f32 = 320.0;
@@ -301,11 +305,40 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                 .to_string(),
         };
 
+        // 下发按钮从卡底搬到这一行（用户要求）：选中且可下发时才亮，二次确认也在这颗按钮上。
+        let selection: String = ui
+            .data(|data| data.get_temp(egui::Id::new(SCENE_SELECTION_ID)))
+            .unwrap_or_default();
+        let library = previous.as_ref().and_then(|scan| scan.library.as_ref());
+        let selected_entry: Option<SceneEntry> = library
+            .and_then(|library| library.index().by_file_name(&selection).cloned());
+        let has_file = match (library, selected_entry.as_ref()) {
+            (Some(library), Some(entry)) => library.has_file(&entry.file_name),
+            _ => false,
+        };
+        let eligible = controller.scene_apply_eligibility(
+            has_file,
+            selected_entry.as_ref().map(|entry| entry.scene),
+        );
+        let confirm_id = egui::Id::new(SCENE_APPLY_CONFIRM_ID);
+        let mut confirming: String = ui
+            .data(|data| data.get_temp(confirm_id))
+            .unwrap_or_default();
+        if !selection.is_empty() && confirming != selection {
+            confirming.clear();
+        }
+        let confirming_this = !selection.is_empty() && confirming == selection;
+
         let mut import = false;
         let mut clear = false;
         let mut edit_dir = false;
+        let mut confirm_click = false;
+        let mut cancel_click = false;
         let gap = ui.spacing().item_spacing.x;
-        let buttons = IMPORT_BUTTON_WIDTH + CLEAR_BUTTON_WIDTH + gap * 2.0;
+        let mut buttons = IMPORT_BUTTON_WIDTH + CLEAR_BUTTON_WIDTH + SEND_SCENE_BUTTON_WIDTH + gap * 3.0;
+        if confirming_this {
+            buttons += CANCEL_BUTTON_WIDTH + gap;
+        }
         ui.horizontal(|ui| {
             let text_width = (ui.available_width() - buttons).max(180.0);
             ui.allocate_ui_with_layout(
@@ -338,8 +371,46 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                 clear = widgets::button_sized(ui, "清除预览缓存", CLEAR_BUTTON_WIDTH);
                 import =
                     widgets::primary_button_sized(ui, "读取本机 TempoHub 预览", IMPORT_BUTTON_WIDTH);
+                if confirming_this {
+                    cancel_click = widgets::button_sized(ui, "取消", CANCEL_BUTTON_WIDTH);
+                    confirm_click = widgets::danger_button(ui, "确认写入");
+                } else if eligible.is_ok() {
+                    if widgets::primary_button_sized(ui, "下发到设备", SEND_SCENE_BUTTON_WIDTH) {
+                        confirming = selection.clone();
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    let reason = eligible.err().unwrap_or_default();
+                    ui.add_enabled_ui(false, |ui| {
+                        widgets::primary_button_sized(ui, "下发到设备", SEND_SCENE_BUTTON_WIDTH);
+                    })
+                    .response
+                    .on_disabled_hover_text(reason);
+                }
             });
         });
+
+        if cancel_click {
+            confirming.clear();
+            ui.ctx().request_repaint();
+        }
+        if confirm_click {
+            if let (Some(entry), Some(library)) = (selected_entry.as_ref(), library) {
+                let path = library.file_path(&entry.file_name);
+                match controller.apply_scene(entry.category, entry.scene, &path) {
+                    Ok(()) => controller.set_status(format!(
+                        "已下发场景 {:02}/{:02}：{}",
+                        entry.category,
+                        entry.scene,
+                        scene_display_name(&entry.file_name)
+                    )),
+                    Err(message) => controller.set_status(message),
+                }
+            }
+            confirming.clear();
+            ui.ctx().request_repaint();
+        }
+        ui.data_mut(|data| data.insert_temp(confirm_id, confirming));
 
         let buffer_id = egui::Id::new(SCENE_DIR_BUFFER_ID);
         let (mut buffer, base) = ui
@@ -437,7 +508,7 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
 
         ui.add_space(theme::space::L);
         match (&scan.library, &scan.error) {
-            (Some(library), _) => scene_library_body(ui, library, controller),
+            (Some(library), _) => scene_library_body(ui, library),
             (None, error) => {
                 // 没读到数据时列表就是空的：只在顶部保留一行原因，不再画居中的空态大段文字。
                 if let Some(error) = error {
@@ -451,8 +522,8 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
     }
 }
 
-/// 索引读成功后的正文：统计、缺失提示、筛选、网格、下发条。
-fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mut HaloController) {
+/// 索引读成功后的正文：统计、缺失提示、筛选、网格。
+fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
     let index = library.index();
     let category_id = egui::Id::new(SCENE_CATEGORY_ID);
     let mut category: Option<u8> = ui.data(|data| data.get_temp(category_id)).unwrap_or(None);
@@ -494,6 +565,7 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
     });
     ui.data_mut(|data| data.insert_temp(category_id, category));
 
+    // 只列有本地资源文件的场景：没有文件的发不出去，留在网格里只会点出一个错误。
     let visible: Vec<(usize, &SceneEntry)> = index
         .scenes()
         .iter()
@@ -502,15 +574,16 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
             Some(value) => entry.category == value,
             None => true,
         })
+        .filter(|(_, entry)| library.has_file(&entry.file_name))
         .collect();
 
     ui.add_space(theme::space::M);
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(format!(
-                "显示 {} / {} 个场景",
+                "显示 {} / {} 个可下发场景",
                 visible.len(),
-                library.scene_count()
+                library.present_count()
             ))
             .size(11.5)
             .color(colors::MUTED),
@@ -533,8 +606,8 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
         ctx: ui.ctx().clone(),
         budget: SCENE_PREVIEW_PER_FRAME,
     };
-    // 网格在卡内滚动：189 个场景不把下发条推到页面最下面；高度 = 卡内剩余 - 下发条（含分隔线与原因行）。
-    let grid_height = (ui.available_height() - 104.0).max(100.0);
+    // 网格在卡内滚动：189 个场景不把卡片撑高，高度吃到卡底（下发按钮在卡顶，不再留位置）。
+    let grid_height = (ui.available_height() - 8.0).max(100.0);
     egui::ScrollArea::vertical()
         .id_salt("halo-scene-grid")
         .auto_shrink([false, false])
@@ -542,131 +615,21 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if visible.is_empty() {
-                widgets::empty_state(ui, "这个分类下没有场景", "把分类切回「全部」看看");
+                widgets::empty_state(
+                    ui,
+                    "没有可下发的场景",
+                    "在 TempoHub 里下载场景后，点「读取本机 TempoHub 预览」再试",
+                );
             } else {
                 draw_scene_grid(ui, library, &visible, &mut selection, &mut loader);
             }
         });
 
-    // 选中的文件在新索引里没了就清掉，免得底部提示与实际不符。
+    // 选中的文件在新索引里没了就清掉，免得下发时找不到文件。
     if !selection.is_empty() && index.by_file_name(&selection).is_none() {
         selection.clear();
     }
     ui.data_mut(|data| data.insert_temp(selection_id, selection.clone()));
-
-    let selected_entry = index
-        .scenes()
-        .iter()
-        .find(|entry| entry.file_name == selection);
-    scene_apply_bar(ui, controller, library, selected_entry);
-}
-
-/// 底部下发条：分类 / 场景 / 文件状态 + 「下发到设备」+ 行内二次确认。
-///
-/// 能不能下发由 `controller.scene_apply_eligibility` 说了算（纯函数 + 设备快照）；
-/// 这里只把 Err 画成一行 muted 原因。二次确认是防误触的唯一闸门：确认之后才调
-/// `controller.apply_scene`，成功/失败都落到状态栏，然后收起确认态。
-fn scene_apply_bar(
-    ui: &mut egui::Ui,
-    controller: &mut HaloController,
-    library: &SceneLibrary,
-    entry: Option<&SceneEntry>,
-) {
-    ui.add_space(theme::space::S);
-    widgets::separator(ui);
-
-    // 按钮状态先算：不可下发时保持禁用（不是隐藏），原因写在下面一行。
-    let has_file = entry.is_some_and(|entry| library.has_file(&entry.file_name));
-    let scene = entry.map(|entry| entry.scene);
-    let blocked = controller.scene_apply_eligibility(has_file, scene);
-
-    let confirm_id = egui::Id::new(SCENE_APPLY_CONFIRM_ID);
-    let mut confirming = ui
-        .data(|data| data.get_temp::<String>(confirm_id))
-        .unwrap_or_default();
-
-    ui.horizontal(|ui| {
-        match entry {
-            Some(entry) => {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "分类 {:02} · 场景 {:02}",
-                        entry.category, entry.scene
-                    ))
-                    .font(theme::number(12.5))
-                    .color(colors::TEXT),
-                );
-                ui.label(
-                    egui::RichText::new(scene_display_name(&entry.file_name))
-                        .font(theme::body(12.5))
-                        .color(colors::SOFT),
-                )
-                .on_hover_text(entry.file_name.clone());
-                let (text, color) = if has_file {
-                    ("本地资源已就位", colors::SUCCESS)
-                } else {
-                    ("缺本地文件", colors::DANGER)
-                };
-                ui.label(egui::RichText::new(text).size(11.5).color(color));
-            }
-            None => widgets::muted(ui, "尚未选择场景"),
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if blocked.is_ok() {
-                if widgets::primary_button(ui, "下发到设备") {
-                    confirming = entry
-                        .map(|entry| entry.file_name.clone())
-                        .unwrap_or_default();
-                }
-            } else {
-                ui.add_enabled_ui(false, |ui| {
-                    widgets::primary_button(ui, "下发到设备");
-                });
-            }
-        });
-    });
-
-    if let Some(entry) = entry {
-        if confirming == entry.file_name {
-            ui.add_space(theme::space::S);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("确认把这份场景写入设备！")
-                        .font(theme::body(12.5))
-                        .color(colors::DANGER),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::danger_button(ui, "确认写入") {
-                        let path = library.file_path(&entry.file_name);
-                        match controller.apply_scene(entry.category, entry.scene, &path) {
-                            Ok(()) => controller.set_status(format!(
-                                "已下发场景 {:02}/{:02}：{}",
-                                entry.category,
-                                entry.scene,
-                                scene_display_name(&entry.file_name)
-                            )),
-                            Err(message) => controller.set_status(message),
-                        }
-                        confirming.clear();
-                        // 按钮态是本帧画完才改的，补一次重绘，下一帧就收起确认行。
-                        ui.ctx().request_repaint();
-                    }
-                    if widgets::button(ui, "取消") {
-                        confirming.clear();
-                        ui.ctx().request_repaint();
-                    }
-                });
-            });
-        }
-    }
-
-    if let Err(reason) = &blocked {
-        ui.add_space(theme::space::XS);
-        widgets::muted(ui, &format!("不能下发：{reason}"));
-    }
-
-    // 确认态只活在 egui memory：切页即丢，也不进 settings。
-    ui.data_mut(|data| data.insert_temp(confirm_id, confirming));
 }
 
 /// 网格：两列（够宽时），不够宽退成一列；每张卡是「大预览图 + 下方居中说明」。

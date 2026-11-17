@@ -73,3 +73,16 @@ TempoHub 把下载过的东西存在缓存目录里，两份文件：
 - 资源（`.bin`）同样只从缓存里拿；缓存里没有的场景按钮显示「缺文件」，不能下发 —— 与原版「缺资源时不显示」的
   区别是：我们把「为什么不能点」写在了卡片上。
 - 选目录对话框是 shell32 老式「浏览文件夹」，没有 `QFileDialog` 的新式边栏；功能等价。
+
+## 5. 后续调整（2026-11-17 16:30）
+
+用户看截图后提了三处，都已落地：
+
+- 卡底那条下发条整条删掉（scene_apply_bar 连同 scene_library_body 的 controller 参数一起删除）。
+- 「下发到设备」搬到卡顶说明行，排在「读取本机 TempoHub 预览」左边；二次确认不再是单独一行：
+  点一下按钮变红字「确认写入」，旁边多出「取消」，再点才真正写设备。
+- 网格只列 SceneLibrary::has_file 为真的场景（<dir>/<file_name>、<dir>/<file_name>.bin、
+  导入缓存的 esources/<file_name>.bin 都算有）；计数行改成「显示 N / M 个可下发场景」，
+  空态改成「没有可下发的场景」。
+
+截图：docs/ui/screen-page.png（6 个资源就位时）、docs/ui/screen-page-empty.png（一个资源都没有时）。

@@ -75,3 +75,5 @@
 | 2026-11-17 15:20 | 场景卡预览改从本机 TempoHub 缓存读取（原版语义），索引改用内置 A160 资产 | 用户要求「和原版一样，安装目录由用户手动选择」；原版就是选 TempoHub 安装/缓存目录后读它自己的缓存 | crates/halo-core/src/tempohub.rs、crates/halo-app/src/ui/pages/screen.rs |
 | 2026-11-17 15:20 | TempoHub 缓存只读：导入按索引的 sha256 / resource_sha256 校验，不符不落地 | 缓存里可能是别的版本的图或半截文件；宁可显示缺图也不显示错图，原版同样做摘要匹配 | tempohub::export_one |
 | 2026-11-17 15:20 | 导入结果落在 <数据目录>/scene-preview-cache/v1，不动 TempoHub 自己的目录 | 与原版 _decoded_cache_root() 的位置、「清除预览缓存」只删解码缓存的行为一致 | scene_library::TEMPOHUB_CACHE_DIR |
+
+| 2026-11-17 16:30 | 「下发到设备」从卡底搬到卡顶说明行；卡底下发条删除；网格只列有本地资源文件的场景 | 用户看截图要求：红色区域（底部条）不要、按钮放绿框位置、没有本地文件的场景不显示；没资源的卡片点下去只会报错 | screen.rs scene_card / scene_library_body |
