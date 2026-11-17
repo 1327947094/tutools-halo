@@ -80,3 +80,4 @@
 | 2026-11-17 16:50 | 场景没有本地资源时，点下发按索引的 resource_url 现下载（WinHTTP，8 MiB，sha256 校验），缓存到 scene-preview-cache/v1/resources | 原版 download_scene_resource 就是这么做的；TempoHub 本机只下过 1 个场景，不下载的话网格只能显示 1 张 | crates/halo-app/src/scene_fetch.rs |
 | 2026-11-17 16:50 | 网格只列「有预览或有本地资源」的场景，缺资源的挂「需下载」、无 resource_url 的挂「无资源」 | 用户反馈读到了 102/189 预览却一张都不显示；资源可下载后再拿 has_file 当过滤条件就过头了 | screen.rs scene_library_body / scene_cell |
 | 2026-11-17 17:10 | 索引里没有 resource_url 的场景走设备内置预设（`SelectPreset`），不再判「无资源」禁用 | 用户点「场景 01」（时钟分类）问「原程序读取后就能直接下发」：原版 `_select_scene` 对 `file_url`/`local_path` 都为空的情况调 `set_preset(category, resource_id)`，本来就不下发文件 | screen.rs `preset_for` |
+| 2026-11-17 21:55 | 加无窗口诊断命令 `--import-previews <目录>`：走界面同一套 tempohub 导入，不弹目录框 | 截图/回归需要可复用的预览缓存，界面按钮要人工点目录；本机实测导入 102 张 | main.rs run_import_previews |

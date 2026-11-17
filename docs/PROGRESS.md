@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-17 16:50（屏幕页：场景缺资源时点下发自动下载（原版行为）、网格按预览显示、预览图按原比例缩放；截图 docs/ui/screen-page.png） |
+> 最近更新：2026-11-17 21:55（屏幕页：无 resource_url 的场景（时钟/频谱）改走设备内置预设，卡片挂「内置」chip、可下发；新增 `--import-previews` 诊断命令；截图 docs/ui/screen-page.png） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
