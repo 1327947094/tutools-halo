@@ -10,7 +10,7 @@
 //! 网格在卡内滚动、下发条固定在卡底（F12：行内二次确认之后才走 `controller.apply_scene`，
 //! 守卫（连接 / 型号 / 保留号 / 文件长度）都在 controller 里，本页只负责画原因）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
@@ -22,7 +22,7 @@ use halo_core::scene_index::SceneEntry;
 
 use crate::controller::HaloController;
 use crate::ui::pages::page_title;
-use crate::ui::pages::scene_library::SceneLibrary;
+use crate::ui::pages::scene_library::{self, SceneLibrary};
 use crate::ui::theme::{self, colors};
 use crate::ui::widgets::{self, Chip};
 
@@ -172,10 +172,10 @@ const SCENE_APPLY_CONFIRM_ID: &str = "halo-scene-apply-confirm";
 /// 「设置资源目录」展开态。
 const SCENE_DIR_EDIT_ID: &str = "halo-scene-directory-editing";
 
-/// 「设置资源目录」按钮宽度。
-const DIR_BUTTON_WIDTH: f32 = 118.0;
-/// 「重新扫描」按钮宽度。
-const RESCAN_BUTTON_WIDTH: f32 = 96.0;
+/// 「读取本机 TempoHub 预览」按钮宽度。
+const IMPORT_BUTTON_WIDTH: f32 = 176.0;
+/// 「清除预览缓存」按钮宽度。
+const CLEAR_BUTTON_WIDTH: f32 = 112.0;
 
 /// 场景卡最小宽度：两列时每格至少这么宽，再窄就退成一列。
 const SCENE_CELL_MIN_WIDTH: f32 = 320.0;
@@ -187,35 +187,37 @@ const SCENE_IMAGE_MIN_HEIGHT: f32 = 96.0;
 const SCENE_IMAGE_MAX_HEIGHT: f32 = 150.0;
 /// 图片下方的说明行高度（「场景 01」）。
 const SCENE_CAPTION_HEIGHT: f32 = 34.0;
-/// 预览图解码后的最长边；189 张 × 160² × 4B ≈ 19 MB 上限。
-const SCENE_PREVIEW_MAX_SIDE: u32 = 160;
+/// 预览图解码后的最长边；102 张 × 320×120 × 4B ≈ 16 MB 上限。
+const SCENE_PREVIEW_MAX_SIDE: u32 = 320;
 /// 每帧最多解码几张预览图，避免首次进页一次解码 189 张卡住界面。
 const SCENE_PREVIEW_PER_FRAME: usize = 4;
 
-/// 一次目录扫描的缓存：目录没变就不重新读索引。
+/// 一次目录扫描的缓存：目录 / 导入缓存没变就不重新读索引。
 struct SceneScan {
     dir: String,
+    cache: PathBuf,
     library: Option<Arc<SceneLibrary>>,
     error: Option<String>,
 }
 
 impl SceneScan {
-    fn scan(dir: String) -> Self {
-        if dir.is_empty() {
-            return Self {
-                dir,
-                library: None,
-                error: None,
-            };
-        }
-        match SceneLibrary::load(Path::new(&dir)) {
+    /// 有资源目录就读它；没有资源目录时用内置索引 + TempoHub 导入缓存。
+    fn scan(dir: String, cache: PathBuf) -> Self {
+        let result = if dir.is_empty() {
+            scene_library::bundled_index().map(|index| SceneLibrary::from_index(index, &cache))
+        } else {
+            SceneLibrary::load_with_cache(Path::new(&dir), &cache)
+        };
+        match result {
             Ok(library) => Self {
                 dir,
+                cache,
                 library: Some(Arc::new(library)),
                 error: None,
             },
             Err(error) => Self {
                 dir,
+                cache,
                 library: None,
                 error: Some(error),
             },
@@ -234,54 +236,76 @@ impl SceneScan {
     }
 }
 
+/// 读一次 TempoHub 缓存，把预览与场景资源导入 `cache`；返回给状态栏的一行中文。
+fn import_tempohub(selected: &Path, cache: &Path) -> Result<String, String> {
+    let root = halo_core::tempohub::find_cache_root(selected).ok_or_else(|| {
+        format!(
+            "这个目录里没有 TempoHub 缓存（缺 resources/resource_cache_record_file）：{}",
+            selected.display()
+        )
+    })?;
+    let index = scene_library::bundled_index()?;
+    let previews = halo_core::tempohub::import_previews(&root, &index, &cache.join("previews"))
+        .map_err(|err| err.to_string())?;
+    let resources = halo_core::tempohub::import_resources(&root, &index, &cache.join("resources"))
+        .map_err(|err| err.to_string())?;
+    Ok(format!(
+        "已读取 {}/{} 个预览（新增 {}，复用 {}，缺 {}）；场景资源 {} 个。",
+        previews.available(),
+        index.len(),
+        previews.written,
+        previews.reused,
+        previews.missing,
+        resources.available()
+    ))
+}
+
 fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
     let mut inner = widgets::panel_fixed(ui, height);
     let ui = &mut inner;
     {
         let scan_id = egui::Id::new(SCENE_SCAN_ID);
-        // 胶囊与说明用的是上一帧的扫描结果：本帧的保存 / 重扫要到下面才发生。
+        // 胶囊与说明用的是上一帧的扫描结果：本帧的导入 / 重扫要到下面才发生。
         let previous = ui.data(|data| data.get_temp::<Arc<SceneScan>>(scan_id));
         let chip = previous
             .as_ref()
-            .map_or(("未配置目录", Chip::Offline), |scan| scan.chip());
+            .map_or(("未读取", Chip::Offline), |scan| scan.chip());
         widgets::card_header(ui, "TempoHub 场景", Some(chip));
         ui.add_space(theme::space::M);
 
-        let buffer_id = egui::Id::new(SCENE_DIR_BUFFER_ID);
         let stored_dir = controller
             .settings()
             .appearance
             .scene_preview_directory
             .trim()
             .to_string();
-        // 与设置页共用同一个设置值：那边改了目录，这里下一帧跟着刷新；编辑中未保存的文本不丢。
-        let (mut buffer, base) = ui
-            .data(|data| data.get_temp::<(String, String)>(buffer_id))
-            .unwrap_or_else(|| (stored_dir.clone(), stored_dir.clone()));
-        if base != stored_dir {
-            buffer = stored_dir.clone();
-        }
-        let mut save = false;
-        let mut rescan = false;
-        let mut edit_dir = false;
+        let cache_dir = controller
+            .data_dir()
+            .map(|dir| dir.join(scene_library::TEMPOHUB_CACHE_DIR))
+            .unwrap_or_else(|| std::env::temp_dir().join(scene_library::TEMPOHUB_CACHE_DIR));
 
         let description = match previous.as_ref().and_then(|scan| {
             scan.library.as_ref().map(|library| {
                 (
                     library.preview_count(),
                     library.scene_count(),
-                    library.missing_count(),
+                    library.present_count(),
                 )
             })
         }) {
-            Some((previews, total, missing)) if missing > 0 => format!(
-                "已读取 {previews} / {total} 个预览，缺 {missing} 个资源文件。把 <文件名>.png 放进 <目录>/previews 后重新扫描。"
+            Some((previews, total, _)) if previews < total => format!(
+                "已读取 {previews} / {total} 个预览。缺少的预览请在 TempoHub 打开对应分类后重新读取。"
             ),
             Some((previews, total, _)) => format!("已读取 {previews} / {total} 个预览。"),
-            None => "还没有读取预览。先在「设置资源目录」里指定本地场景目录。".to_string(),
+            None => "还没有读取预览。点「读取本机 TempoHub 预览」选择 TempoHub 的安装或缓存目录。"
+                .to_string(),
         };
+
+        let mut import = false;
+        let mut clear = false;
+        let mut edit_dir = false;
         let gap = ui.spacing().item_spacing.x;
-        let buttons = DIR_BUTTON_WIDTH + RESCAN_BUTTON_WIDTH + gap * 2.0;
+        let buttons = IMPORT_BUTTON_WIDTH + CLEAR_BUTTON_WIDTH + gap * 2.0;
         ui.horizontal(|ui| {
             let text_width = (ui.available_width() - buttons).max(180.0);
             ui.allocate_ui_with_layout(
@@ -296,13 +320,34 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                         )
                         .wrap(),
                     );
+                    if ui
+                        .add(egui::Link::new(
+                            egui::RichText::new("本地资源目录")
+                                .size(12.0)
+                                .color(colors::ACCENT)
+                                .underline(),
+                        ))
+                        .on_hover_text("不用 TempoHub 时，也可以直接指定本地场景目录")
+                        .clicked()
+                    {
+                        edit_dir = true;
+                    }
                 },
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                rescan = widgets::button_sized(ui, "重新扫描", RESCAN_BUTTON_WIDTH);
-                edit_dir = widgets::button_sized(ui, "设置资源目录", DIR_BUTTON_WIDTH);
+                clear = widgets::button_sized(ui, "清除预览缓存", CLEAR_BUTTON_WIDTH);
+                import =
+                    widgets::primary_button_sized(ui, "读取本机 TempoHub 预览", IMPORT_BUTTON_WIDTH);
             });
         });
+
+        let buffer_id = egui::Id::new(SCENE_DIR_BUFFER_ID);
+        let (mut buffer, base) = ui
+            .data(|data| data.get_temp::<(String, String)>(buffer_id))
+            .unwrap_or_else(|| (stored_dir.clone(), stored_dir.clone()));
+        if base != stored_dir {
+            buffer = stored_dir.clone();
+        }
 
         let edit_id = egui::Id::new(SCENE_DIR_EDIT_ID);
         let mut editing = ui
@@ -311,7 +356,7 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         if edit_dir {
             editing = !editing;
         }
-        if editing || stored_dir.is_empty() {
+        if editing {
             ui.add_space(theme::space::S);
             ui.horizontal(|ui| {
                 let gap = ui.spacing().item_spacing.x;
@@ -322,7 +367,18 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                         .hint_text(r"C:\Pictures\Scenes")
                         .font(theme::body(12.0)),
                 );
-                save = widgets::button_sized(ui, "保存", 80.0);
+                if widgets::button_sized(ui, "保存", 80.0) {
+                    let trimmed = buffer.trim().to_string();
+                    controller.settings_mut().appearance.scene_preview_directory = trimmed.clone();
+                    controller.save_settings();
+                    if !controller.status().starts_with("保存设置失败") {
+                        controller.set_status(if trimmed.is_empty() {
+                            "已清空场景目录".to_string()
+                        } else {
+                            format!("场景目录已保存：{trimmed}")
+                        });
+                    }
+                }
             });
             ui.add_space(theme::space::XS);
             widgets::muted(
@@ -333,20 +389,37 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         ui.data_mut(|data| data.insert_temp(edit_id, editing));
         ui.data_mut(|data| data.insert_temp(buffer_id, (buffer.clone(), stored_dir.clone())));
 
-        if save {
-            let trimmed = buffer.trim().to_string();
-            controller.settings_mut().appearance.scene_preview_directory = trimmed.clone();
-            controller.save_settings();
-            if !controller.status().starts_with("保存设置失败") {
-                controller.set_status(if trimmed.is_empty() {
-                    "已清空场景目录".to_string()
-                } else {
-                    format!("场景目录已保存：{trimmed}")
-                });
+        // 导入 / 清除都在本帧完成，下一帧用新缓存重扫。
+        let mut rescan = false;
+        if import {
+            let initial = if stored_dir.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(&stored_dir))
+            };
+            if let Some(picked) = crate::folder_picker::open_folder_dialog(
+                "选择 EDIFIER TempoHub 安装或缓存目录",
+                initial.as_deref(),
+            ) {
+                controller.set_status("正在读取 TempoHub 预览…");
+                match import_tempohub(&picked, &cache_dir) {
+                    Ok(message) => controller.set_status(message),
+                    Err(error) => controller.set_status(error),
+                }
+                rescan = true;
             }
         }
+        if clear {
+            match std::fs::remove_dir_all(&cache_dir) {
+                Ok(()) => controller.set_status("已清除预览缓存"),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    controller.set_status("预览缓存本来就是空的")
+                }
+                Err(err) => controller.set_status(format!("清除预览缓存失败：{err}")),
+            }
+            rescan = true;
+        }
 
-        // 目录变了就重扫；点「重新扫描」强制重扫（用来发现新增 / 删除的文件）。
         let dir = controller
             .settings()
             .appearance
@@ -354,9 +427,9 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             .trim()
             .to_string();
         let scan = match ui.data(|data| data.get_temp::<Arc<SceneScan>>(scan_id)) {
-            Some(scan) if !rescan && scan.dir == dir => scan,
+            Some(scan) if !rescan && scan.dir == dir && scan.cache == cache_dir => scan,
             _ => {
-                let scan = Arc::new(SceneScan::scan(dir));
+                let scan = Arc::new(SceneScan::scan(dir, cache_dir.clone()));
                 ui.data_mut(|data| data.insert_temp(scan_id, Arc::clone(&scan)));
                 scan
             }
@@ -564,7 +637,7 @@ fn scene_apply_bar(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::danger_button(ui, "确认写入") {
-                        let path = library.dir().join(&entry.file_name);
+                        let path = library.file_path(&entry.file_name);
                         match controller.apply_scene(entry.category, entry.scene, &path) {
                             Ok(()) => controller.set_status(format!(
                                 "已下发场景 {:02}/{:02}：{}",

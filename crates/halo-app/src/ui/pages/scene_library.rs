@@ -19,17 +19,38 @@ use halo_core::scene_index::{SceneIndex, PRODUCT_ID_A160};
 pub const INDEX_FILE_NAME: &str = "scene-preview-index-a160.json";
 /// 可选的本地预览图目录名：`<dir>/previews/<file_name>.png`。
 pub const PREVIEW_DIR_NAME: &str = "previews";
+/// 导入缓存里资源文件的目录名（TempoHub 导入写成 `<cache>/resources/<file_name>.bin`）。
+pub const RESOURCE_DIR_NAME: &str = "resources";
+/// TempoHub 导入缓存在数据目录下的相对路径（原版 `scene-preview-cache/v1`）。
+pub const TEMPOHUB_CACHE_DIR: &str = "scene-preview-cache/v1";
+/// 内置的 A160 索引（107 KB）：没有资源目录时也能列出官方分类与场景。
+pub const BUNDLED_INDEX_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/scene-preview-index-a160.json"
+));
+
+/// 解析内置索引；只在资产被破坏时失败。
+pub fn bundled_index() -> Result<SceneIndex, String> {
+    SceneIndex::parse(BUNDLED_INDEX_JSON).map_err(|err| format!("内置场景索引不可用：{err}"))
+}
+
 /// 缺失文件示例最多列几条。
 pub const MISSING_SAMPLE_LIMIT: usize = 3;
 
 /// 一次目录扫描的结果：索引 + 本地文件统计。
 #[derive(Debug)]
 pub struct SceneLibrary {
+    /// 资源目录（TempoHub 模式下为空）。
+    #[allow(dead_code)]
     dir: PathBuf,
     /// 只给测试与诊断用（界面上不再显示索引文件名）。
     #[allow(dead_code)]
     index_path: PathBuf,
     index: SceneIndex,
+    /// 资源候选目录（按顺序找 `<file_name>`）。
+    resource_dirs: Vec<PathBuf>,
+    /// 预览候选目录（按顺序找 `<file_name>` 或 `<file_name>.png`）。
+    preview_dirs: Vec<PathBuf>,
     /// 缺失的资源文件名，保持索引里的官方顺序。
     missing: Vec<String>,
     missing_set: HashSet<String>,
@@ -61,39 +82,94 @@ impl SceneLibrary {
             ));
         }
 
-        let mut missing = Vec::new();
-        let mut missing_set = HashSet::new();
-        let mut present = 0usize;
-        let mut preview_files = HashSet::new();
-        for entry in index.scenes() {
-            if dir.join(&entry.file_name).is_file() {
-                present += 1;
-            } else {
-                missing.push(entry.file_name.clone());
-                missing_set.insert(entry.file_name.clone());
-            }
-            if preview_path_for(dir, &entry.file_name).is_file() {
-                preview_files.insert(entry.file_name.clone());
-            }
-        }
-
-        Ok(Self {
-            dir: dir.to_path_buf(),
+        Ok(Self::build(
+            dir.to_path_buf(),
             index_path,
             index,
-            missing,
-            missing_set,
-            present,
-            preview_files,
-        })
+            vec![dir.to_path_buf()],
+            vec![dir.join(PREVIEW_DIR_NAME)],
+        ))
     }
 
-    /// 被扫描的目录。
+    /// 同 [`Self::load`]，但把 `cache` 也当作预览/资源来源（TempoHub 导入目录）。
+    pub fn load_with_cache(dir: &Path, cache: &Path) -> Result<Self, String> {
+        let mut library = Self::load(dir)?;
+        library.add_cache(cache);
+        library.recount();
+        Ok(library)
+    }
+
+    /// TempoHub 模式：索引用内置资产，预览与资源都从导入缓存里找。
+    pub fn from_index(index: SceneIndex, cache: &Path) -> Self {
+        Self::build(
+            PathBuf::new(),
+            PathBuf::new(),
+            index,
+            vec![cache.join(RESOURCE_DIR_NAME)],
+            vec![cache.join(PREVIEW_DIR_NAME)],
+        )
+    }
+
+    fn build(
+        dir: PathBuf,
+        index_path: PathBuf,
+        index: SceneIndex,
+        resource_dirs: Vec<PathBuf>,
+        preview_dirs: Vec<PathBuf>,
+    ) -> Self {
+        let mut library = Self {
+            dir,
+            index_path,
+            index,
+            resource_dirs,
+            preview_dirs,
+            missing: Vec::new(),
+            missing_set: HashSet::new(),
+            present: 0,
+            preview_files: HashSet::new(),
+        };
+        library.recount();
+        library
+    }
+
+    /// 追加一个缓存目录（资源与预览各一层子目录）。
+    fn add_cache(&mut self, cache: &Path) {
+        let resource = cache.join(RESOURCE_DIR_NAME);
+        let preview = cache.join(PREVIEW_DIR_NAME);
+        if !self.resource_dirs.contains(&resource) {
+            self.resource_dirs.push(resource);
+        }
+        if !self.preview_dirs.contains(&preview) {
+            self.preview_dirs.push(preview);
+        }
+    }
+
+    /// 重新数一遍本地文件（导入之后调用）。
+    fn recount(&mut self) {
+        self.missing.clear();
+        self.missing_set.clear();
+        self.preview_files.clear();
+        self.present = 0;
+        for entry in self.index.scenes() {
+            if self.existing_resource(&entry.file_name).is_some() {
+                self.present += 1;
+            } else {
+                self.missing.push(entry.file_name.clone());
+                self.missing_set.insert(entry.file_name.clone());
+            }
+            if self.existing_preview(&entry.file_name).is_some() {
+                self.preview_files.insert(entry.file_name.clone());
+            }
+        }
+    }
+
+    /// 被扫描的目录（TempoHub 模式下是空路径；界面不再用它拼路径，留给测试与诊断）。
+    #[allow(dead_code)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// 实际采用的索引文件（目录里没有标准名时可能是别的 `*index*.json`）。
+    /// 实际采用的索引文件（TempoHub 模式下为空路径）。
     #[allow(dead_code)]
     pub fn index_path(&self) -> &Path {
         &self.index_path
@@ -131,24 +207,65 @@ impl SceneLibrary {
         &self.missing[..limit]
     }
 
-    /// 某个 `file_name` 的资源文件是否已在本地（`<dir>/<file_name>`）。
+    /// 某个 `file_name` 的资源文件是否已在本地。
     pub fn has_file(&self, file_name: &str) -> bool {
         !self.missing_set.contains(file_name)
     }
 
-    /// 某个 `file_name` 是否有本地预览图（`<dir>/previews/<file_name>.png`）。
+    /// 某个 `file_name` 是否有本地预览图。
     pub fn has_preview(&self, file_name: &str) -> bool {
         self.preview_files.contains(file_name)
     }
 
-    /// 本地预览图路径（不检查存在性；存在性看 `Self::has_preview`）。
-    pub fn preview_path(&self, file_name: &str) -> PathBuf {
-        preview_path_for(&self.dir, file_name)
+    /// 资源文件路径：按候选目录顺序返回第一个存在的；都不存在时返回第一个候选（调用方先用 `has_file` 判断）。
+    pub fn file_path(&self, file_name: &str) -> PathBuf {
+        self.existing_resource(file_name).unwrap_or_else(|| {
+            self.resource_dirs
+                .first()
+                .map(|dir| dir.join(file_name))
+                .unwrap_or_else(|| PathBuf::from(file_name))
+        })
     }
-}
 
-fn preview_path_for(dir: &Path, file_name: &str) -> PathBuf {
-    dir.join(PREVIEW_DIR_NAME).join(format!("{file_name}.png"))
+    /// 逐个候选找存在的资源文件：`<dir>/<file_name>` 与 `<dir>/<file_name>.bin`（导入缓存）。
+    fn existing_resource(&self, file_name: &str) -> Option<PathBuf> {
+        for dir in &self.resource_dirs {
+            let exact = dir.join(file_name);
+            if exact.is_file() {
+                return Some(exact);
+            }
+            let bin = dir.join(format!("{file_name}.bin"));
+            if bin.is_file() {
+                return Some(bin);
+            }
+        }
+        None
+    }
+
+    /// 预览图路径（不检查存在性；存在性看 `Self::has_preview`）。
+    pub fn preview_path(&self, file_name: &str) -> PathBuf {
+        self.existing_preview(file_name).unwrap_or_else(|| {
+            self.preview_dirs
+                .first()
+                .map(|dir| dir.join(file_name))
+                .unwrap_or_else(|| PathBuf::from(file_name))
+        })
+    }
+
+    /// 逐个候选找存在的预览图：`<dir>/<file_name>`（TempoHub 导入）与 `<dir>/<file_name>.png`（本地目录约定）。
+    fn existing_preview(&self, file_name: &str) -> Option<PathBuf> {
+        for dir in &self.preview_dirs {
+            let exact = dir.join(file_name);
+            if exact.is_file() {
+                return Some(exact);
+            }
+            let png = dir.join(format!("{file_name}.png"));
+            if png.is_file() {
+                return Some(png);
+            }
+        }
+        None
+    }
 }
 
 /// 找索引：先认标准名，再认目录里唯一的 `*index*.json`。

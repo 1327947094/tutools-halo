@@ -136,6 +136,11 @@ impl HaloController {
         &self.store
     }
 
+    /// 数据目录（settings.json 所在目录）：TempoHub 导入缓存放在它下面。
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.store.path().parent()
+    }
+
     pub fn ring(&self) -> &Arc<LogRing> {
         &self.ring
     }

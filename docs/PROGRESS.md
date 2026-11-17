@@ -1,7 +1,7 @@
 # PROGRESS
 
 > 每完成一个功能由调度代理更新；状态：done / doing / pending / blocked / skipped。
-> 最近更新：2026-11-17 13:45（屏幕页按原版「像素屏」页重排：两卡纵向、场景网格卡内滚动、下发条固定卡底；截图 docs/ui/screen-page.png） |
+> 最近更新：2026-11-17 15:20（场景卡改为原版的「读取本机 TempoHub 预览 / 清除预览缓存」：只读 TempoHub 缓存导入预览与资源，本机实测 102/189，与原版截图逐项一致；截图 docs/ui/screen-page.png） |
 
 | 批次 | 编号 | 内容 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|
@@ -41,4 +41,5 @@
 | P10 | F28 | 隐藏托盘退出 / 原生文字回时钟 | done | 99ca110 | 托盘唤醒先原生 ShowWindow；LeaveLyricMode 改 restore_lyric_display（文字+场景+时钟）；隐藏退出/Toggle 真机脚本过；454 passed/16 ignored；QQ 暂停界面待用户复测 |
 | P11 | F29 | 歌词下发延迟 | done | c9d930d | 按批写帧 + 30ms 排空一次；IO 读按请求超时；tick 250→50；真机单次 0.9s→约 0.04s；454 passed/16 ignored；QQ UI 端到端待复测 |
 | P12 | F30 | 长歌词分页 | done | 25f1d2e | 真机探针：A106 文字缓冲 48 字节，超长整屏黑；一页 32 半列、按行时长均分（1.2–3.5 s，上限见 4687df6）、翻到最后一页停住不循环；468 passed/16 ignored；真实播放待复测 |
+| P12 | F32 | 读本机 TempoHub 预览 | done | (本条) | 原版按钮语义：选 TempoHub 安装/缓存目录 → 后台读缓存；halo-core 新增 tempohub（JSONL 记录表 + pickle FRAME/BINBYTES 解包 + sha256 校验）；内置 A160 索引；本机实测 102/189，与原版逐项一致；截断/缺资源行为见 F32 文档 |
 | P12 | F31 | 歌词通道时序 + 网易云歌词 + 颜色撤控件 | done | bfba668/3f5105e/(本轮) | lane 改为 enable→layout→文本（原版顺序）；原生补滚动方向帧；QRC 未命中每 1.5 s 重查 8 次；网易云歌词走公开 API（后台线程、重试 ×8）；原生通道统一 32 半列（滚动同样只装 48 字节）；文字颜色控件撤掉（三种模式实测不变色）；docs/steps/F31-netease-lyrics.md | lane 改为 enable→layout→文本（原版顺序）；原生滚动补 build_custom_scroll_report；QRC 缓存未命中每 1.5 s 重查 8 次；469 passed/16 ignored；release 23:28 已重编，待用户复测 |
