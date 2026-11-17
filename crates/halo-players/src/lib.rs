@@ -17,6 +17,7 @@ pub mod soda;
 pub mod support;
 pub mod throttle;
 pub mod tracker;
+pub mod uia_dump;
 pub mod uia_qq;
 
 /// Windows 专属的只读探测封装；非 Windows 构建不编译。

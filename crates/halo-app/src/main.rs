@@ -743,6 +743,9 @@ fn run_netease_probe() -> i32 {
         halo_players::win32::session_id(pid),
         halo_players::win32::parent_pid(pid)
     );
+    for line in halo_players::win32::sandbox_report() {
+        say!("    {line}");
+    }
     say!(
         "    exe={}",
         std::env::current_exe()
@@ -790,6 +793,22 @@ fn run_netease_probe() -> i32 {
         "[2a] 窗口类 {} 的 pid：{window_pids:?}",
         halo_players::netease::WINDOW_CLASS
     );
+    say!("[2b] 该窗口的 UIA 文本（最多 60 条）：");
+    for line in halo_players::uia_dump::dump_class(halo_players::netease::WINDOW_CLASS, 60) {
+        say!("    {line}");
+    }
+    say!("[2c] 所有顶层窗口（类名 / pid / 标题）：");
+    let mut windows = halo_players::win32::top_level_windows();
+    windows.sort_by_key(|window| window.pid);
+    for window in windows.iter().take(80) {
+        say!(
+            "    {} pid={} visible={} title={:?}",
+            window.class,
+            window.pid,
+            window.visible,
+            window.title
+        );
+    }
     let pids = halo_players::win32::process_ids_where(halo_players::netease::is_cloudmusic_process);
     say!("[2] 进程名匹配的 pid：{pids:?}");
     let mut candidates = pids.clone();

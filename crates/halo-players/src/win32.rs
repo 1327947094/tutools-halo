@@ -134,6 +134,87 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     found
 }
 
+/// 诊断：本进程的令牌与沙箱状态（只读）。
+///
+/// 回答「为什么同一个 exe 只看得见 30 来个进程」：完整性级别、是否提权、
+/// 受限 SID 数量、是否在 job 对象里。全部只读，不改任何东西。
+pub fn sandbox_report() -> Vec<String> {
+    use windows::Win32::Security::{
+        GetSidSubAuthority, GetTokenInformation, TokenElevation, TokenIntegrityLevel,
+        TokenRestrictedSids, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    };
+    use windows::Win32::System::JobObjects::IsProcessInJob;
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut lines = Vec::new();
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        lines.push("令牌：OpenProcessToken 失败".to_string());
+        return lines;
+    }
+    let mut returned = 0u32;
+    let mut buffer = [0u8; 256];
+    let integrity = unsafe {
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(buffer.as_mut_ptr() as *mut c_void),
+            buffer.len() as u32,
+            &mut returned,
+        )
+    };
+    if integrity.is_ok() {
+        let label = unsafe { &*(buffer.as_ptr() as *const TOKEN_MANDATORY_LABEL) };
+        let rid = unsafe { *GetSidSubAuthority(label.Label.Sid, 0) };
+        let name = match rid {
+            0x0000 => "Untrusted",
+            0x1000 => "Low",
+            0x2000 => "Medium",
+            0x3000 => "High",
+            0x4000 => "System",
+            _ => "其他",
+        };
+        lines.push(format!("完整性级别：{name}（0x{rid:04X}）"));
+    } else {
+        lines.push("完整性级别：读不到".to_string());
+    }
+    let mut elevation = TOKEN_ELEVATION::default();
+    let elevated = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut _ as *mut c_void),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    };
+    if elevated.is_ok() {
+        lines.push(format!("已提权：{}", elevation.TokenIsElevated != 0));
+    }
+    let mut groups = [0u8; 512];
+    let restricted = unsafe {
+        GetTokenInformation(
+            token,
+            TokenRestrictedSids,
+            Some(groups.as_mut_ptr() as *mut c_void),
+            groups.len() as u32,
+            &mut returned,
+        )
+    };
+    if restricted.is_ok() {
+        let groups = unsafe { &*(groups.as_ptr() as *const TOKEN_GROUPS) };
+        lines.push(format!("受限 SID 数量：{}", groups.GroupCount));
+    } else {
+        lines.push("受限 SID 数量：读不到".to_string());
+    }
+    let mut in_job = BOOL(0);
+    if unsafe { IsProcessInJob(GetCurrentProcess(), None, &mut in_job) }.is_ok() {
+        lines.push(format!("在 job 对象里：{}", in_job.as_bool()));
+    }
+    let _ = unsafe { CloseHandle(token) };
+    lines
+}
+
 /// Toolhelp 版的全进程列表，只给诊断用：和 `process_names()`（EnumProcesses）
 /// 对拍，一眼看出哪条路被挡。
 pub fn toolhelp_process_names() -> Vec<(u32, String)> {

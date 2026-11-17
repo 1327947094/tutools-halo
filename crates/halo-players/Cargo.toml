@@ -53,4 +53,7 @@ windows = { version = "0.58", features = [
     # QQ 音乐：UI Automation 遍历播放条上的按钮与两个时间标签
     "Win32_UI_Accessibility",
     "Win32_System_Variant",
+    # 诊断：令牌完整性级别 / 受限 SID / 是否在 job 里（判断进程是否被沙箱化）
+    "Win32_Security",
+    "Win32_System_JobObjects",
 ] }

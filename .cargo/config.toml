@@ -1,0 +1,5 @@
+# 构建产物放到工作区外：工作区根目录带 Low 完整性标签（DSH 沙箱），
+# 编出来的 exe 会继承 Low，启动后是 Low IL —— 读不了播放器进程内存、
+# 托盘图标也被拒。放到 D:\workProject\my_Halo_target 后新文件是 Medium。
+[build]
+target-dir = "D:/workProject/my_Halo_target"

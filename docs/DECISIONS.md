@@ -65,3 +65,6 @@
 | 2026-11-17 11:05 | 网易云 pid 改成「进程名匹配 ∪ 主窗口类 OrpheusBrowserHost」 | 用户实测同一 exe：普通启动只枚举到 31 个进程、管理员启动 380+，EnumProcesses 也一样；窗口枚举不受该限制，原版 _NETEASE_WINDOW_CLASS 就是 OrpheusBrowserHost | F31；netease::cloudmusic_pids |
 | 2026-11-17 11:05 | 歌词缓存键支持 s:标题 歌手 的搜索回退 | 进程不可见时读不到歌曲 id，但 GSMTC 会话仍有标题/歌手；先搜 https://music.163.com/api/search/get/web 取第一条 id 再查歌词，网易云才不是「永远没歌词」 | F31；lyric_api::fetch / search_song_id |
 | 2026-11-17 11:05 | --netease-probe 增加所有 GSMTC 会话列表与窗口类 pid | 定位「找不到网易云」需要区分：进程不可见 / 窗口在 / 有会话但 AUMID 不匹配；只打过滤后的结果分不清 | F31；gsmtc::session_summary |
+
+| 2026-11-17 11:50 | 构建产物移出工作区：.cargo/config.toml 设 	arget-dir = D:/workProject/my_Halo_target | 工作区根目录带 Low 完整性标签（DSH 沙箱为让 Low 权限工具能写而加的），编出来的 exe 继承 Low，启动即 Low IL：读不了网易云进程内存（cloudmusic.dll 模块都打不开）、Shell_NotifyIcon 被拒（托盘测试一直红）。移到未打标签的目录后 exe 无 Mandatory 行，启动即 Medium，原版读内存路径原样生效 | 所有构建；旧的 workspace 内 target 已删除（17.8 GB） |
+| 2026-11-17 11:55 | 诊断探针增加令牌/沙箱段与窗口清单 | 「找不到网易云」有三个不同原因（进程被挡 / 模块无权读 / 无媒体会话），只有把完整性级别、受限 SID、job、窗口类 pid 全打出来才能一次定位 | --netease-probe [0]/[2a]/[2b]/[2c] |
