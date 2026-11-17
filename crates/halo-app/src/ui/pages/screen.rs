@@ -729,10 +729,14 @@ fn scene_cell(
         painter.rect_filled(image, image_rounding, colors::INK);
         match &texture {
             Some(texture) => {
+                // 按原图比例缩放（contain）：场景图有 8:1、3.75:1、1.34:1 好几种，
+                // 铺满会把 256×32 的点阵图纵向拉长，看着变形。
+                let target = image.shrink(1.0);
+                let fitted = fit_rect(target, texture.size_vec2());
                 painter.with_clip_rect(image).image(
                     texture.id(),
-                    image.shrink(1.0),
-                    cover_uv(texture.size_vec2()),
+                    fitted,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
             }
@@ -858,19 +862,16 @@ fn decode_preview(path: &Path) -> Option<egui::ColorImage> {
     ))
 }
 
-/// 让贴图按 cover 方式铺满方形缩略图（居中裁切）。
-fn cover_uv(size: egui::Vec2) -> egui::Rect {
-    let mut uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    if size.x > size.y && size.x > 0.0 {
-        let half = (1.0 - size.y / size.x) * 0.5;
-        uv.min.x = half;
-        uv.max.x = 1.0 - half;
-    } else if size.y > size.x && size.y > 0.0 {
-        let half = (1.0 - size.x / size.y) * 0.5;
-        uv.min.y = half;
-        uv.max.y = 1.0 - half;
+/// 按原图比例把贴图缩进矩形里（contain，居中，不裁也不拉伸）。
+fn fit_rect(target: egui::Rect, size: egui::Vec2) -> egui::Rect {
+    if size.x <= 0.0 || size.y <= 0.0 || target.width() <= 0.0 || target.height() <= 0.0 {
+        return target;
     }
-    uv
+    let scale = (target.width() / size.x).min(target.height() / size.y);
+    egui::Rect::from_center_size(
+        target.center(),
+        egui::vec2(size.x * scale, size.y * scale),
+    )
 }
 
 /// 卡片名字 = 文件名去扩展名；索引里是 32 位十六进制，截到 12 个字符。
