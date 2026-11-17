@@ -27,7 +27,7 @@ TempoHub 把下载过的东西存在缓存目录里，两份文件：
 
 - `find_cache_root(selected)`：候选 `selected`、`selected/cache`、`selected/EDIFIER TempoHub/cache`
   （选的是 `resources` 时再加父目录），有效条件是 `<候选>/resources/resource_cache_record_file` 存在，
-  对齐原版 `_tempo_cache_roots`。
+  对齐原版 `_tempo_cache_roots`；都不中且选的是 TempoHub 安装根（目录名 `EDIFIER TempoHub` 或旁边有 `EDIFIER TempoHub.exe`）时，再按原版 `_tempo_documents_roots` 去 `<文档>/EDIFIER TempoHub[/cache]` 找（含 OneDrive 重定向）。
 - `read_records(cache_root)`：JSON Lines 解析，坏行跳过；`bin_path` 不存在时回退 `resources/<hash_key>`。
 - `decode_cached_bytes(raw)`：pickle protocol 4 的 `BINBYTES`（`0x42`）、`BINBYTES8`（`0x8D`）、
   `SHORT_BINBYTES`（`0x43`），并支持 `FRAME`（`0x95` + u64 帧长）包在前面 —— 真机缓存实测就是

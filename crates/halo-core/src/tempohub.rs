@@ -102,6 +102,58 @@ pub fn find_cache_root(selected: &Path) -> Option<PathBuf> {
     candidates
         .into_iter()
         .find(|candidate| candidate.join(RESOURCES_DIR_NAME).join(RECORD_FILE_NAME).is_file())
+        .or_else(|| {
+            // 用户很可能直接选 TempoHub 的安装目录，而缓存在「文档」里（原版
+            // `_tempo_documents_roots` 也是这条兜底）。
+            if !looks_like_tempohub_root(selected) {
+                return None;
+            }
+            documents_tempohub_roots().into_iter().find_map(|root| {
+                [root.clone(), root.join("cache")]
+                    .into_iter()
+                    .find(|candidate| {
+                        candidate.join(RESOURCES_DIR_NAME).join(RECORD_FILE_NAME).is_file()
+                    })
+            })
+        })
+}
+
+/// 选中的目录像不像 TempoHub 的安装根目录。
+fn looks_like_tempohub_root(selected: &Path) -> bool {
+    let named = selected
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("EDIFIER TempoHub"));
+    named || selected.join("EDIFIER TempoHub.exe").is_file()
+}
+
+/// 文档目录下 TempoHub 的数据根（含 OneDrive 重定向后的 Documents）。
+fn documents_tempohub_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for key in [
+        "USERPROFILE",
+        "OneDrive",
+        "OneDriveConsumer",
+        "OneDriveCommercial",
+    ] {
+        let Ok(base) = std::env::var(key) else {
+            continue;
+        };
+        if base.trim().is_empty() {
+            continue;
+        }
+        let base = PathBuf::from(base);
+        for tail in [
+            Path::new("Documents").join("EDIFIER TempoHub"),
+            Path::new("OneDrive").join("Documents").join("EDIFIER TempoHub"),
+        ] {
+            let candidate = base.join(tail);
+            if !roots.contains(&candidate) {
+                roots.push(candidate);
+            }
+        }
+    }
+    roots
 }
 
 /// 读记录表（JSON Lines；坏行跳过，不让一行坏数据毁掉整次导入）。
