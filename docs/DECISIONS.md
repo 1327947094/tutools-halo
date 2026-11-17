@@ -58,6 +58,10 @@
 | 2026-11-17 00:05 | 原生通道一律 32 半列分页；换色时先发空文本包清掉文字层，再发效果/模式帧，最后发文字 | 真机复测滚动布局也装不下 >48 字节（用户 m02227 黑屏）；只换颜色时文本内容没变，设备按「文本未变」跳过重绘，效果帧里的 rgb 不生效 —— 先清空再写等于强制重绘（待用户验证） | F30/F31；paging.rs + manager::send_custom_text |
 | 2026-11-17 00:15 | 换色顺序改为「空文本 → 文字包 → 效果/模式帧」；lane 换色后补发一次动画选择帧 | 原版 _try_native_text_locked 只换色时也是「文本 → 效果 → 对齐/方向」；我们把颜色帧放在文字前，设备按新文字重绘后颜色又被冲掉（用户 m02301：三种模式点颜色只看到刷新、颜色不变）。lane 同理补发一次 uild_layout_report | F31；manager::send_custom_text + send_lyric_text |
 | 2026-11-17 00:30 | 网易云歌词走公开 API：GET https://music.163.com/api/song/lyric?id=…&lv=-1&kv=-1&tv=-1 取 lrc.lyric，请求放后台线程、poll 只读缓存 | 原版 players__netease.py:_load_lyrics 就是这条公开接口；我们之前只读 playingList 元数据，lrc_text 恒空，设备上没有歌词（用户 m02368）。同步请求会卡住 0.3 s 的采样节拍，所以照原版 NeteaseLyricRefresh 起线程 | F31；netease::lyric_api + NeteasePlayer::lyrics_for |
-| 2026-11-17 00:30 | ureq 打开 ustls + gzip feature | 网易云接口是 HTTPS，之前为了 loopback 关掉默认 feature 只剩明文；rustls 0.23 / ring 0.17 / webpki-roots 都在本机 cargo 缓存里，--offline 能编 | F31；halo-players/Cargo.toml |
+| 2026-11-17 00:30 | ureq 打开 rustls + gzip feature | 网易云接口是 HTTPS，之前为了 loopback 关掉默认 feature 只剩明文；rustls 0.23 / ring 0.17 / webpki-roots 都在本机 cargo 缓存里，--offline 能编 | F31；halo-players/Cargo.toml |
 | 2026-11-17 00:30 | 歌词页撤掉文字颜色控件（设置项与协议字段保留） | 静态/滚动/上下切换三种模式实测都不变色（用户 m02301/m02368），原版 set_text_color 也从未接到界面上；摆着一个不能用的控件不如撤掉。底层通道留着等固件支持 | F31；lyrics.rs + controller::set_text_color（allow(dead_code)） |
 | 2026-11-17 01:15 | 进程枚举改用 EnumProcesses + QueryFullProcessImageNameW，Toolhelp 只留给模块枚举 | 用户双击启动的 release 里 CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS) 只返回 31 条，同一台机器普通 cmd 的 Get-Process 有 384 条、cloudmusic 进程 3 个 —— 快照被安全软件 hook；EnumProcesses 走另一条内核路径 | F31；win32::process_names |
+
+| 2026-11-17 11:05 | 网易云 pid 改成「进程名匹配 ∪ 主窗口类 OrpheusBrowserHost」 | 用户实测同一 exe：普通启动只枚举到 31 个进程、管理员启动 380+，EnumProcesses 也一样；窗口枚举不受该限制，原版 _NETEASE_WINDOW_CLASS 就是 OrpheusBrowserHost | F31；netease::cloudmusic_pids |
+| 2026-11-17 11:05 | 歌词缓存键支持 s:标题 歌手 的搜索回退 | 进程不可见时读不到歌曲 id，但 GSMTC 会话仍有标题/歌手；先搜 https://music.163.com/api/search/get/web 取第一条 id 再查歌词，网易云才不是「永远没歌词」 | F31；lyric_api::fetch / search_song_id |
+| 2026-11-17 11:05 | --netease-probe 增加所有 GSMTC 会话列表与窗口类 pid | 定位「找不到网易云」需要区分：进程不可见 / 窗口在 / 有会话但 AUMID 不匹配；只打过滤后的结果分不清 | F31；gsmtc::session_summary |

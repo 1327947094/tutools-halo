@@ -563,6 +563,57 @@ mod imp {
         }
     }
 
+    /// 诊断用：列出本机所有媒体会话（不按 AUMID 过滤）。
+    ///
+    /// 单独起一条 MTA 线程（WinRT 对象不能跨线程），3 秒内拿不到就返回超时提示。
+    /// 只读：不调任何 `Try*Async` 控制接口。
+    pub fn session_summary() -> Vec<String> {
+        let (sender, receiver) = channel::<Vec<String>>();
+        let spawned = thread::Builder::new()
+            .name("halo-gsmtc-probe".into())
+            .spawn(move || {
+                let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                let mut lines = Vec::new();
+                match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .and_then(|operation| operation.get())
+                {
+                    Ok(manager) => match manager.GetSessions() {
+                        Ok(sessions) => {
+                            for index in 0..sessions.Size().unwrap_or(0) {
+                                let Ok(session) = sessions.GetAt(index) else {
+                                    continue;
+                                };
+                                let aumid = session
+                                    .SourceAppUserModelId()
+                                    .map(|value| value.to_string())
+                                    .unwrap_or_default();
+                                let mut state = MediaState::new(None);
+                                match snapshot_from(&mut state, &session) {
+                                    Ok(snapshot) => lines.push(format!(
+                                        "{aumid} | {:?} | {}ms | {} — {}",
+                                        snapshot.status,
+                                        snapshot.position_ms,
+                                        snapshot.track.title,
+                                        snapshot.track.artist
+                                    )),
+                                    Err(message) => lines.push(format!("{aumid} | 读不到：{message}")),
+                                }
+                            }
+                        }
+                        Err(err) => lines.push(format!("枚举媒体会话失败：{err}")),
+                    },
+                    Err(err) => lines.push(format!("获取媒体会话管理器失败：{err}")),
+                }
+                let _ = sender.send(lines);
+            });
+        if spawned.is_err() {
+            return vec!["（探测线程没起来）".to_string()];
+        }
+        receiver
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| vec!["（探测超时）".to_string()])
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -666,7 +717,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::GsmtcPlayer;
+pub use imp::{session_summary, GsmtcPlayer};
 
 #[cfg(not(windows))]
 mod fallback {

@@ -43,6 +43,23 @@ pub fn is_cloudmusic_process(name: &str) -> bool {
 pub const AUMID_CANDIDATES: [&str; 2] = ["cloudmusic.exe", "com.netease.cloudmusic"];
 /// 状态所在的模块。
 pub const MODULE_NAME: &str = "cloudmusic.dll";
+/// 网易云主窗口的窗口类（原版 `_NETEASE_WINDOW_CLASS`）。
+///
+/// 受限令牌下进程枚举只看得到本会话的一小部分进程（实测 31 / 384），
+/// 但顶层窗口枚举不受影响，所以窗口是拿到 pid 的第二条路。
+pub const WINDOW_CLASS: &str = "OrpheusBrowserHost";
+
+/// 网易云的候选进程：进程名匹配 ∪ 主窗口所属进程。
+#[cfg(windows)]
+fn cloudmusic_pids() -> Vec<u32> {
+    let mut pids = crate::win32::process_ids_where(is_cloudmusic_process);
+    for window in crate::win32::windows_of_class(WINDOW_CLASS) {
+        if window.pid != 0 && !pids.contains(&window.pid) {
+            pids.push(window.pid);
+        }
+    }
+    pids
+}
 /// 轮询间隔（spec §11：网易云 0.3 s）。
 pub const POLL_INTERVAL_SECONDS: f64 = 0.3;
 /// 位置静止多久判定为暂停（原版 `_status` 的 0.75 s）。
@@ -333,6 +350,8 @@ pub mod lyric_api {
 
     /// 接口地址（原版 `_load_lyrics`）。
     pub const ENDPOINT: &str = "https://music.163.com/api/song/lyric";
+    /// 搜索接口：内存读不到歌曲 id 时，用「标题 + 歌手」反查。
+    pub const SEARCH_ENDPOINT: &str = "https://music.163.com/api/search/get/web";
     /// 单次请求超时。原版 `lyric_timeout` 是 2 s 量级，这里取 3 s 留一点余量。
     pub const TIMEOUT: Duration = Duration::from_secs(3);
     /// 空歌词的重试间隔（换歌那一拍接口常常还没就绪）。
@@ -352,7 +371,15 @@ pub mod lyric_api {
     }
 
     /// 同步请求一次歌词；网络/解析失败都返回 `None`，由缓存决定要不要重试。
-    pub fn fetch(song_id: &str) -> Option<String> {
+    ///
+    /// `key` 有两种写法：
+    /// - 纯数字：歌曲 id，直接查歌词接口；
+    /// - `s:标题 歌手`：内存读不到 id 时（进程不可见/没有 dll）先搜歌再查。
+    pub fn fetch(key: &str) -> Option<String> {
+        let song_id = match key.strip_prefix("s:") {
+            Some(query) => search_song_id(query)?,
+            None => key.to_string(),
+        };
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .build()
@@ -367,6 +394,51 @@ pub mod lyric_api {
             .ok()?;
         let body = response.body_mut().read_to_string().ok()?;
         parse_response(&body)
+    }
+
+    /// 搜索接口回包里的第一条歌曲 id。
+    pub fn parse_search_id(body: &str) -> Option<String> {
+        let value: Value = serde_json::from_str(body).ok()?;
+        let first = value.get("result")?.get("songs")?.as_array()?.first()?;
+        let id = first.get("id")?;
+        match id.as_str() {
+            Some(text) if !text.is_empty() => Some(text.to_string()),
+            Some(_) => None,
+            None => id.as_u64().map(|value| value.to_string()),
+        }
+    }
+
+    /// 按「标题 歌手」搜歌，返回第一条的 id。
+    pub fn search_song_id(query: &str) -> Option<String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .into();
+        let url = format!("{SEARCH_ENDPOINT}?s={}&type=1&limit=5", encode_query(query));
+        let mut response = agent
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("Referer", "https://music.163.com/")
+            .header("User-Agent", "Mozilla/5.0 Tutools-Halo/1.0")
+            .call()
+            .ok()?;
+        let body = response.body_mut().read_to_string().ok()?;
+        parse_search_id(&body)
+    }
+
+    /// 查询串转义（只保留 RFC 3986 的 unreserved 字符）。
+    pub(crate) fn encode_query(value: &str) -> String {
+        let mut out = String::with_capacity(value.len() * 3);
+        for byte in value.as_bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    out.push(*byte as char);
+                }
+                b' ' => out.push_str("%20"),
+                other => out.push_str(&format!("%{other:02X}")),
+            }
+        }
+        out
     }
 
     /// 每首歌一份的歌词缓存（换歌清空、空结果按间隔重试、在途请求去重）。
@@ -498,7 +570,7 @@ impl NeteasePlayer {
     /// 不可见**不能**直接判「没打开播放器」——GSMTC 走的是用户媒体会话，看得到。
     #[cfg(windows)]
     fn process_running(&mut self) -> bool {
-        if !crate::win32::process_ids_where(is_cloudmusic_process).is_empty() {
+        if !cloudmusic_pids().is_empty() {
             return true;
         }
         self.media_session_available()
@@ -512,7 +584,7 @@ impl NeteasePlayer {
     /// 解析原生状态；返回 `(song_id, position_ms)`。
     #[cfg(windows)]
     fn read_native(&mut self) -> Option<(String, i64)> {
-        let pids = crate::win32::process_ids_where(is_cloudmusic_process);
+        let pids = cloudmusic_pids();
         // 缓存里的 pid 还在就继续用；否则从候选里挑**真正加载了 cloudmusic.dll**
         // 的那个（3.x 同时有几个同前缀进程，第一个不一定带 dll）。
         let cached = self
@@ -631,6 +703,12 @@ impl NeteasePlayer {
         snapshot.player_id = "netease".to_string();
         if snapshot.status == PlaybackStatus::Unavailable {
             snapshot.error = Some(message.to_string());
+        }
+        // 内存读不到歌曲 id 时用「标题 歌手」反查歌词：受限令牌下拿不到网易云
+        // 的进程，但 Windows 媒体会话仍然报曲目，够搜到同一首歌。
+        if snapshot.lrc_text.is_empty() && !snapshot.track.title.is_empty() {
+            let key = format!("s:{} {}", snapshot.track.title, snapshot.track.artist);
+            snapshot.lrc_text = self.lyrics_for(&key);
         }
         snapshot
     }
@@ -787,6 +865,23 @@ mod tests {
     }
 
     #[test]
+    fn search_response_takes_the_first_song_id() {
+        let body = r#"{"result":{"songs":[{"id":1901371647,"name":"海阔天空"},{"id":2}]},"code":200}"#;
+        assert_eq!(lyric_api::parse_search_id(body).as_deref(), Some("1901371647"));
+        // 有的回包把 id 写成字符串。
+        let body = r#"{"result":{"songs":[{"id":"347230"}]}}"#;
+        assert_eq!(lyric_api::parse_search_id(body).as_deref(), Some("347230"));
+        // 没搜到 / 坏 JSON。
+        assert_eq!(lyric_api::parse_search_id(r#"{"result":{"songs":[]}}"#), None);
+        assert_eq!(lyric_api::parse_search_id("not json"), None);
+    }
+
+    #[test]
+    fn search_query_is_percent_encoded() {
+        assert_eq!(lyric_api::encode_query("海阔天空 Beyond"), "%E6%B5%B7%E9%98%94%E5%A4%A9%E7%A9%BA%20Beyond");
+    }
+
+    #[test]
     fn empty_or_broken_lyric_response_is_none() {
         // 纯音乐：接口回的是空歌词。
         assert_eq!(lyric_api::parse_response(r#"{"lrc":{"lyric":""}}"#), None);
@@ -935,9 +1030,9 @@ mod tests {
     fn real_machine_reads_current_track() {
         #[cfg(windows)]
         {
-            let pids = crate::win32::process_ids_where(is_cloudmusic_process);
+            let pids = cloudmusic_pids();
             println!(
-                "netease diagnostics: process_ids({PROCESS_NAME})={pids:?}（{} 个）",
+                "netease diagnostics: process_ids({PROCESS_NAME})={pids:?}（{} 个，含窗口类兜底）",
                 pids.len()
             );
             for pid in &pids {

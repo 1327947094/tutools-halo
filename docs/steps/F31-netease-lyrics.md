@@ -63,3 +63,25 @@
 - 纯音乐（`nolyric` / 空 `lrc`）最多试 8 次后停手，界面维持「没有歌词」。
 - 歌词接口是公开只读接口，不需要登录；带 Referer 只是为了少被限流。
 - 换歌的 1.5 s 内设备上会先空一拍（旧歌词已清、新歌词未到），与原版一致。
+
+## 7. 进程不可见时的两条兜底
+
+用户实测（m02710/m02719/m02802）：同一个 halo.exe，**普通双击启动只枚举到 31 个进程**，
+以管理员身份启动才有 380+；而同一台机器上普通 `cmd` 里 `(Get-Process).Count` = 384、
+`cloudmusic` 进程 3 个。原版用的是同一个 Toolhelp API，所以差别在进程上下文（受限令牌 /
+安全软件 hook），不在 API 选择 —— 换 `EnumProcesses` 也仍是 31。
+
+两条兜底，都不依赖「枚举出网易云进程」：
+
+1. **窗口类拿 pid**：`windows_of_class("OrpheusBrowserHost")`（原版 `_NETEASE_WINDOW_CLASS`）
+   给出顶层窗口所属 pid，窗口枚举不受进程枚举限制。`cloudmusic_pids()` =
+   进程名匹配 ∪ 窗口 pid，`process_running` 与 `read_native` 都用它。
+2. **按「标题 歌手」搜歌取歌词**：内存读不到歌曲 id 时（进程不可见、或 3.x 没带
+   `cloudmusic.dll`），降级路径用 GSMTC 会话里的标题/歌手请求
+   `https://music.163.com/api/search/get/web` 取第一条 id，再走歌词接口。
+   歌词缓存的键因此支持两种写法：纯数字（歌曲 id）与 `s:标题 歌手`（先搜后取）。
+
+诊断入口：`halo.exe --netease-probe`（双击 `target\release\netease-probe.cmd`），
+会打印自身 pid/会话、两种枚举计数、窗口类 pid、模块、playingList、按 AUMID 过滤的会话
+以及**所有** GSMTC 会话，并把同样内容写到 exe 旁边的 `netease-probe.txt`。
+

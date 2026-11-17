@@ -781,20 +781,38 @@ fn run_netease_probe() -> i32 {
         }
     }
 
+    let window_pids: Vec<u32> = halo_players::win32::windows_of_class(halo_players::netease::WINDOW_CLASS)
+        .into_iter()
+        .filter(|window| window.pid != 0)
+        .map(|window| window.pid)
+        .collect();
+    say!(
+        "[2a] 窗口类 {} 的 pid：{window_pids:?}",
+        halo_players::netease::WINDOW_CLASS
+    );
     let pids = halo_players::win32::process_ids_where(halo_players::netease::is_cloudmusic_process);
-    say!("[2] 网易云进程的 pid：{pids:?}");
-    if let Some(pid) = pids.first() {
-        match halo_players::win32::module_info(*pid, MODULE_NAME) {
-            Some(module) => say!(
-                "[3] 模块 {MODULE_NAME}：base=0x{:x} size=0x{:x} path={}",
-                module.base,
-                module.size,
-                module.path
-            ),
-            None => say!("[3] 模块 {MODULE_NAME}：未找到（3.x 新版可能不带这个 dll）"),
+    say!("[2] 进程名匹配的 pid：{pids:?}");
+    let mut candidates = pids.clone();
+    for pid in &window_pids {
+        if !candidates.contains(pid) {
+            candidates.push(*pid);
         }
-    } else {
+    }
+    let with_module = candidates
+        .iter()
+        .find(|pid| halo_players::win32::module_info(**pid, MODULE_NAME).is_some());
+    if let Some(pid) = with_module {
+        let module = halo_players::win32::module_info(*pid, MODULE_NAME).unwrap();
+        say!(
+            "[3] 模块 {MODULE_NAME}：pid={pid} base=0x{:x} size=0x{:x} path={}",
+            module.base,
+            module.size,
+            module.path
+        );
+    } else if candidates.is_empty() {
         say!("[3] 模块：进程都没找到，跳过");
+    } else {
+        say!("[3] 模块 {MODULE_NAME}：候选 {candidates:?} 都没有（或无权读取模块）");
     }
 
     match halo_players::netease::playing_list::path() {
@@ -825,6 +843,11 @@ fn run_netease_probe() -> i32 {
         snapshot.error
     );
     media.close();
+
+    say!("[5a] 所有 GSMTC 会话（不过滤）：");
+    for line in halo_players::gsmtc::session_summary() {
+        say!("    {line}");
+    }
 
     // 双击启动时控制台一闪就没，把同样的内容落一份到 exe 旁边。
     let target = std::env::current_exe()
