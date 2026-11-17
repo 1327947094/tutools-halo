@@ -75,7 +75,7 @@ TempoHub 把下载过的东西存在缓存目录里，两份文件：
 - 选目录对话框是 shell32 老式「浏览文件夹」，没有 `QFileDialog` 的新式边栏；功能等价。
 
 
-## 5. 后续调整（2026-11-17 16:30 / 16:50）
+## 5. 后续调整（2026-11-17 16:30 / 16:50 / 17:10）
 
 - 卡底那条下发条整条删掉；「下发到设备」搬到卡顶说明行，排在「读取本机 TempoHub 预览」左边。
   二次确认就地完成：点一下按钮变红「确认写入」，旁边多出「取消」，再点才真正写设备。
@@ -84,5 +84,10 @@ TempoHub 把下载过的东西存在缓存目录里，两份文件：
 - 下发时本地没有资源就先下载（原版 download_scene_resource 的行为）：WinHTTP、8 MiB 上限、
   按 resource_sha256 校验，落到 <数据目录>/scene-preview-cache/v1/resources/<file_name>.bin，再照常下发。
 - 诊断命令：--fetch-scene <file_name> 单独跑这条下载链路（不连设备），成功会打印缓存路径与字节数。
+- 索引里没有 resource_url 的场景（时钟 11 张、频谱 4 张）是设备内置画面：原版
+  `_select_scene` 在这种情况下走 `controller.set_preset(category, resource_id)`，不带文件。
+  我们也照做 —— `preset_for(entry)` 判定后发 `SelectPreset`，卡片 chip 显示「内置」，
+  下发判定把它算作可下发（此前一律显示「无资源」并禁用，用户点「场景 01」时看着像坏了）。
+  确认这一步仍然保留：选中卡片 → 卡顶「下发到设备」→「确认写入」，因为写设备有风险，原版是点卡片即发。
 
 截图：docs/ui/screen-page.png（6 个场景可下发时）、docs/ui/screen-page-empty.png（一个都没读到预览时）。

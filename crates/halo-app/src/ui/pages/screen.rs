@@ -321,8 +321,13 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         let downloadable = selected_entry
             .as_ref()
             .is_some_and(|entry| entry.resource_url.as_deref().is_some_and(|url| !url.trim().is_empty()));
+        // 时钟 / 频谱这类没有资源文件的分类走设备内置预设（原版 `set_preset(category, resource_id)`）。
+        let preset = selected_entry
+            .as_ref()
+            .and_then(preset_for)
+            .is_some();
         let eligible = controller.scene_apply_eligibility(
-            has_file || downloadable,
+            has_file || downloadable || preset,
             selected_entry.as_ref().map(|entry| entry.scene),
         );
         let confirm_id = egui::Id::new(SCENE_APPLY_CONFIRM_ID);
@@ -401,14 +406,25 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         }
         if confirm_click {
             if let Some(entry) = selected_entry.as_ref() {
-                // 本地有文件就直接下发；没有就按 resource_url 下载一次（原版行为）。
-                let path = match library.filter(|library| library.has_file(&entry.file_name)) {
-                    Some(library) => Ok(library.file_path(&entry.file_name)),
-                    None => scene_fetch::ensure_resource(&cache_dir, entry),
+                // 三条路：本地有文件直接下发；没有资源地址的是设备内置画面（发预设号）；
+                // 其余按 resource_url 下载一次再下发 —— 与原版 _select_scene 的分支一致。
+                let local = library.filter(|library| library.has_file(&entry.file_name));
+                let result = match (local, preset_for(entry)) {
+                    (Some(library), _) => controller.apply_scene(
+                        entry.category,
+                        entry.scene,
+                        &library.file_path(&entry.file_name),
+                    ),
+                    (None, Some((preset, preset_scene))) => {
+                        controller.select_preset(preset, preset_scene);
+                        Ok(())
+                    }
+                    (None, None) => scene_fetch::ensure_resource(&cache_dir, entry)
+                        .and_then(|path| {
+                            controller.apply_scene(entry.category, entry.scene, &path)
+                        }),
                 };
-                match path
-                    .and_then(|path| controller.apply_scene(entry.category, entry.scene, &path))
-                {
+                match result {
                     Ok(()) => controller.set_status(format!(
                         "已下发场景 {:02}/{:02}：{}",
                         entry.category,
@@ -803,19 +819,21 @@ fn scene_cell(
     }
 
     if !has_file {
-        // 有 resource_url 的场景点下发时会自动下载，不算缺文件；只是提一句要先下载。
-        let (label, kind, width) = if entry
+        // 三种缺资源状态：能下载的、设备内置的、真的没有的（原版会提示先在 TempoHub 打开该分类）。
+        let (label, kind) = if entry
             .resource_url
             .as_deref()
             .is_some_and(|url| !url.trim().is_empty())
         {
-            ("需下载", Chip::Neutral, 56.0)
+            ("需下载", Chip::Neutral)
+        } else if preset_for(entry).is_some() {
+            ("内置", Chip::Neutral)
         } else {
-            ("无资源", Chip::Danger, 56.0)
+            ("无资源", Chip::Danger)
         };
         let chip_rect = egui::Rect::from_min_size(
             egui::pos2(image.left() + 8.0, image.bottom() - 8.0 - 24.0),
-            egui::vec2(width, 24.0),
+            egui::vec2(56.0, 24.0),
         );
         let mut chip_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -914,6 +932,21 @@ fn scene_display_name(file_name: &str) -> String {
     } else {
         short
     }
+}
+
+/// 索引里没有资源地址的场景（时钟、频谱）是设备内置画面：原版直接
+/// `set_preset(category, resource_id)`，不需要下发任何文件。
+fn preset_for(entry: &SceneEntry) -> Option<(UiPreset, u8)> {
+    if entry
+        .resource_url
+        .as_deref()
+        .is_some_and(|url| !url.trim().is_empty())
+    {
+        return None;
+    }
+    let preset = UiPreset::from_byte(entry.category)?;
+    let scene = u8::try_from(entry.resource_id).ok()?;
+    Some((preset, scene))
 }
 
 /// 分类胶囊：上行分类名、下行「已读取 N/M」，选中时琥珀描边。
