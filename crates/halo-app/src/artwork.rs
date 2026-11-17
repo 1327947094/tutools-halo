@@ -557,12 +557,27 @@ pub fn fetch_cover(url: &str) -> Result<Arc<CoverImage>, String> {
 
 #[cfg(windows)]
 fn fetch_bytes(url: &HttpUrl) -> Result<(String, Vec<u8>), String> {
-    winhttp::get(url)
+    winhttp::get(url, MAX_IMAGE_BYTES)
 }
 
 #[cfg(not(windows))]
 fn fetch_bytes(_url: &HttpUrl) -> Result<(String, Vec<u8>), String> {
     Err("封面抓取只支持 Windows（WinHTTP）".to_string())
+}
+
+/// 抓一个 https 地址的原始字节（场景资源下载用，上限由调用方给）。
+///
+/// 与封面共用一条 WinHTTP 通道：连接/接收超时一致，字节上限不同（场景允许 8 MiB）。
+#[cfg(windows)]
+pub fn fetch_bytes_capped(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let parsed = validate_url(url).map_err(|reject| reject.message().to_string())?;
+    let (_, body) = winhttp::get(&parsed, max_bytes)?;
+    Ok(body)
+}
+
+#[cfg(not(windows))]
+pub fn fetch_bytes_capped(_url: &str, _max_bytes: usize) -> Result<Vec<u8>, String> {
+    Err("场景资源下载只支持 Windows（WinHTTP）".to_string())
 }
 
 #[cfg(windows)]
@@ -580,7 +595,7 @@ mod winhttp {
         WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     };
 
-    use super::{HttpUrl, CONNECT_TIMEOUT_MS, MAX_IMAGE_BYTES, RECEIVE_TIMEOUT_MS, USER_AGENT};
+    use super::{HttpUrl, CONNECT_TIMEOUT_MS, RECEIVE_TIMEOUT_MS, USER_AGENT};
 
     /// WinHTTP 句柄在失败路径上也必须关；用 RAII 包一层。
     struct Handle(*mut c_void);
@@ -595,7 +610,7 @@ mod winhttp {
         }
     }
 
-    pub(super) fn get(url: &HttpUrl) -> Result<(String, Vec<u8>), String> {
+    pub(super) fn get(url: &HttpUrl, max_bytes: usize) -> Result<(String, Vec<u8>), String> {
         let agent = wide(USER_AGENT);
         let session = unsafe {
             WinHttpOpen(
@@ -665,8 +680,8 @@ mod winhttp {
             return Err(format!("HTTP 状态码 {status}"));
         }
         if let Some(length) = query_number(request.0, WINHTTP_QUERY_CONTENT_LENGTH) {
-            if length as usize > MAX_IMAGE_BYTES {
-                return Err(format!("封面超过 {MAX_IMAGE_BYTES} 字节上限"));
+            if length as usize > max_bytes {
+                return Err(format!("响应超过 {max_bytes} 字节上限"));
             }
         }
         let content_type = query_text(request.0, WINHTTP_QUERY_CONTENT_TYPE).unwrap_or_default();
@@ -688,8 +703,8 @@ mod winhttp {
                 break;
             }
             body.extend_from_slice(&buffer[..read as usize]);
-            if body.len() > MAX_IMAGE_BYTES {
-                return Err(format!("封面超过 {MAX_IMAGE_BYTES} 字节上限"));
+            if body.len() > max_bytes {
+                return Err(format!("响应超过 {max_bytes} 字节上限"));
             }
         }
         Ok((content_type, body))

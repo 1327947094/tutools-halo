@@ -9,9 +9,10 @@ mod folder_picker;
 mod lrc_picker;
 mod player_icons;
 mod player_worker;
+mod scene_fetch;
 mod ui;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 页面标识（与原版 --page 语义对齐，但本轮重新设计为子命令 + 选项）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +98,8 @@ pub struct CliOptions {
     pub lyric_probe_step: Option<usize>,
     /// `--lyric-probe-text <文本>`：走生产路径发任意一段文字（诊断单行用）。
     pub lyric_probe_text: Option<String>,
+    /// `--fetch-scene <缓存文件名>`：走场景下载链路把一份资源存进缓存（不连设备）。
+    pub fetch_scene: Option<String>,
     /// 无窗口自检：托盘图标 NIM_ADD → 300 ms → NIM_DELETE，不常驻。
     pub tray_self_test: bool,
     /// 无窗口自检：HKCU Run 写入 → 读回 → 清理，退出码 0/3（3=环境拒绝写注册表）。
@@ -142,6 +145,13 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                     .get(index + 1)
                     .ok_or_else(|| "--lyric-probe-text 需要一段文本".to_string())?;
                 options.lyric_probe_text = Some(value.clone());
+                index += 1;
+            }
+            "--fetch-scene" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--fetch-scene 需要一个缓存文件名".to_string())?;
+                options.fetch_scene = Some(value.clone());
                 index += 1;
             }
             "--tray-self-test" => options.tray_self_test = true,
@@ -264,6 +274,10 @@ fn main() {
 
     if let Some(text) = options.lyric_probe_text.clone() {
         std::process::exit(run_probe_text(&text));
+    }
+
+    if let Some(file_name) = options.fetch_scene.clone() {
+        std::process::exit(run_fetch_scene(&data_dir, &file_name));
     }
 
     // F01：只有 GUI 模式才占单实例互斥量；--self-test / --diagnose 等无窗口
@@ -1419,10 +1433,46 @@ fn run_probe_text(text: &str) -> i32 {
     }
 }
 
+/// `--fetch-scene <缓存文件名>`：按内置索引找到这一条，走生产下载链路存进缓存（不连设备）。
+fn run_fetch_scene(data_dir: &Path, file_name: &str) -> i32 {
+    use crate::ui::pages::scene_library::{bundled_index, TEMPOHUB_CACHE_DIR};
+
+    let index = match bundled_index() {
+        Ok(index) => index,
+        Err(error) => {
+            println!("[失败] 读内置索引：{error}");
+            return 1;
+        }
+    };
+    let Some(entry) = index.by_file_name(file_name) else {
+        println!("[失败] 内置索引里没有这个文件：{file_name}");
+        return 1;
+    };
+    println!(
+        "[场景] {:02}/{:02} · {} · 资源 {}",
+        entry.category,
+        entry.scene,
+        entry.file_name,
+        entry.resource_url.as_deref().unwrap_or("（无 resource_url）")
+    );
+
+    let cache = data_dir.join(TEMPOHUB_CACHE_DIR);
+    match scene_fetch::ensure_resource(&cache, entry) {
+        Ok(path) => {
+            let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            println!("[已缓存] {} · {size} 字节", path.display());
+            0
+        }
+        Err(error) => {
+            println!("[失败] {error}");
+            1
+        }
+    }
+}
+
 /// 三十个互不相同的字，方便在屏幕上数「停在第几个字」。
 ///
-/// 以前用「一二三四…」循环，16 字和 26 字都停在「六」，没法区分；
-/// 换成天干地支后每个位置的字都不同：16=己、18=辛、26=午、40=十（绕回）。
+/// 以前用「一二三四…」循环，16 字和 26 字都停在「六」，没法区分；/// 换成天干地支后每个位置的字都不同：16=己、18=辛、26=午、40=十（绕回）。
 fn counted_text(chars: usize) -> String {
     const POOL: [&str; 30] = [
         "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "甲", "乙", "丙", "丁", "戊",

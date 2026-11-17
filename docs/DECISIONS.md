@@ -77,3 +77,5 @@
 | 2026-11-17 15:20 | 导入结果落在 <数据目录>/scene-preview-cache/v1，不动 TempoHub 自己的目录 | 与原版 _decoded_cache_root() 的位置、「清除预览缓存」只删解码缓存的行为一致 | scene_library::TEMPOHUB_CACHE_DIR |
 
 | 2026-11-17 16:30 | 「下发到设备」从卡底搬到卡顶说明行；卡底下发条删除；网格只列有本地资源文件的场景 | 用户看截图要求：红色区域（底部条）不要、按钮放绿框位置、没有本地文件的场景不显示；没资源的卡片点下去只会报错 | screen.rs scene_card / scene_library_body |
+| 2026-11-17 16:50 | 场景没有本地资源时，点下发按索引的 resource_url 现下载（WinHTTP，8 MiB，sha256 校验），缓存到 scene-preview-cache/v1/resources | 原版 download_scene_resource 就是这么做的；TempoHub 本机只下过 1 个场景，不下载的话网格只能显示 1 张 | crates/halo-app/src/scene_fetch.rs |
+| 2026-11-17 16:50 | 网格只列「有预览或有本地资源」的场景，缺资源的挂「需下载」、无 resource_url 的挂「无资源」 | 用户反馈读到了 102/189 预览却一张都不显示；资源可下载后再拿 has_file 当过滤条件就过头了 | screen.rs scene_library_body / scene_cell |

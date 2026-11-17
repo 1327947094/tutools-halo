@@ -359,6 +359,11 @@ fn export_one(source: &Path, expected_sha256: &str, target: &Path) -> Option<boo
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
+    sha256_hex(bytes)
+}
+
+/// 字节的 SHA-256 小写十六进制（场景资源校验也用这一条）。
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher

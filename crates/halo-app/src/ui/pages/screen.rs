@@ -21,6 +21,7 @@ use halo_core::protocol::constants::{
 use halo_core::scene_index::SceneEntry;
 
 use crate::controller::HaloController;
+use crate::scene_fetch;
 use crate::ui::pages::page_title;
 use crate::ui::pages::scene_library::{self, SceneLibrary};
 use crate::ui::theme::{self, colors};
@@ -316,8 +317,12 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             (Some(library), Some(entry)) => library.has_file(&entry.file_name),
             _ => false,
         };
+        // 没有本地文件但索引里给了 resource_url 时，点下发会先下载（原版行为），所以不算拦路。
+        let downloadable = selected_entry
+            .as_ref()
+            .is_some_and(|entry| entry.resource_url.as_deref().is_some_and(|url| !url.trim().is_empty()));
         let eligible = controller.scene_apply_eligibility(
-            has_file,
+            has_file || downloadable,
             selected_entry.as_ref().map(|entry| entry.scene),
         );
         let confirm_id = egui::Id::new(SCENE_APPLY_CONFIRM_ID);
@@ -395,9 +400,15 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             ui.ctx().request_repaint();
         }
         if confirm_click {
-            if let (Some(entry), Some(library)) = (selected_entry.as_ref(), library) {
-                let path = library.file_path(&entry.file_name);
-                match controller.apply_scene(entry.category, entry.scene, &path) {
+            if let Some(entry) = selected_entry.as_ref() {
+                // 本地有文件就直接下发；没有就按 resource_url 下载一次（原版行为）。
+                let path = match library.filter(|library| library.has_file(&entry.file_name)) {
+                    Some(library) => Ok(library.file_path(&entry.file_name)),
+                    None => scene_fetch::ensure_resource(&cache_dir, entry),
+                };
+                match path
+                    .and_then(|path| controller.apply_scene(entry.category, entry.scene, &path))
+                {
                     Ok(()) => controller.set_status(format!(
                         "已下发场景 {:02}/{:02}：{}",
                         entry.category,
@@ -565,7 +576,8 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
     });
     ui.data_mut(|data| data.insert_temp(category_id, category));
 
-    // 只列有本地资源文件的场景：没有文件的发不出去，留在网格里只会点出一个错误。
+    // 只列读得到预览（或有本地资源）的场景：没有预览、也没有资源的场景连图都画不出来。
+    // 资源缺失不再挡路 —— 点下发时会按 resource_url 下载（见 scene_fetch）。
     let visible: Vec<(usize, &SceneEntry)> = index
         .scenes()
         .iter()
@@ -574,19 +586,25 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
             Some(value) => entry.category == value,
             None => true,
         })
-        .filter(|(_, entry)| library.has_file(&entry.file_name))
+        .filter(|(_, entry)| {
+            library.has_preview(&entry.file_name) || library.has_file(&entry.file_name)
+        })
         .collect();
+
+    let available = index
+        .scenes()
+        .iter()
+        .filter(|entry| {
+            library.has_preview(&entry.file_name) || library.has_file(&entry.file_name)
+        })
+        .count();
 
     ui.add_space(theme::space::M);
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!(
-                "显示 {} / {} 个可下发场景",
-                visible.len(),
-                library.present_count()
-            ))
-            .size(11.5)
-            .color(colors::MUTED),
+            egui::RichText::new(format!("显示 {} / {available} 个场景", visible.len()))
+                .size(11.5)
+                .color(colors::MUTED),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
@@ -617,8 +635,8 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
             if visible.is_empty() {
                 widgets::empty_state(
                     ui,
-                    "没有可下发的场景",
-                    "在 TempoHub 里下载场景后，点「读取本机 TempoHub 预览」再试",
+                    "还没有可显示的场景",
+                    "点上面的「读取本机 TempoHub 预览」把本机预览读进来",
                 );
             } else {
                 draw_scene_grid(ui, library, &visible, &mut selection, &mut loader);
@@ -785,9 +803,19 @@ fn scene_cell(
     }
 
     if !has_file {
+        // 有 resource_url 的场景点下发时会自动下载，不算缺文件；只是提一句要先下载。
+        let (label, kind, width) = if entry
+            .resource_url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty())
+        {
+            ("需下载", Chip::Neutral, 56.0)
+        } else {
+            ("无资源", Chip::Danger, 56.0)
+        };
         let chip_rect = egui::Rect::from_min_size(
             egui::pos2(image.left() + 8.0, image.bottom() - 8.0 - 24.0),
-            egui::vec2(64.0, 24.0),
+            egui::vec2(width, 24.0),
         );
         let mut chip_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -795,7 +823,7 @@ fn scene_cell(
                 .max_rect(chip_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        widgets::status_chip(&mut chip_ui, "缺文件", Chip::Danger);
+        widgets::status_chip(&mut chip_ui, label, kind);
     }
 
     response
