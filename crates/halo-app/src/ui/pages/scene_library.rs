@@ -26,6 +26,8 @@ pub const MISSING_SAMPLE_LIMIT: usize = 3;
 #[derive(Debug)]
 pub struct SceneLibrary {
     dir: PathBuf,
+    /// 只给测试与诊断用（界面上不再显示索引文件名）。
+    #[allow(dead_code)]
     index_path: PathBuf,
     index: SceneIndex,
     /// 缺失的资源文件名，保持索引里的官方顺序。
@@ -92,6 +94,7 @@ impl SceneLibrary {
     }
 
     /// 实际采用的索引文件（目录里没有标准名时可能是别的 `*index*.json`）。
+    #[allow(dead_code)]
     pub fn index_path(&self) -> &Path {
         &self.index_path
     }
@@ -121,7 +124,8 @@ impl SceneLibrary {
         self.preview_files.len()
     }
 
-    /// 缺失文件的示例（官方顺序，最多 `MISSING_SAMPLE_LIMIT` 条）。
+    /// 缺失文件的示例（官方顺序，最多 `MISSING_SAMPLE_LIMIT` 条）。界面只报数量，保留给测试与诊断。
+    #[allow(dead_code)]
     pub fn missing_sample(&self) -> &[String] {
         let limit = self.missing.len().min(MISSING_SAMPLE_LIMIT);
         &self.missing[..limit]

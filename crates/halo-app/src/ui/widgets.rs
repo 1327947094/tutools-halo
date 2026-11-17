@@ -383,6 +383,11 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
     sized_button(ui, label, 0.0, theme::PRIMARY_HEIGHT, Kind::Primary)
 }
 
+/// 定宽主按钮（「发送到屏幕」与右侧次按钮同高、成组出现）。
+pub fn primary_button_sized(ui: &mut egui::Ui, label: &str, width: f32) -> bool {
+    sized_button(ui, label, width, theme::PRIMARY_HEIGHT, Kind::Primary)
+}
+
 /// 满宽主按钮：歌词来源卡里「选择本地 LRC」是整行按钮。
 pub fn wide_primary_button(ui: &mut egui::Ui, label: &str) -> bool {
     sized_button(

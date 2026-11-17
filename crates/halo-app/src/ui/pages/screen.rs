@@ -1,12 +1,14 @@
-//! 屏幕页：自定义文字（32×8 点阵预览）+ 纯色 + 场景网格。
+//! 屏幕页（对齐原版「像素屏」页）：自定义文字卡 + 场景卡，两张卡上下排。
 //!
-//! 字符上限本来就是设备侧的规则：静态布局 16 字、滚动布局 32 字（计划 §2.5）。
+//! 自定义文字：一行输入框 +「发送到屏幕」+「选择屏幕纯色」（点开才展开纯色行）。
+//! 文字效果（静态 / 滚动 / 上下切换）由歌词页的「文字效果」决定，本页不再重复一组按钮。
+//! 字符上限本来就是设备侧的规则：静态布局 16 字、滚动布局 32 字（计划 §2.5）；
 //! 这里在前端就拦住超限，避免发出会被设备拒绝的帧。
 //!
 //! 场景网格（F11/F13）只读本地目录里的索引与资源文件：索引里的 preview_url /
 //! resource_url 是联网地址，这里一律不碰；选中结果只留在本页 egui memory。
-//! F12 的下发条在场景卡底部：行内二次确认之后才走 `controller.apply_scene`，
-//! 守卫（连接 / 型号 / 保留号 / 文件长度）都在 controller 里，本页只负责画原因。
+//! 网格在卡内滚动、下发条固定在卡底（F12：行内二次确认之后才走 `controller.apply_scene`，
+//! 守卫（连接 / 型号 / 保留号 / 文件长度）都在 controller 里，本页只负责画原因）。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,8 +16,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 use halo_core::protocol::constants::{
-    TextColor, TextLayout, UiPreset, A106_SCROLL_TEXT_MAX_CHARACTERS,
-    A106_STATIC_TEXT_MAX_CHARACTERS,
+    TextColor, UiPreset, A106_SCROLL_TEXT_MAX_CHARACTERS, A106_STATIC_TEXT_MAX_CHARACTERS,
 };
 use halo_core::scene_index::SceneEntry;
 
@@ -25,17 +26,23 @@ use crate::ui::pages::scene_library::SceneLibrary;
 use crate::ui::theme::{self, colors};
 use crate::ui::widgets::{self, Chip};
 
+/// 「发送到屏幕」的定宽（与右侧次按钮成组）。
+const SEND_BUTTON_WIDTH: f32 = 112.0;
+/// 「选择屏幕纯色」的定宽。
+const SOLID_BUTTON_WIDTH: f32 = 124.0;
+/// 「选择屏幕纯色」展开态，只存在本页 egui memory。
+const SOLID_ROW_ID: &str = "halo-screen-solid-row";
+
 pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
-    page_title(ui, "屏幕", "自定义文字 · 纯色 · 场景");
+    page_title(ui, "像素屏", "");
 
     let connected = controller.device().connected;
-    widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
-        text_card(&mut columns[0], controller, connected);
-        solid_card(&mut columns[1], controller, connected);
-    });
+    text_card(ui, controller, connected);
 
     ui.add_space(theme::PAGE_SPACING);
-    scene_card(ui, controller);
+    // 场景卡吃掉剩余高度：网格在卡内滚动，下发条固定在卡底，不跟着 189 个场景跑到页面最下面。
+    let height = (ui.available_height() - 2.0).max(420.0);
+    scene_card(ui, controller, height);
 }
 
 fn text_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool) {
@@ -57,85 +64,67 @@ fn text_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool
         ui.add_space(theme::space::M);
 
         let mut buffer = controller.draft().custom_text.clone();
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut buffer)
-                .desired_width(ui.available_width())
-                .hint_text("输入要显示在点阵屏上的文字")
-                .font(theme::body(14.0)),
-        );
-        if response.changed() {
-            controller.draft_mut().custom_text = buffer.clone();
-        }
         let count = buffer.chars().count();
+        let mut send = false;
+        let mut toggle_solid = false;
+
+        let gap = ui.spacing().item_spacing.x;
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("{count} / {limit} 字"))
-                    .font(theme::number(11.0))
-                    .color(if count > limit {
-                        colors::DANGER
-                    } else {
-                        colors::MUTED
-                    }),
+            let buttons = SEND_BUTTON_WIDTH + SOLID_BUTTON_WIDTH + gap * 2.0;
+            let edit_width = (ui.available_width() - buttons).max(160.0);
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut buffer)
+                    .desired_width(edit_width)
+                    .hint_text("你好，Halo")
+                    .font(theme::body(14.0)),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(if layout.is_scroll() {
-                        "滚动布局上限 32 字"
-                    } else {
-                        "静态布局上限 16 字"
-                    })
-                    .size(11.0)
-                    .color(colors::MUTED),
-                );
-            });
-        });
-
-        ui.add_space(theme::space::M);
-        widgets::section_label(ui, "文字效果");
-        ui.add_space(theme::space::XS);
-        ui.horizontal_wrapped(|ui| {
-            for candidate in TextLayout::ALL {
-                if widgets::choice_button(ui, layout_label(candidate), candidate == layout) {
-                    controller.draft_mut().text_layout = candidate;
-                }
+            if response.changed() {
+                controller.draft_mut().custom_text = buffer.clone();
             }
-        });
-
-        ui.add_space(theme::space::M);
-        widgets::section_label(ui, "文字颜色");
-        ui.add_space(theme::space::XS);
-        ui.horizontal_wrapped(|ui| {
-            for candidate in [
-                TextColor::White,
-                TextColor::Red,
-                TextColor::Green,
-                TextColor::Blue,
-                TextColor::Yellow,
-                TextColor::Cyan,
-                TextColor::Magenta,
-            ] {
-                if color_swatch(ui, candidate, candidate == color) {
-                    controller.draft_mut().text_color = candidate;
-                }
-            }
-        });
-
-        ui.add_space(theme::space::L);
-        matrix_preview(ui, &buffer, color);
-
-        ui.add_space(theme::space::L);
-        ui.horizontal(|ui| {
+            ui.add_space(gap);
             let valid = connected && !buffer.trim().is_empty() && count <= limit;
             ui.add_enabled_ui(valid, |ui| {
-                if widgets::primary_button(ui, "发送到屏幕") {
-                    controller.send_custom_text(&buffer, layout, color);
-                    controller.set_status("已发送自定义文字");
-                }
+                send = widgets::primary_button_sized(ui, "发送到屏幕", SEND_BUTTON_WIDTH);
             });
-            if widgets::button(ui, "退出歌词模式") {
-                controller.leave_lyric_mode();
-            }
+            toggle_solid = widgets::button_sized(ui, "选择屏幕纯色", SOLID_BUTTON_WIDTH);
         });
+
+        ui.add_space(theme::space::S);
+        if count > 0 {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{count} / {limit} 字"))
+                        .font(theme::number(11.0))
+                        .color(if count > limit {
+                            colors::DANGER
+                        } else {
+                            colors::MUTED
+                        }),
+                );
+            });
+        }
+
+        let solid_id = egui::Id::new(SOLID_ROW_ID);
+        let mut solid_open = ui
+            .data(|data| data.get_temp::<bool>(solid_id))
+            .unwrap_or(false);
+        if toggle_solid {
+            solid_open = !solid_open;
+        }
+        if solid_open {
+            ui.add_space(theme::space::M);
+            solid_row(ui, controller, connected);
+        }
+        ui.data_mut(|data| data.insert_temp(solid_id, solid_open));
+
+        if send {
+            controller.send_custom_text(&buffer, layout, color);
+            controller.set_status("已发送自定义文字");
+        }
+        if !buffer.trim().is_empty() {
+            ui.add_space(theme::space::L);
+            matrix_preview(ui, &buffer, color);
+        }
         if !connected {
             ui.add_space(theme::space::S);
             widgets::muted(ui, "连接音响后可发送；文字写入会中断当前歌词。");
@@ -143,27 +132,24 @@ fn text_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool
     });
 }
 
-fn solid_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool) {
-    widgets::panel(ui, |ui| {
-        widgets::card_header(ui, "纯色", Some(("整屏", Chip::Offline)));
-        ui.add_space(theme::space::M);
-        widgets::muted(ui, "整屏填色会覆盖当前画面，用于校色与快速复位。");
-        ui.add_space(theme::space::M);
-        ui.add_enabled_ui(connected, |ui| {
-            for pair in [0usize, 2] {
-                widgets::grid_row(ui, 2, theme::space::S, 56.0, |ui, offset| {
-                    let (name, rgb) = SOLID_COLORS[pair + offset];
-                    if solid_tile(ui, name, rgb) {
-                        controller.set_pixel_color(rgb.0, rgb.1, rgb.2);
-                        controller.set_status("已发送整屏纯色");
-                    }
-                });
-                if pair == 0 {
-                    ui.add_space(theme::space::S);
+/// 「选择屏幕纯色」展开后的整屏填色行。
+fn solid_row(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool) {
+    widgets::section_label(ui, "屏幕纯色");
+    ui.add_space(theme::space::XS);
+    ui.add_enabled_ui(connected, |ui| {
+        ui.horizontal(|ui| {
+            for (name, rgb) in SOLID_COLORS {
+                if solid_tile(ui, name, rgb) {
+                    controller.set_pixel_color(rgb.0, rgb.1, rgb.2);
+                    controller.set_status("已发送整屏纯色");
                 }
             }
         });
     });
+    if !connected {
+        ui.add_space(theme::space::XS);
+        widgets::muted(ui, "连接音响后可发送整屏纯色。");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -179,25 +165,32 @@ const SCENE_DIR_BUFFER_ID: &str = "halo-scene-directory-buffer";
 const SCENE_SCAN_ID: &str = "halo-scene-scan";
 /// 选中的场景 file_name；空串表示没选。只存在本页 egui memory。
 const SCENE_SELECTION_ID: &str = "halo-scene-selection";
-/// 名称搜索词。
-const SCENE_SEARCH_ID: &str = "halo-scene-search";
 /// 分类筛选（u8）；没存 = 全部。
 const SCENE_CATEGORY_ID: &str = "halo-scene-category";
 /// 下发二次确认态：值是待确认的 file_name（空串 = 没有确认态）。
 const SCENE_APPLY_CONFIRM_ID: &str = "halo-scene-apply-confirm";
+/// 「设置资源目录」展开态。
+const SCENE_DIR_EDIT_ID: &str = "halo-scene-directory-editing";
 
-/// 卡片最小宽度（需求里的 148）。
-const SCENE_CELL_MIN_WIDTH: f32 = 148.0;
-/// 卡片高度。
-const SCENE_CELL_HEIGHT: f32 = 92.0;
-/// 缩略图边长：卡片高 92，上下各留 8。
-const SCENE_THUMB_SIZE: f32 = 76.0;
+/// 「设置资源目录」按钮宽度。
+const DIR_BUTTON_WIDTH: f32 = 118.0;
+/// 「重新扫描」按钮宽度。
+const RESCAN_BUTTON_WIDTH: f32 = 96.0;
+
+/// 场景卡最小宽度：两列时每格至少这么宽，再窄就退成一列。
+const SCENE_CELL_MIN_WIDTH: f32 = 320.0;
+/// 场景卡图片区相对卡宽的比例（截图里预览图约占卡片 2/3 高）。
+const SCENE_IMAGE_RATIO: f32 = 0.30;
+/// 场景卡图片区最小高度。
+const SCENE_IMAGE_MIN_HEIGHT: f32 = 96.0;
+/// 场景卡图片区最大高度。
+const SCENE_IMAGE_MAX_HEIGHT: f32 = 150.0;
+/// 图片下方的说明行高度（「场景 01」）。
+const SCENE_CAPTION_HEIGHT: f32 = 34.0;
 /// 预览图解码后的最长边；189 张 × 160² × 4B ≈ 19 MB 上限。
 const SCENE_PREVIEW_MAX_SIDE: u32 = 160;
 /// 每帧最多解码几张预览图，避免首次进页一次解码 189 张卡住界面。
 const SCENE_PREVIEW_PER_FRAME: usize = 4;
-/// 卡片名字最多显示几个字符（索引里的 file_name 是 32 位十六进制，太长）。
-const SCENE_NAME_MAX_CHARS: usize = 12;
 
 /// 一次目录扫描的缓存：目录没变就不重新读索引。
 struct SceneScan {
@@ -241,12 +234,15 @@ impl SceneScan {
     }
 }
 
-fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController) {
-    widgets::panel(ui, |ui| {
+fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
+    let mut inner = widgets::panel_fixed(ui, height);
+    let ui = &mut inner;
+    {
         let scan_id = egui::Id::new(SCENE_SCAN_ID);
-        // 胶囊用的是上一帧的扫描结果：本帧的保存 / 重扫要到下面才发生。
-        let chip = ui
-            .data(|data| data.get_temp::<Arc<SceneScan>>(scan_id))
+        // 胶囊与说明用的是上一帧的扫描结果：本帧的保存 / 重扫要到下面才发生。
+        let previous = ui.data(|data| data.get_temp::<Arc<SceneScan>>(scan_id));
+        let chip = previous
+            .as_ref()
             .map_or(("未配置目录", Chip::Offline), |scan| scan.chip());
         widgets::card_header(ui, "场景", Some(chip));
         ui.add_space(theme::space::M);
@@ -267,31 +263,75 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController) {
         }
         let mut save = false;
         let mut rescan = false;
+        let mut edit_dir = false;
 
+        let description = match previous.as_ref().and_then(|scan| {
+            scan.library.as_ref().map(|library| {
+                (
+                    library.preview_count(),
+                    library.scene_count(),
+                    library.missing_count(),
+                )
+            })
+        }) {
+            Some((previews, total, missing)) if missing > 0 => format!(
+                "已读取 {previews} / {total} 个预览，缺 {missing} 个资源文件。把 <文件名>.png 放进 <目录>/previews 后重新扫描。"
+            ),
+            Some((previews, total, _)) => format!("已读取 {previews} / {total} 个预览。"),
+            None => "还没有读取预览。先在「设置资源目录」里指定本地场景目录。".to_string(),
+        };
+        let gap = ui.spacing().item_spacing.x;
+        let buttons = DIR_BUTTON_WIDTH + RESCAN_BUTTON_WIDTH + gap * 2.0;
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("资源目录")
-                    .font(theme::body(13.0))
-                    .color(colors::TEXT),
+            let text_width = (ui.available_width() - buttons).max(180.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(text_width, 0.0),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&description)
+                                .size(12.0)
+                                .color(colors::MUTED),
+                        )
+                        .wrap(),
+                    );
+                },
             );
-            let gap = ui.spacing().item_spacing.x;
-            let edit_width = (ui.available_width() - 166.0 - gap * 2.0).max(120.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut buffer)
-                    .desired_width(edit_width)
-                    .hint_text(r"C:\Pictures\Scenes")
-                    .font(theme::body(12.0)),
-            );
-            save = widgets::button(ui, "保存");
-            rescan = widgets::button(ui, "重新扫描");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                rescan = widgets::button_sized(ui, "重新扫描", RESCAN_BUTTON_WIDTH);
+                edit_dir = widgets::button_sized(ui, "设置资源目录", DIR_BUTTON_WIDTH);
+            });
         });
-        ui.data_mut(|data| data.insert_temp(buffer_id, (buffer.clone(), stored_dir.clone())));
 
-        ui.add_space(theme::space::S);
-        widgets::muted(
-            ui,
-            "只允许本地导入，不联网：资源文件放 <目录>/<文件名>，可选 <目录>/previews/<文件名>.png 作为本地预览图。",
-        );
+        let edit_id = egui::Id::new(SCENE_DIR_EDIT_ID);
+        let mut editing = ui
+            .data(|data| data.get_temp::<bool>(edit_id))
+            .unwrap_or(false);
+        if edit_dir {
+            editing = !editing;
+        }
+        if editing || stored_dir.is_empty() {
+            ui.add_space(theme::space::S);
+            ui.horizontal(|ui| {
+                let gap = ui.spacing().item_spacing.x;
+                let edit_width = (ui.available_width() - 80.0 - gap).max(160.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut buffer)
+                        .desired_width(edit_width)
+                        .hint_text(r"C:\Pictures\Scenes")
+                        .font(theme::body(12.0)),
+                );
+                save = widgets::button_sized(ui, "保存", 80.0);
+            });
+            ui.add_space(theme::space::XS);
+            widgets::muted(
+                ui,
+                "只读本地目录，不联网：资源放 <目录>/<文件名>，可选 <目录>/previews/<文件名>.png 作预览图。",
+            );
+        }
+        ui.data_mut(|data| data.insert_temp(edit_id, editing));
+        ui.data_mut(|data| data.insert_temp(buffer_id, (buffer.clone(), stored_dir.clone())));
 
         if save {
             let trimmed = buffer.trim().to_string();
@@ -338,100 +378,56 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController) {
                 widgets::empty_state(
                     ui,
                     "还没有配置场景资源目录",
-                    "把 A160 的索引 JSON 和资源文件放进同一个本地目录，填到上面的「资源目录」再保存。",
+                    "把 A160 的索引 JSON 和资源文件放进同一个本地目录，点「设置资源目录」填进去再保存。",
                 );
             }
         }
-    });
+    }
 }
 
 /// 索引读成功后的正文：统计、缺失提示、筛选、网格、下发条。
 fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mut HaloController) {
     let index = library.index();
-    widgets::muted(
-        ui,
-        &format!(
-            "索引 {} · {} 个场景 / {} 个分类 · 固件 {} · 产品 {}",
-            index_name(library),
-            library.scene_count(),
-            index.categories().len(),
-            index.firmware_version(),
-            index.product_id(),
-        ),
-    );
-    widgets::muted(
-        ui,
-        &format!(
-            "本地资源 {}/{} · 本地预览 {}/{}",
-            library.present_count(),
-            library.scene_count(),
-            library.preview_count(),
-            library.scene_count(),
-        ),
-    );
-    let dir = library.dir().display().to_string();
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(format!("目录 {dir}"))
-                .size(12.0)
-                .color(colors::MUTED),
-        )
-        .truncate(),
-    )
-    .on_hover_text(dir);
-    if library.missing_count() > 0 {
-        widgets::muted(
-            ui,
-            &format!(
-                "缺 {} 个资源文件，例如：{}",
-                library.missing_count(),
-                library.missing_sample().join("、"),
-            ),
-        );
-    }
-
-    ui.add_space(theme::space::M);
-    let search_id = egui::Id::new(SCENE_SEARCH_ID);
-    let mut search = ui
-        .data(|data| data.get_temp::<String>(search_id))
-        .unwrap_or_default();
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("搜索")
-                .font(theme::body(12.0))
-                .color(colors::MUTED),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut search)
-                .desired_width(ui.available_width())
-                .hint_text("按文件名过滤")
-                .font(theme::body(12.5)),
-        );
-    });
-    ui.data_mut(|data| data.insert_temp(search_id, search.clone()));
-
     let category_id = egui::Id::new(SCENE_CATEGORY_ID);
     let mut category: Option<u8> = ui.data(|data| data.get_temp(category_id)).unwrap_or(None);
-    ui.add_space(theme::space::S);
+    let gap = ui.spacing().item_spacing.x;
+    let chip_width = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(120.0);
     ui.horizontal_wrapped(|ui| {
-        if widgets::choice_button(
+        let read = library.preview_count();
+        let total = library.scene_count();
+        if category_chip(
             ui,
-            &format!("全部 {}", library.scene_count()),
+            chip_width,
+            "全部",
+            &format!("已读取 {read}/{total}"),
             category.is_none(),
-        ) {
+        )
+        .clicked()
+        {
             category = None;
         }
         for value in index.categories() {
-            let count = index.scenes_in_category(value).len();
-            let label = format!("{} {count}", category_label(value));
-            if widgets::choice_button(ui, &label, category == Some(value)) {
+            let scenes = index.scenes_in_category(value);
+            let total = scenes.len();
+            let read = scenes
+                .iter()
+                .filter(|entry| library.has_preview(&entry.file_name))
+                .count();
+            if category_chip(
+                ui,
+                chip_width,
+                &category_label(value),
+                &format!("已读取 {read}/{total}"),
+                category == Some(value),
+            )
+            .clicked()
+            {
                 category = Some(value);
             }
         }
     });
     ui.data_mut(|data| data.insert_temp(category_id, category));
 
-    let query = search.trim().to_lowercase();
     let visible: Vec<(usize, &SceneEntry)> = index
         .scenes()
         .iter()
@@ -440,16 +436,27 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
             Some(value) => entry.category == value,
             None => true,
         })
-        .filter(|(_, entry)| {
-            query.is_empty() || entry.file_name.to_ascii_lowercase().contains(&query)
-        })
         .collect();
 
-    ui.add_space(theme::space::XS);
-    widgets::muted(
-        ui,
-        &format!("显示 {} / {} 个场景", visible.len(), library.scene_count()),
-    );
+    ui.add_space(theme::space::M);
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!(
+                "显示 {} / {} 个场景",
+                visible.len(),
+                library.scene_count()
+            ))
+            .size(11.5)
+            .color(colors::MUTED),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new("停止歌词同步后才能下发场景；下发后设备会停在场景画面。")
+                    .size(11.5)
+                    .color(colors::MUTED),
+            );
+        });
+    });
     ui.add_space(theme::space::S);
 
     let selection_id = egui::Id::new(SCENE_SELECTION_ID);
@@ -460,11 +467,20 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary, controller: &mu
         ctx: ui.ctx().clone(),
         budget: SCENE_PREVIEW_PER_FRAME,
     };
-    if visible.is_empty() {
-        widgets::empty_state(ui, "没有匹配的场景", "换一个关键词，或把分类切回「全部」");
-    } else {
-        draw_scene_grid(ui, library, &visible, &mut selection, &mut loader);
-    }
+    // 网格在卡内滚动：189 个场景不把下发条推到页面最下面；高度 = 卡内剩余 - 下发条（含分隔线与原因行）。
+    let grid_height = (ui.available_height() - 104.0).max(100.0);
+    egui::ScrollArea::vertical()
+        .id_salt("halo-scene-grid")
+        .auto_shrink([false, false])
+        .max_height(grid_height)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if visible.is_empty() {
+                widgets::empty_state(ui, "这个分类下没有场景", "把分类切回「全部」看看");
+            } else {
+                draw_scene_grid(ui, library, &visible, &mut selection, &mut loader);
+            }
+        });
 
     // 选中的文件在新索引里没了就清掉，免得底部提示与实际不符。
     if !selection.is_empty() && index.by_file_name(&selection).is_none() {
@@ -587,14 +603,7 @@ fn scene_apply_bar(
     ui.data_mut(|data| data.insert_temp(confirm_id, confirming));
 }
 
-fn index_name(library: &SceneLibrary) -> String {
-    library.index_path().file_name().map_or_else(
-        || library.index_path().display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
-/// 网格：按可用宽度决定 3 / 2 / 1 列，保证每格至少 148 宽、且不横向溢出。
+/// 网格：两列（够宽时），不够宽退成一列；每张卡是「大预览图 + 下方居中说明」。
 fn draw_scene_grid(
     ui: &mut egui::Ui,
     library: &SceneLibrary,
@@ -604,9 +613,7 @@ fn draw_scene_grid(
 ) {
     let gap = ui.spacing().item_spacing.x;
     let width = ui.available_width();
-    let columns = if (width - gap * 2.0) / 3.0 >= SCENE_CELL_MIN_WIDTH {
-        3
-    } else if (width - gap) / 2.0 >= SCENE_CELL_MIN_WIDTH {
+    let columns = if (width - gap) / 2.0 >= SCENE_CELL_MIN_WIDTH {
         2
     } else {
         1
@@ -614,15 +621,18 @@ fn draw_scene_grid(
     let cell_width = ((width - gap * (columns as f32 - 1.0)) / columns as f32)
         .floor()
         .max(1.0);
-    let cell = egui::vec2(cell_width, SCENE_CELL_HEIGHT);
     for row in visible.chunks(columns) {
         ui.horizontal(|ui| {
             for &(ordinal, entry) in row {
-                let response = scene_cell(ui, library, loader, selection, ordinal + 1, entry, cell);
+                let response =
+                    scene_cell(ui, library, loader, selection, ordinal + 1, entry, cell_width);
                 if response
                     .on_hover_text(format!(
-                        "{}\n分类 {} · 场景 {}",
-                        entry.file_name, entry.category, entry.scene
+                        "{}\n分类 {} · 场景 {} · 第 {} 张",
+                        entry.file_name,
+                        entry.category,
+                        entry.scene,
+                        ordinal + 1
                     ))
                     .clicked()
                 {
@@ -630,6 +640,7 @@ fn draw_scene_grid(
                 }
             }
         });
+        ui.add_space(theme::space::S);
     }
 }
 
@@ -640,8 +651,11 @@ fn scene_cell(
     selection: &str,
     ordinal: usize,
     entry: &SceneEntry,
-    cell: egui::Vec2,
+    width: f32,
 ) -> egui::Response {
+    let image_height =
+        (width * SCENE_IMAGE_RATIO).clamp(SCENE_IMAGE_MIN_HEIGHT, SCENE_IMAGE_MAX_HEIGHT);
+    let cell = egui::vec2(width, image_height + SCENE_CAPTION_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(cell, egui::Sense::click());
     let selected = selection == entry.file_name;
     if !ui.clip_rect().intersects(rect) {
@@ -661,15 +675,10 @@ fn scene_cell(
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
 
     let rounding = egui::Rounding::same(theme::CONTROL_RADIUS);
-    let thumb_rounding = egui::Rounding::same(8.0);
-    let thumb = egui::Rect::from_min_size(
-        rect.min + egui::vec2(8.0, 8.0),
-        egui::vec2(SCENE_THUMB_SIZE, SCENE_THUMB_SIZE),
-    );
-    let text_left = thumb.right() + 10.0;
-    let text_clip = egui::Rect::from_min_max(
-        egui::pos2(text_left, rect.top()),
-        egui::pos2((rect.right() - 8.0).max(text_left + 1.0), rect.bottom()),
+    let image_rounding = egui::Rounding::same(8.0);
+    let image = egui::Rect::from_min_size(
+        rect.min + egui::vec2(6.0, 6.0),
+        egui::vec2(rect.width() - 12.0, image_height - 12.0),
     );
     {
         let painter = ui.painter();
@@ -688,70 +697,41 @@ fn scene_cell(
         painter.rect_filled(rect, rounding, fill);
         painter.rect_stroke(rect, rounding, stroke);
 
-        painter.rect_filled(thumb, thumb_rounding, colors::INK);
+        painter.rect_filled(image, image_rounding, colors::INK);
         match &texture {
             Some(texture) => {
-                painter.with_clip_rect(thumb).image(
+                painter.with_clip_rect(image).image(
                     texture.id(),
-                    thumb.shrink(1.0),
+                    image.shrink(1.0),
                     cover_uv(texture.size_vec2()),
                     egui::Color32::WHITE,
                 );
             }
             None => {
-                let x = thumb.center().x;
                 painter.text(
-                    egui::pos2(x, thumb.top() + 20.0),
+                    image.center(),
                     egui::Align2::CENTER_CENTER,
-                    format!("cat {:02}", entry.category),
-                    theme::number(9.0),
+                    format!("cat {:02} · scn {:02}", entry.category, entry.scene),
+                    theme::number(11.0),
                     colors::SOFT,
-                );
-                painter.text(
-                    egui::pos2(x, thumb.top() + 34.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!("scn {:02}", entry.scene),
-                    theme::number(9.0),
-                    colors::SOFT,
-                );
-                painter.text(
-                    egui::pos2(x, thumb.top() + 56.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!("#{ordinal:03}"),
-                    theme::number(9.0),
-                    colors::MUTED,
                 );
             }
         }
-        painter.rect_stroke(thumb, thumb_rounding, theme::hairline());
+        painter.rect_stroke(image, image_rounding, theme::hairline());
 
-        let text_painter = painter.with_clip_rect(text_clip);
-        text_painter.text(
-            egui::pos2(text_left, rect.top() + 24.0),
-            egui::Align2::LEFT_CENTER,
-            scene_display_name(&entry.file_name),
-            theme::body(13.0),
+        painter.text(
+            egui::pos2(
+                rect.center().x,
+                image.bottom() + SCENE_CAPTION_HEIGHT * 0.5 + 2.0,
+            ),
+            egui::Align2::CENTER_CENTER,
+            format!("场景 {:02}", ordinal),
+            theme::body(12.5),
             if selected { colors::TEXT } else { colors::SOFT },
         );
-        text_painter.text(
-            egui::pos2(text_left, rect.top() + 42.0),
-            egui::Align2::LEFT_CENTER,
-            format!("{:02}/{:02}", entry.category, entry.scene),
-            theme::number(10.5),
-            colors::MUTED,
-        );
-        if has_file && texture.is_none() {
-            text_painter.text(
-                egui::pos2(text_left, rect.top() + 68.0),
-                egui::Align2::LEFT_CENTER,
-                "本地已就位",
-                theme::body(11.0),
-                colors::SUCCESS,
-            );
-        }
 
         if selected {
-            let center = egui::pos2(thumb.right() - 6.0, thumb.top() + 6.0);
+            let center = egui::pos2(image.right() - 10.0, image.top() + 10.0);
             painter.circle_filled(center, 8.0, colors::ACCENT);
             let check = egui::Stroke::new(1.6_f32, colors::INK);
             painter.line_segment(
@@ -773,8 +753,8 @@ fn scene_cell(
 
     if !has_file {
         let chip_rect = egui::Rect::from_min_size(
-            egui::pos2(text_left, rect.bottom() - 8.0 - 24.0),
-            egui::vec2(text_clip.width().max(40.0), 24.0),
+            egui::pos2(image.left() + 8.0, image.bottom() - 8.0 - 24.0),
+            egui::vec2(64.0, 24.0),
         );
         let mut chip_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -870,12 +850,60 @@ fn scene_display_name(file_name: &str) -> String {
         .rsplit_once('.')
         .map_or(file_name, |(stem, _)| stem);
     let mut chars = stem.chars();
-    let short: String = chars.by_ref().take(SCENE_NAME_MAX_CHARS).collect();
+    let short: String = chars.by_ref().take(12).collect();
     if chars.next().is_some() {
         format!("{short}…")
     } else {
         short
     }
+}
+
+/// 分类胶囊：上行分类名、下行「已读取 N/M」，选中时琥珀描边。
+fn category_chip(
+    ui: &mut egui::Ui,
+    width: f32,
+    title: &str,
+    detail: &str,
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let painter = ui.painter();
+    let rounding = egui::Rounding::same(10.0);
+    let fill = if selected {
+        colors::with_alpha(colors::ACCENT, 26)
+    } else {
+        colors::RAISED.lerp_to_gamma(colors::RAISED_HOVER, hover)
+    };
+    painter.rect_filled(rect, rounding, fill);
+    painter.rect_stroke(
+        rect,
+        rounding,
+        if selected {
+            egui::Stroke::new(1.0_f32, colors::ACCENT)
+        } else if hover > 0.5 {
+            egui::Stroke::new(1.0_f32, colors::HAIRLINE_STRONG)
+        } else {
+            theme::hairline()
+        },
+    );
+    painter.text(
+        egui::pos2(rect.left() + 12.0, rect.top() + 12.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        theme::body(12.5),
+        if selected { colors::TEXT } else { colors::SOFT },
+    );
+    painter.text(
+        egui::pos2(rect.left() + 12.0, rect.top() + 28.0),
+        egui::Align2::LEFT_CENTER,
+        detail,
+        theme::number(10.5),
+        colors::MUTED,
+    );
+    response
 }
 
 fn category_label(category: u8) -> String {
@@ -940,48 +968,6 @@ fn matrix_preview(ui: &mut egui::Ui, text: &str, color: TextColor) {
     );
 }
 
-fn color_swatch(ui: &mut egui::Ui, color: TextColor, selected: bool) -> bool {
-    let font = theme::body(12.5);
-    let label = color_label(color);
-    let width = 28.0 + widgets::measure(ui, label, &font);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
-    if response.clicked() {
-        response.request_focus();
-    }
-    let (red, green, blue) = color.rgb();
-    let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        egui::Rounding::same(8.0),
-        if selected {
-            colors::with_alpha(colors::ACCENT, 18)
-        } else {
-            colors::TRANSPARENT
-        },
-    );
-    painter.rect_stroke(
-        rect,
-        egui::Rounding::same(8.0),
-        if selected {
-            egui::Stroke::new(1.0_f32, colors::ACCENT)
-        } else {
-            theme::hairline()
-        },
-    );
-    painter.circle_filled(
-        egui::pos2(rect.left() + 12.0, rect.center().y),
-        4.5,
-        egui::Color32::from_rgb(red, green, blue),
-    );
-    painter.text(
-        egui::pos2(rect.left() + 22.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
-        if selected { colors::ACCENT } else { colors::SOFT },
-    );
-    response.clicked()
-}
 
 fn solid_tile(ui: &mut egui::Ui, name: &str, rgb: (u8, u8, u8)) -> bool {
     let width = ui.available_width().max(80.0);
@@ -1011,29 +997,7 @@ const SOLID_COLORS: [(&str, (u8, u8, u8)); 4] = [
     ("品红", (0xE4, 0x44, 0xD2)),
 ];
 
-fn layout_label(layout: TextLayout) -> &'static str {
-    match layout {
-        TextLayout::Left => "左对齐",
-        TextLayout::Center => "居中",
-        TextLayout::Right => "右对齐",
-        TextLayout::Stretch => "两端对齐",
-        TextLayout::ScrollLeftToRight => "滚动 L→R",
-        TextLayout::ScrollRightToLeft => "滚动 R→L",
-        TextLayout::VerticalSwitch => "上下切换",
-    }
-}
 
-fn color_label(color: TextColor) -> &'static str {
-    match color {
-        TextColor::White => "白",
-        TextColor::Red => "红",
-        TextColor::Green => "绿",
-        TextColor::Blue => "蓝",
-        TextColor::Yellow => "黄",
-        TextColor::Cyan => "青",
-        TextColor::Magenta => "品红",
-    }
-}
 
 fn preset_label(preset: UiPreset) -> &'static str {
     match preset {
