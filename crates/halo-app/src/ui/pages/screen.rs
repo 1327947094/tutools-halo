@@ -244,7 +244,7 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         let chip = previous
             .as_ref()
             .map_or(("未配置目录", Chip::Offline), |scan| scan.chip());
-        widgets::card_header(ui, "场景", Some(chip));
+        widgets::card_header(ui, "TempoHub 场景", Some(chip));
         ui.add_space(theme::space::M);
 
         let buffer_id = egui::Id::new(SCENE_DIR_BUFFER_ID);
@@ -365,21 +365,14 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         ui.add_space(theme::space::L);
         match (&scan.library, &scan.error) {
             (Some(library), _) => scene_library_body(ui, library, controller),
-            (None, Some(error)) => {
-                widgets::empty_state(
-                    ui,
-                    "无法加载场景索引",
-                    "资源目录里应该有 A160 的 scene-preview-index-a160.json",
-                );
-                ui.add_space(theme::space::XS);
-                widgets::inline_error(ui, error);
-            }
-            (None, None) => {
-                widgets::empty_state(
-                    ui,
-                    "还没有配置场景资源目录",
-                    "把 A160 的索引 JSON 和资源文件放进同一个本地目录，点「设置资源目录」填进去再保存。",
-                );
+            (None, error) => {
+                // 没读到数据时列表就是空的：只在顶部保留一行原因，不再画居中的空态大段文字。
+                if let Some(error) = error {
+                    widgets::inline_error(ui, error);
+                    ui.add_space(theme::space::S);
+                }
+                let height = (ui.available_height() - 4.0).max(80.0);
+                ui.allocate_space(egui::vec2(ui.available_width(), height));
             }
         }
     }
