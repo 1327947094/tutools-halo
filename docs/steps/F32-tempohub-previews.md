@@ -84,6 +84,9 @@ TempoHub 把下载过的东西存在缓存目录里，两份文件：
 - 下发时本地没有资源就先下载（原版 download_scene_resource 的行为）：WinHTTP、8 MiB 上限、
   按 resource_sha256 校验，落到 <数据目录>/scene-preview-cache/v1/resources/<file_name>.bin，再照常下发。
 - 诊断命令：--fetch-scene <file_name> 单独跑这条下载链路（不连设备），成功会打印缓存路径与字节数。
+- 诊断命令：--import-previews <目录> 跑一遍「读取本机 TempoHub 预览」（同一套 `tempohub` 函数，
+  只是不弹目录框、不连设备），把预览与资源导进 `<数据目录>/scene-preview-cache/v1`。
+  截图、回归都靠它准备缓存；本机实测 `预览 新增 102 / 复用 0 / 缺 87 / 坏 0`。
 - 索引里没有 resource_url 的场景（时钟 11 张、频谱 4 张）是设备内置画面：原版
   `_select_scene` 在这种情况下走 `controller.set_preset(category, resource_id)`，不带文件。
   我们也照做 —— `preset_for(entry)` 判定后发 `SelectPreset`，卡片 chip 显示「内置」，

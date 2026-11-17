@@ -100,6 +100,8 @@ pub struct CliOptions {
     pub lyric_probe_text: Option<String>,
     /// `--fetch-scene <缓存文件名>`：走场景下载链路把一份资源存进缓存（不连设备）。
     pub fetch_scene: Option<String>,
+    /// `--import-previews <目录>`：按「读取本机 TempoHub 预览」的逻辑把预览导进缓存（不连设备）。
+    pub import_previews: Option<String>,
     /// 无窗口自检：托盘图标 NIM_ADD → 300 ms → NIM_DELETE，不常驻。
     pub tray_self_test: bool,
     /// 无窗口自检：HKCU Run 写入 → 读回 → 清理，退出码 0/3（3=环境拒绝写注册表）。
@@ -154,8 +156,14 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 options.fetch_scene = Some(value.clone());
                 index += 1;
             }
-            "--tray-self-test" => options.tray_self_test = true,
-            "--startup-self-test" => options.startup_self_test = true,
+            "--import-previews" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--import-previews 需要一个目录".to_string())?;
+                options.import_previews = Some(value.clone());
+                index += 1;
+            }
+            "--tray-self-test" => options.tray_self_test = true,            "--startup-self-test" => options.startup_self_test = true,
             "--version" | "-V" => options.version = true,
             "--page" | "--data-dir" | "--player" => {
                 let value = args
@@ -185,7 +193,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                     "用法：halo [--autostart] [--demo] [--page <页面>] [--data-dir <目录>] \
 [--player <demo|lxmusic|windows>] [--diagnose] [--self-test] [--self-test-readonly] \
 [--player-self-test] [--netease-probe] [--lyric-self-test] [--lyric-long-line-self-test] \
-[--lyric-probe-step <n>] [--lyric-probe-text <文本>] [--tray-self-test] [--startup-self-test] [--version]"
+[--lyric-probe-step <n>] [--lyric-probe-text <文本>] [--import-previews <目录>] \
+[--fetch-scene <文件名>] [--tray-self-test] [--startup-self-test] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -278,6 +287,10 @@ fn main() {
 
     if let Some(file_name) = options.fetch_scene.clone() {
         std::process::exit(run_fetch_scene(&data_dir, &file_name));
+    }
+
+    if let Some(selected) = options.import_previews.clone() {
+        std::process::exit(run_import_previews(&data_dir, &selected));
     }
 
     // F01：只有 GUI 模式才占单实例互斥量；--self-test / --diagnose 等无窗口
@@ -1431,6 +1444,66 @@ fn run_probe_text(text: &str) -> i32 {
             0
         }
     }
+}
+
+/// `--import-previews <目录>`：按「读取本机 TempoHub 预览」的逻辑把预览与场景资源导进缓存。
+///
+/// 和界面按钮走同一套 `tempohub` 函数，只是不弹目录选择框、不连设备，便于在
+/// 数据目录里准备一份可复用的预览缓存（截图、回归都靠它）。
+fn run_import_previews(data_dir: &Path, selected: &str) -> i32 {
+    use crate::ui::pages::scene_library::{bundled_index, TEMPOHUB_CACHE_DIR};
+
+    let selected = Path::new(selected);
+    println!("[目录] {}", selected.display());
+    let Some(root) = halo_core::tempohub::find_cache_root(selected) else {
+        println!("[失败] 这个目录下没有 TempoHub 缓存（找不到 resources/resource_cache_record_file）");
+        return 1;
+    };
+    println!("[缓存] {}", root.display());
+
+    let index = match bundled_index() {
+        Ok(index) => index,
+        Err(error) => {
+            println!("[失败] 读内置索引：{error}");
+            return 1;
+        }
+    };
+    let cache = data_dir.join(TEMPOHUB_CACHE_DIR);
+    let previews = match halo_core::tempohub::import_previews(
+        &root,
+        &index,
+        &cache.join("previews"),
+    ) {
+        Ok(report) => report,
+        Err(error) => {
+            println!("[失败] 导入预览：{error}");
+            return 1;
+        }
+    };
+    let resources = match halo_core::tempohub::import_resources(
+        &root,
+        &index,
+        &cache.join("resources"),
+    ) {
+        Ok(report) => report,
+        Err(error) => {
+            println!("[失败] 导入场景资源：{error}");
+            return 1;
+        }
+    };
+    println!(
+        "[已导入] 预览 新增 {} / 复用 {} / 缺 {} / 坏 {}；资源 新增 {} / 复用 {} / 缺 {} / 坏 {}",
+        previews.written,
+        previews.reused,
+        previews.missing,
+        previews.broken,
+        resources.written,
+        resources.reused,
+        resources.missing,
+        resources.broken
+    );
+    println!("[缓存] {}", cache.display());
+    0
 }
 
 /// `--fetch-scene <缓存文件名>`：按内置索引找到这一条，走生产下载链路存进缓存（不连设备）。
