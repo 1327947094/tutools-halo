@@ -1,0 +1,2 @@
+# 含全仓 cargo fmt 的优化提交，blame 时跳过排版漂移
+03dbce01ca3fe47fb82601e995bf03794aa0cf37
