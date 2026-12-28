@@ -12,8 +12,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use crossbeam_channel::{unbounded, Receiver, Sender};
 use eframe::egui;
+use parking_lot::Mutex;
 
 use halo_core::protocol::constants::{
     TextColor, UiPreset, A106_SCROLL_TEXT_MAX_CHARACTERS, A106_STATIC_TEXT_MAX_CHARACTERS,
@@ -172,6 +175,8 @@ const SCENE_CATEGORY_ID: &str = "halo-scene-category";
 const SCENE_APPLY_CONFIRM_ID: &str = "halo-scene-apply-confirm";
 /// 「设置资源目录」展开态。
 const SCENE_DIR_EDIT_ID: &str = "halo-scene-directory-editing";
+/// 后台任务状态（场景下载 / TempoHub 导入）：只存在本页 egui memory。
+const SCENE_TASKS_ID: &str = "halo-scene-background-tasks";
 
 /// 「读取本机 TempoHub 预览」按钮宽度。
 const IMPORT_BUTTON_WIDTH: f32 = 176.0;
@@ -196,6 +201,9 @@ const SCENE_CAPTION_HEIGHT: f32 = 34.0;
 const SCENE_PREVIEW_MAX_SIDE: u32 = 320;
 /// 每帧最多解码几张预览图，避免首次进页一次解码 189 张卡住界面。
 const SCENE_PREVIEW_PER_FRAME: usize = 4;
+/// 预览图文件大小上限：先查 metadata 再读，避免异常大文件整份进内存。
+/// 正常预览（≤750×560 的 png）远小于此。
+const SCENE_PREVIEW_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// 一次目录扫描的缓存：目录 / 导入缓存没变就不重新读索引。
 struct SceneScan {
@@ -265,6 +273,203 @@ fn import_tempohub(selected: &Path, cache: &Path) -> Result<String, String> {
     ))
 }
 
+// ---------------------------------------------------------------------------
+// 后台任务：场景下载 + TempoHub 导入
+//
+// 两件事都慢（网络下载 8 MiB / 189 条逐个读文件算哈希），以前在 egui 帧内同步
+// 跑，界面直接冻结，「正在读取…」状态也画不出来。现在照封面 ArtworkLoader 的
+// 模式：UI 帧内只投递任务、每帧非阻塞 poll 结果，慢活在后台线程。
+//
+// 同一时刻只许一个任务（下载与导入互斥）：两者都写同一份缓存目录，并行只会
+// 互相踩；重复点击也因此起不了第二个任务。generation 用来丢弃过期结果——
+// 理论上互斥后不会有过期结果，但线程启动失败回滚、将来放宽互斥时都靠它兜底。
+//
+// 取舍：用户切走页面或隐藏到托盘期间，任务在后台继续跑完，结果留在 channel
+// 里，等回到本页的下一帧才应用（下发排队 / 状态文案 / 重扫网格）。不做取消：
+// 下载与导入都是幂等的落盘动作，中途取消反而要处理半截文件。
+// ---------------------------------------------------------------------------
+
+/// 后台任务的种类；下载任务要带够下发所需的 entry 信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SceneTaskKind {
+    Download {
+        category: u8,
+        scene: u8,
+        file_name: String,
+    },
+    Import,
+}
+
+/// 后台线程回送的结果，带发起时的 generation。
+#[derive(Debug, PartialEq, Eq)]
+enum SceneTaskOutcome {
+    Downloaded {
+        generation: u64,
+        category: u8,
+        scene: u8,
+        file_name: String,
+        result: Result<PathBuf, String>,
+    },
+    Imported {
+        generation: u64,
+        result: Result<String, String>,
+    },
+}
+
+impl SceneTaskOutcome {
+    fn generation(&self) -> u64 {
+        match self {
+            Self::Downloaded { generation, .. } | Self::Imported { generation, .. } => *generation,
+        }
+    }
+}
+
+struct SceneTaskInner {
+    generation: u64,
+    pending: Option<(u64, SceneTaskKind)>,
+    sender: Sender<SceneTaskOutcome>,
+    receiver: Receiver<SceneTaskOutcome>,
+}
+
+/// 场景页后台任务状态。`Arc` 共享，整份存进 egui temp data，每帧取出来 poll。
+#[derive(Clone)]
+struct SceneTasks {
+    inner: Arc<Mutex<SceneTaskInner>>,
+}
+
+impl Default for SceneTasks {
+    fn default() -> Self {
+        let (sender, receiver) = unbounded();
+        Self {
+            inner: Arc::new(Mutex::new(SceneTaskInner {
+                generation: 0,
+                pending: None,
+                sender,
+                receiver,
+            })),
+        }
+    }
+}
+
+impl SceneTasks {
+    /// 正在进行的任务种类；`None` = 空闲。
+    fn busy_kind(&self) -> Option<SceneTaskKind> {
+        self.inner
+            .lock()
+            .pending
+            .as_ref()
+            .map(|(_, kind)| kind.clone())
+    }
+
+    /// 登记一个新任务。已有任务在跑时返回 `None`（调用方据此报错，不起新线程）；
+    /// 成功返回 `(generation, 结果回送端)`。
+    fn begin(&self, kind: SceneTaskKind) -> Option<(u64, Sender<SceneTaskOutcome>)> {
+        let mut inner = self.inner.lock();
+        if inner.pending.is_some() {
+            return None;
+        }
+        inner.generation = inner.generation.wrapping_add(1);
+        let generation = inner.generation;
+        inner.pending = Some((generation, kind));
+        Some((generation, inner.sender.clone()))
+    }
+
+    /// 线程没起起来时回滚登记，免得状态永远卡在「进行中」。
+    fn cancel(&self, generation: u64) {
+        let mut inner = self.inner.lock();
+        if matches!(&inner.pending, Some((pending, _)) if *pending == generation) {
+            inner.pending = None;
+        }
+    }
+
+    /// 非阻塞收结果：只接受当前 pending 任务的 generation，过期结果丢弃；
+    /// 接受后清掉 pending。返回本帧要应用的结果（至多一个）。
+    fn poll(&self) -> Vec<SceneTaskOutcome> {
+        let mut inner = self.inner.lock();
+        let mut accepted = Vec::new();
+        while let Ok(outcome) = inner.receiver.try_recv() {
+            let is_current = matches!(
+                &inner.pending,
+                Some((generation, _)) if *generation == outcome.generation()
+            );
+            if is_current {
+                inner.pending = None;
+                accepted.push(outcome);
+            }
+            // 过期 generation：用户已发起新任务，旧结果不能覆盖新状态，直接丢。
+        }
+        accepted
+    }
+}
+
+/// 「场景下发已排队」状态文案：本地文件与下载完成两条路共用。
+fn queued_status(category: u8, scene: u8, file_name: &str) -> String {
+    format!(
+        "场景下发已排队 {category:02}/{scene:02}：{}",
+        scene_display_name(file_name)
+    )
+}
+
+/// 起后台线程下载场景资源；结果经 `tasks` 的 channel 回到 UI 帧里下发。
+fn spawn_scene_download(
+    tasks: &SceneTasks,
+    cache_dir: PathBuf,
+    entry: SceneEntry,
+) -> Result<(), String> {
+    let kind = SceneTaskKind::Download {
+        category: entry.category,
+        scene: entry.scene,
+        file_name: entry.file_name.clone(),
+    };
+    let Some((generation, sender)) = tasks.begin(kind) else {
+        return Err("已有场景任务正在进行，请等它完成".to_string());
+    };
+    let spawned = std::thread::Builder::new()
+        .name("halo-scene-download".to_string())
+        .spawn(move || {
+            let result = scene_fetch::ensure_resource(&cache_dir, &entry);
+            // 页面已不在（进程退出）时没人收，直接丢。
+            let _ = sender.send(SceneTaskOutcome::Downloaded {
+                generation,
+                category: entry.category,
+                scene: entry.scene,
+                file_name: entry.file_name.clone(),
+                result,
+            });
+        });
+    match spawned {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            tasks.cancel(generation);
+            Err(format!("场景下载线程启动失败：{err}"))
+        }
+    }
+}
+
+/// 起后台线程导入 TempoHub 预览/资源；结果经 `tasks` 的 channel 回到 UI 帧。
+fn spawn_tempohub_import(
+    tasks: &SceneTasks,
+    selected: PathBuf,
+    cache_dir: PathBuf,
+) -> Result<(), String> {
+    let Some((generation, sender)) = tasks.begin(SceneTaskKind::Import) else {
+        return Err("已有场景任务正在进行，请等它完成".to_string());
+    };
+    let spawned = std::thread::Builder::new()
+        .name("halo-tempohub-import".to_string())
+        .spawn(move || {
+            let result = import_tempohub(&selected, &cache_dir);
+            let _ = sender.send(SceneTaskOutcome::Imported { generation, result });
+        });
+    match spawned {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            tasks.cancel(generation);
+            Err(format!("TempoHub 导入线程启动失败：{err}"))
+        }
+    }
+}
+
 fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
     let mut inner = widgets::panel_fixed(ui, height);
     let ui = &mut inner;
@@ -289,6 +494,44 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             .map(|dir| dir.join(scene_library::TEMPOHUB_CACHE_DIR))
             .unwrap_or_else(|| std::env::temp_dir().join(scene_library::TEMPOHUB_CACHE_DIR));
 
+        // 后台任务（下载 / 导入）：每帧先非阻塞收结果再画按钮，按钮的禁用态
+        // 与状态文案因此和真实进度一致。切走页面 / 隐藏托盘期间本页不跑帧，
+        // 结果留在 channel 里，回到本页的这一帧才应用（见 SceneTasks 上方注释）。
+        let tasks_id = egui::Id::new(SCENE_TASKS_ID);
+        let tasks: SceneTasks = ui.data(|data| data.get_temp(tasks_id)).unwrap_or_default();
+        ui.data_mut(|data| data.insert_temp(tasks_id, tasks.clone()));
+        let mut rescan = false;
+        for outcome in tasks.poll() {
+            match outcome {
+                SceneTaskOutcome::Downloaded {
+                    category,
+                    scene,
+                    file_name,
+                    result,
+                    ..
+                } => match result.and_then(|path| controller.apply_scene(category, scene, &path)) {
+                    // apply_scene 只是把命令排进设备线程，文案不能写成已下发。
+                    Ok(()) => controller.set_status(queued_status(category, scene, &file_name)),
+                    Err(message) => controller.set_status(message),
+                },
+                SceneTaskOutcome::Imported { result, .. } => {
+                    match result {
+                        Ok(message) => controller.set_status(message),
+                        Err(error) => controller.set_status(error),
+                    }
+                    // 成功失败都重扫：失败也可能已导入一部分，网格要反映现状。
+                    rescan = true;
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        let busy_kind = tasks.busy_kind();
+        let busy = busy_kind.is_some();
+        if busy {
+            // 进行中保持 10 fps 轮询结果，不靠空闲节拍的 1 s 兜底。
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+
         let description = match previous.as_ref().and_then(|scan| {
             scan.library.as_ref().map(|library| {
                 (
@@ -311,21 +554,21 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             .data(|data| data.get_temp(egui::Id::new(SCENE_SELECTION_ID)))
             .unwrap_or_default();
         let library = previous.as_ref().and_then(|scan| scan.library.as_ref());
-        let selected_entry: Option<SceneEntry> = library
-            .and_then(|library| library.index().by_file_name(&selection).cloned());
+        let selected_entry: Option<SceneEntry> =
+            library.and_then(|library| library.index().by_file_name(&selection).cloned());
         let has_file = match (library, selected_entry.as_ref()) {
             (Some(library), Some(entry)) => library.has_file(&entry.file_name),
             _ => false,
         };
         // 没有本地文件但索引里给了 resource_url 时，点下发会先下载（原版行为），所以不算拦路。
-        let downloadable = selected_entry
-            .as_ref()
-            .is_some_and(|entry| entry.resource_url.as_deref().is_some_and(|url| !url.trim().is_empty()));
+        let downloadable = selected_entry.as_ref().is_some_and(|entry| {
+            entry
+                .resource_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
+        });
         // 时钟 / 频谱这类没有资源文件的分类走设备内置预设（原版 `set_preset(category, resource_id)`）。
-        let preset = selected_entry
-            .as_ref()
-            .and_then(preset_for)
-            .is_some();
+        let preset = selected_entry.as_ref().and_then(preset_for).is_some();
         let eligible = controller.scene_apply_eligibility(
             has_file || downloadable || preset,
             selected_entry.as_ref().map(|entry| entry.scene),
@@ -345,7 +588,8 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         let mut confirm_click = false;
         let mut cancel_click = false;
         let gap = ui.spacing().item_spacing.x;
-        let mut buttons = IMPORT_BUTTON_WIDTH + CLEAR_BUTTON_WIDTH + SEND_SCENE_BUTTON_WIDTH + gap * 3.0;
+        let mut buttons =
+            IMPORT_BUTTON_WIDTH + CLEAR_BUTTON_WIDTH + SEND_SCENE_BUTTON_WIDTH + gap * 3.0;
         if confirming_this {
             buttons += CANCEL_BUTTON_WIDTH + gap;
         }
@@ -378,21 +622,39 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                 },
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                clear = widgets::button_sized(ui, "清除预览缓存", CLEAR_BUTTON_WIDTH);
-                import =
-                    widgets::primary_button_sized(ui, "读取本机 TempoHub 预览", IMPORT_BUTTON_WIDTH);
+                // 后台任务进行中：导入 / 清除 / 下发全部禁用（清除会和导入/下载
+                // 抢同一份缓存目录），按钮文案直接显示进行中状态。
+                let import_label = if matches!(busy_kind.as_ref(), Some(SceneTaskKind::Import)) {
+                    "正在读取…"
+                } else {
+                    "读取本机 TempoHub 预览"
+                };
+                let send_label =
+                    if matches!(busy_kind.as_ref(), Some(SceneTaskKind::Download { .. })) {
+                        "正在下载…"
+                    } else {
+                        "下发到设备"
+                    };
+                ui.add_enabled_ui(!busy, |ui| {
+                    clear = widgets::button_sized(ui, "清除预览缓存", CLEAR_BUTTON_WIDTH);
+                    import = widgets::primary_button_sized(ui, import_label, IMPORT_BUTTON_WIDTH);
+                });
                 if confirming_this {
                     cancel_click = widgets::button_sized(ui, "取消", CANCEL_BUTTON_WIDTH);
-                    confirm_click = widgets::danger_button(ui, "确认写入");
+                    ui.add_enabled_ui(!busy, |ui| {
+                        confirm_click = widgets::danger_button(ui, "确认写入");
+                    });
                 } else if eligible.is_ok() {
-                    if widgets::primary_button_sized(ui, "下发到设备", SEND_SCENE_BUTTON_WIDTH) {
-                        confirming = selection.clone();
-                        ui.ctx().request_repaint();
-                    }
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if widgets::primary_button_sized(ui, send_label, SEND_SCENE_BUTTON_WIDTH) {
+                            confirming = selection.clone();
+                            ui.ctx().request_repaint();
+                        }
+                    });
                 } else {
                     let reason = eligible.err().unwrap_or_default();
                     ui.add_enabled_ui(false, |ui| {
-                        widgets::primary_button_sized(ui, "下发到设备", SEND_SCENE_BUTTON_WIDTH);
+                        widgets::primary_button_sized(ui, send_label, SEND_SCENE_BUTTON_WIDTH);
                     })
                     .response
                     .on_disabled_hover_text(reason);
@@ -408,29 +670,28 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
             if let Some(entry) = selected_entry.as_ref() {
                 // 三条路：本地有文件直接下发；没有资源地址的是设备内置画面（发预设号）；
                 // 其余按 resource_url 下载一次再下发 —— 与原版 _select_scene 的分支一致。
+                // 下载走后台线程（spawn_scene_download），本帧只投递并报「正在下载」，
+                // 结果回来时在帧首 poll 处走 apply_scene。
                 let local = library.filter(|library| library.has_file(&entry.file_name));
                 let result = match (local, preset_for(entry)) {
-                    (Some(library), _) => controller.apply_scene(
-                        entry.category,
-                        entry.scene,
-                        &library.file_path(&entry.file_name),
-                    ),
+                    (Some(library), _) => controller
+                        .apply_scene(
+                            entry.category,
+                            entry.scene,
+                            &library.file_path(&entry.file_name),
+                        )
+                        .map(|()| queued_status(entry.category, entry.scene, &entry.file_name)),
                     (None, Some((preset, preset_scene))) => {
                         controller.select_preset(preset, preset_scene);
-                        Ok(())
+                        Ok(queued_status(entry.category, entry.scene, &entry.file_name))
                     }
-                    (None, None) => scene_fetch::ensure_resource(&cache_dir, entry)
-                        .and_then(|path| {
-                            controller.apply_scene(entry.category, entry.scene, &path)
-                        }),
+                    (None, None) => spawn_scene_download(&tasks, cache_dir.clone(), entry.clone())
+                        .map(|()| "正在下载场景…".to_string()),
                 };
                 match result {
-                    Ok(()) => controller.set_status(format!(
-                        "已下发场景 {:02}/{:02}：{}",
-                        entry.category,
-                        entry.scene,
-                        scene_display_name(&entry.file_name)
-                    )),
+                    // apply_scene / select_preset 只是把命令排进设备线程，
+                    // 设备是否真正生效要等那边的回执，文案不能写成已下发。
+                    Ok(message) => controller.set_status(message),
                     Err(message) => controller.set_status(message),
                 }
             }
@@ -487,8 +748,9 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
         ui.data_mut(|data| data.insert_temp(edit_id, editing));
         ui.data_mut(|data| data.insert_temp(buffer_id, (buffer.clone(), stored_dir.clone())));
 
-        // 导入 / 清除都在本帧完成，下一帧用新缓存重扫。
-        let mut rescan = false;
+        // 导入走后台线程：本帧只弹目录框（原生模态，本来就该在 UI 线程）+ 投递任务，
+        // 「正在读取…」下一帧就能画出来；结果回来时在帧首 poll 处报状态并置 rescan。
+        // 清除仍在本帧完成（一次 remove_dir_all），但任务进行中按钮已禁用，这里再兜一层。
         if import {
             let initial = if stored_dir.is_empty() {
                 None
@@ -499,15 +761,14 @@ fn scene_card(ui: &mut egui::Ui, controller: &mut HaloController, height: f32) {
                 "选择 EDIFIER TempoHub 安装或缓存目录",
                 initial.as_deref(),
             ) {
-                controller.set_status("正在读取 TempoHub 预览…");
-                match import_tempohub(&picked, &cache_dir) {
-                    Ok(message) => controller.set_status(message),
-                    Err(error) => controller.set_status(error),
+                match spawn_tempohub_import(&tasks, picked, cache_dir.clone()) {
+                    Ok(()) => controller.set_status("正在读取 TempoHub 预览…"),
+                    Err(message) => controller.set_status(message),
                 }
-                rescan = true;
+                ui.ctx().request_repaint();
             }
         }
-        if clear {
+        if clear && !busy {
             match std::fs::remove_dir_all(&cache_dir) {
                 Ok(()) => controller.set_status("已清除预览缓存"),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -555,7 +816,9 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
     let category_id = egui::Id::new(SCENE_CATEGORY_ID);
     let mut category: Option<u8> = ui.data(|data| data.get_temp(category_id)).unwrap_or(None);
     let gap = ui.spacing().item_spacing.x;
-    let chip_width = ((ui.available_width() - gap * 4.0) / 5.0).floor().max(120.0);
+    let chip_width = ((ui.available_width() - gap * 4.0) / 5.0)
+        .floor()
+        .max(120.0);
     ui.horizontal_wrapped(|ui| {
         let read = library.preview_count();
         let total = library.scene_count();
@@ -610,9 +873,7 @@ fn scene_library_body(ui: &mut egui::Ui, library: &SceneLibrary) {
     let available = index
         .scenes()
         .iter()
-        .filter(|entry| {
-            library.has_preview(&entry.file_name) || library.has_file(&entry.file_name)
-        })
+        .filter(|entry| library.has_preview(&entry.file_name) || library.has_file(&entry.file_name))
         .count();
 
     ui.add_space(theme::space::M);
@@ -687,8 +948,15 @@ fn draw_scene_grid(
     for row in visible.chunks(columns) {
         ui.horizontal(|ui| {
             for &(ordinal, entry) in row {
-                let response =
-                    scene_cell(ui, library, loader, selection, ordinal + 1, entry, cell_width);
+                let response = scene_cell(
+                    ui,
+                    library,
+                    loader,
+                    selection,
+                    ordinal + 1,
+                    entry,
+                    cell_width,
+                );
                 if response
                     .on_hover_text(format!(
                         "{}\n分类 {} · 场景 {} · 第 {} 张",
@@ -894,8 +1162,18 @@ impl PreviewLoader {
 }
 
 fn decode_preview(path: &Path) -> Option<egui::ColorImage> {
+    // 先查大小再读：缓存目录里的文件不可信，超限直接不解码。
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > SCENE_PREVIEW_MAX_FILE_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
+    // 解码像素也设上限（与封面共用同一组数值），防小文件解出巨图。
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(crate::artwork::decode_limits());
+    let decoded = reader.decode().ok()?;
     if decoded.width() == 0 || decoded.height() == 0 {
         return None;
     }
@@ -914,10 +1192,7 @@ fn fit_rect(target: egui::Rect, size: egui::Vec2) -> egui::Rect {
         return target;
     }
     let scale = (target.width() / size.x).min(target.height() / size.y);
-    egui::Rect::from_center_size(
-        target.center(),
-        egui::vec2(size.x * scale, size.y * scale),
-    )
+    egui::Rect::from_center_size(target.center(), egui::vec2(size.x * scale, size.y * scale))
 }
 
 /// 卡片名字 = 文件名去扩展名；索引里是 32 位十六进制，截到 12 个字符。
@@ -946,6 +1221,12 @@ fn preset_for(entry: &SceneEntry) -> Option<(UiPreset, u8)> {
     }
     let preset = UiPreset::from_byte(entry.category)?;
     let scene = u8::try_from(entry.resource_id).ok()?;
+    // resource_id 是 0 起的官方场景号，必须落在该分类的官方场景数内；
+    // 255 这类保留/越界值（以及索引损坏写出的大值）一律按无资源处理，
+    // 不能把非法预设号发给设备。
+    if scene >= preset.scene_count() {
+        return None;
+    }
     Some((preset, scene))
 }
 
@@ -958,9 +1239,9 @@ fn category_chip(
     selected: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let painter = ui.painter();
     let rounding = egui::Rounding::same(10.0);
     let fill = if selected {
@@ -1011,14 +1292,19 @@ fn matrix_preview(ui: &mut egui::Ui, text: &str, color: TextColor) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let background = egui::Color32::from_rgb(0x04, 0x06, 0x0A);
     let painter = ui.painter();
-    painter.rect_filled(rect, egui::Rounding::same(theme::CONTROL_RADIUS), background);
-    painter.rect_stroke(rect, egui::Rounding::same(theme::CONTROL_RADIUS), theme::hairline());
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS),
+        background,
+    );
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS),
+        theme::hairline(),
+    );
 
     let cell = (rect.width() - 28.0) / 32.0;
-    let matrix = egui::Rect::from_center_size(
-        rect.center(),
-        egui::vec2(cell * 32.0, cell * 8.0),
-    );
+    let matrix = egui::Rect::from_center_size(rect.center(), egui::vec2(cell * 32.0, cell * 8.0));
     let (red, green, blue) = color.rgb();
     let shown = if text.trim().is_empty() { "HALO" } else { text };
     let font = theme::display((cell * 4.6).clamp(9.0, 28.0));
@@ -1035,10 +1321,7 @@ fn matrix_preview(ui: &mut egui::Ui, text: &str, color: TextColor) {
     for index in 1..32 {
         let x = matrix.left() + index as f32 * cell;
         painter.line_segment(
-            [
-                egui::pos2(x, matrix.top()),
-                egui::pos2(x, matrix.bottom()),
-            ],
+            [egui::pos2(x, matrix.top()), egui::pos2(x, matrix.bottom())],
             stroke,
         );
     }
@@ -1058,7 +1341,6 @@ fn matrix_preview(ui: &mut egui::Ui, text: &str, color: TextColor) {
         colors::MUTED,
     );
 }
-
 
 fn solid_tile(ui: &mut egui::Ui, name: &str, rgb: (u8, u8, u8)) -> bool {
     let width = ui.available_width().max(80.0);
@@ -1088,8 +1370,6 @@ const SOLID_COLORS: [(&str, (u8, u8, u8)); 4] = [
     ("品红", (0xE4, 0x44, 0xD2)),
 ];
 
-
-
 fn preset_label(preset: UiPreset) -> &'static str {
     match preset {
         UiPreset::Clock => "时钟",
@@ -1101,5 +1381,108 @@ fn preset_label(preset: UiPreset) -> &'static str {
         UiPreset::Meme => "梗图",
         UiPreset::Cyber => "赛博",
         UiPreset::Spectrum => "频谱",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{preset_for, SceneTaskKind, SceneTaskOutcome, SceneTasks};
+    use halo_core::protocol::constants::UiPreset;
+    use halo_core::scene_index::SceneEntry;
+    use std::path::PathBuf;
+
+    fn entry(category: u8, resource_id: u32, url: Option<&str>) -> SceneEntry {
+        SceneEntry {
+            category,
+            scene: 0,
+            file_name: "abc.jpg".to_string(),
+            sha256: "0".repeat(64),
+            preview_url: "https://example.test/p.png".to_string(),
+            resource_url: url.map(str::to_string),
+            resource_sha256: None,
+            resource_id,
+        }
+    }
+
+    #[test]
+    fn preset_for_accepts_ids_inside_scene_count() {
+        // 时钟 11 个场景（0..=10），频谱 4 个（0..=3）。
+        assert_eq!(preset_for(&entry(0, 10, None)), Some((UiPreset::Clock, 10)));
+        assert_eq!(
+            preset_for(&entry(8, 3, None)),
+            Some((UiPreset::Spectrum, 3))
+        );
+    }
+
+    #[test]
+    fn preset_for_rejects_out_of_range_ids() {
+        assert_eq!(preset_for(&entry(0, 11, None)), None, "等于场景数即越界");
+        assert_eq!(preset_for(&entry(8, 4, None)), None);
+        assert_eq!(preset_for(&entry(0, 255, None)), None, "255 是保留值");
+        assert_eq!(preset_for(&entry(0, 256, None)), None);
+        assert_eq!(preset_for(&entry(9, 0, None)), None, "未知分类");
+    }
+
+    #[test]
+    fn preset_for_ignores_downloadable_entries() {
+        assert_eq!(
+            preset_for(&entry(0, 0, Some("https://example.test/a.bin"))),
+            None,
+            "有 resource_url 的走下载/文件路径，不走内置预设"
+        );
+    }
+
+    fn download_kind() -> SceneTaskKind {
+        SceneTaskKind::Download {
+            category: 1,
+            scene: 2,
+            file_name: "abc.jpg".to_string(),
+        }
+    }
+
+    #[test]
+    fn scene_tasks_reject_second_task_while_busy() {
+        let tasks = SceneTasks::default();
+        assert_eq!(tasks.busy_kind(), None);
+        let (generation, _sender) = tasks.begin(download_kind()).expect("第一个任务应登记成功");
+        assert_eq!(tasks.busy_kind(), Some(download_kind()));
+        // 下载与导入互斥：重复点击起不了第二个任务。
+        assert!(tasks.begin(SceneTaskKind::Import).is_none());
+        assert!(tasks.begin(download_kind()).is_none());
+        // 线程启动失败回滚后可以再登记，generation 递增。
+        tasks.cancel(generation);
+        assert_eq!(tasks.busy_kind(), None);
+        let (next, _sender) = tasks.begin(SceneTaskKind::Import).expect("回滚后应能登记");
+        assert!(next > generation);
+    }
+
+    #[test]
+    fn scene_tasks_poll_accepts_only_current_generation() {
+        let tasks = SceneTasks::default();
+        let (generation, sender) = tasks.begin(download_kind()).expect("登记成功");
+        // 过期 generation 的结果被丢弃，且不影响进行中的任务。
+        sender
+            .send(SceneTaskOutcome::Imported {
+                generation: generation + 99,
+                result: Ok("旧结果".to_string()),
+            })
+            .unwrap();
+        assert!(tasks.poll().is_empty());
+        assert_eq!(tasks.busy_kind(), Some(download_kind()));
+        // 当前 generation 的结果被接受并清掉 pending。
+        sender
+            .send(SceneTaskOutcome::Downloaded {
+                generation,
+                category: 1,
+                scene: 2,
+                file_name: "abc.jpg".to_string(),
+                result: Ok(PathBuf::from("abc.jpg.bin")),
+            })
+            .unwrap();
+        let accepted = tasks.poll();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(tasks.busy_kind(), None);
+        // 结果只应用一次，重复 poll 不再吐出来。
+        assert!(tasks.poll().is_empty());
     }
 }

@@ -59,7 +59,9 @@ impl HaloApp {
                 ) {
                     // 先原生 ShowWindow：隐藏窗口的 viewport 命令队列没人消费，
                     // 只发 Visible(true) 会一直等不到下一帧。
-                    halo_win::tray::show_main_window(event == halo_win::tray::TrayEvent::ShowWindow);
+                    halo_win::tray::show_main_window(
+                        event == halo_win::tray::TrayEvent::ShowWindow,
+                    );
                     wake_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 }
                 wake_ctx.request_repaint();
@@ -148,7 +150,8 @@ impl HaloApp {
             "未连接".to_string()
         };
         tray.update_state(&label, connected);
-        let events: Vec<halo_win::tray::TrayEvent> = std::iter::from_fn(|| tray.try_recv()).collect();
+        let events: Vec<halo_win::tray::TrayEvent> =
+            std::iter::from_fn(|| tray.try_recv()).collect();
         for event in events {
             match event {
                 halo_win::tray::TrayEvent::ShowWindow => {
@@ -216,9 +219,17 @@ impl eframe::App for HaloApp {
         theme::paint_background(ctx);
 
         // 每帧取一次设备线程与播放器线程的快照（两者都不会阻塞 UI，见风险 R4）。
-        self.controller.poll_device();
-        self.controller.poll_player();
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        let device_changed = self.controller.poll_device();
+        // 播放器 changed 不参与节拍决策：工作线程每 100 ms 无条件发布，
+        // 帧间隔只要 ≥100 ms 它几乎恒为 true，拿它定节拍等于永远 10fps。
+        let _player_changed = self.controller.poll_player();
+        let player = self.controller.player();
+        let artwork_loading = matches!(player.artwork, crate::artwork::ArtworkState::Loading);
+        ctx.request_repaint_after(repaint_interval(
+            player.status.is_playing(),
+            device_changed,
+            artwork_loading,
+        ));
 
         egui::TopBottomPanel::top("titlebar")
             .exact_height(theme::TITLEBAR_HEIGHT)
@@ -236,10 +247,10 @@ impl eframe::App for HaloApp {
             });
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::none()
-                    .inner_margin(egui::Margin::symmetric(theme::PAGE_MARGIN, theme::PAGE_MARGIN)),
-            )
+            .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(
+                theme::PAGE_MARGIN,
+                theme::PAGE_MARGIN,
+            )))
             .show(ctx, |ui| {
                 let page = self.controller.page();
                 // 概览是固定一屏布局（三张卡按可用高度分配），不能套滚动容器；
@@ -269,6 +280,24 @@ impl eframe::App for HaloApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.controller.shutdown();
         log::info!("退出：eframe 窗口已关闭");
+    }
+}
+
+/// 下一帧的兜底重绘间隔（用户输入、托盘事件等主动唤醒不受此限）。
+///
+/// 播放中要跟进度条 / 歌词行，保持 100 ms；封面加载中也快一点，
+/// 好让图片尽快上屏；设备刚有事件时补一帧快帧。暂停 / 停止 /
+/// 不可用 / 未连接时界面基本静止，降到 1 s 兜底即可——外部播放器
+/// 状态变化最多晚 1 s 反映，换来静止时约 1/10 的重绘。
+fn repaint_interval(
+    playing: bool,
+    device_changed: bool,
+    artwork_loading: bool,
+) -> std::time::Duration {
+    if playing || device_changed || artwork_loading {
+        std::time::Duration::from_millis(100)
+    } else {
+        std::time::Duration::from_secs(1)
     }
 }
 
@@ -304,12 +333,36 @@ fn apply_display_family(ctx: &egui::Context, bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::should_hide_on_close;
+    use super::{repaint_interval, should_hide_on_close};
+    use std::time::Duration;
+
+    #[test]
+    fn repaint_interval_slows_down_when_idle() {
+        assert_eq!(
+            repaint_interval(true, false, false),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            repaint_interval(false, true, false),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            repaint_interval(false, false, true),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            repaint_interval(false, false, false),
+            Duration::from_secs(1)
+        );
+    }
 
     #[test]
     fn tray_quit_is_not_swallowed_by_close_to_tray() {
         assert!(should_hide_on_close(true, false), "点 X 应隐藏到托盘");
         assert!(!should_hide_on_close(true, true), "托盘退出必须真的退出");
-        assert!(!should_hide_on_close(false, false), "未开启关闭到托盘时直接退出");
+        assert!(
+            !should_hide_on_close(false, false),
+            "未开启关闭到托盘时直接退出"
+        );
     }
 }

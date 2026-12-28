@@ -3,6 +3,10 @@
 //! 契约 #1：pause() 的默认实现返回 false，禁止用 toggle 冒充 pause。
 //! 契约 #11：退出路径只调 pause()，绝不 play_pause()。
 
+// 非 Windows 构建只编译适配器的占位分支，Windows 专属字段/方法在那边看似未用；
+// 这是预期的平台裁剪，不是死代码。
+#![cfg_attr(not(windows), allow(dead_code))]
+
 pub mod base;
 pub mod demo;
 pub mod gsmtc;

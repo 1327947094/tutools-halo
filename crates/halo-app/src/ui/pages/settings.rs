@@ -280,6 +280,8 @@ fn startup_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             .unwrap_or(false);
         if dirty && !ui.input(|input| input.pointer.primary_down()) {
             let value = controller.settings().device.reconnect_seconds.round() as i64;
+            // 松手落盘的同时热更新工作线程，已排队的重试按新间隔重排。
+            controller.set_reconnect_interval(value as f64);
             commit(controller, format!("重连间隔：{value} 秒"));
             ui.data_mut(|data| data.insert_temp(reconnect_id, false));
         }
@@ -352,7 +354,8 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             Line::Muted("播放器封面、自选图片或关闭"),
             264.0,
             |ui| {
-                if widgets::segmented(ui, &mut selected, &["播放器封面", "自定义图片", "关闭"]) {
+                if widgets::segmented(ui, &mut selected, &["播放器封面", "自定义图片", "关闭"])
+                {
                     let keys = ["player", "custom", "off"];
                     let labels = ["播放器封面", "自定义图片", "关闭"];
                     controller.settings_mut().appearance.artwork_mode = keys[selected].to_string();
@@ -534,10 +537,7 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         );
         if save {
             let trimmed = buffer.trim().to_string();
-            controller
-                .settings_mut()
-                .appearance
-                .scene_preview_directory = trimmed.clone();
+            controller.settings_mut().appearance.scene_preview_directory = trimmed.clone();
             let note = if trimmed.is_empty() {
                 "已清空场景目录".to_string()
             } else if std::path::Path::new(&trimmed).is_dir() {
@@ -605,7 +605,11 @@ fn lyrics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             280.0,
             |ui| {
                 egui::ComboBox::from_id_salt("settings-lyrics-source")
-                    .selected_text(egui::RichText::new(source_label).size(13.0).color(colors::SOFT))
+                    .selected_text(
+                        egui::RichText::new(source_label)
+                            .size(13.0)
+                            .color(colors::SOFT),
+                    )
                     .width(250.0)
                     .show_ui(ui, |ui| {
                         for option in PLAYER_OPTIONS {

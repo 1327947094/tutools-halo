@@ -179,9 +179,13 @@ mod tests {
     fn plain_text_file_is_rejected_with_reason() {
         let dir = temp_dir("plain");
         let path = dir.join("not-a-lrc.lrc");
-        std::fs::write(&path, "这不是歌词
+        std::fs::write(
+            &path,
+            "这不是歌词
 只是随便几行文字
-").expect("write bad lrc");
+",
+        )
+        .expect("write bad lrc");
         let error = load_document(&path).expect_err("plain text must not parse");
         assert!(error.contains("没有时间轴行"), "actual: {error}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -210,10 +214,13 @@ mod tests {
     fn load_document_reads_a_real_file() {
         let dir = temp_dir("good");
         let path = dir.join("晴天.lrc");
-        std::fs::write(&path, "[00:02.00]故事的小黄花
+        std::fs::write(
+            &path,
+            "[00:02.00]故事的小黄花
 [00:05.00]从出生那年就飘着
-")
-            .expect("write lrc");
+",
+        )
+        .expect("write lrc");
         let document = load_document(&path).expect("valid lrc file");
         assert_eq!(document.lines.len(), 2);
         assert_eq!(document.lines[0].start_ms, 2000);

@@ -3,8 +3,8 @@
 use windows::core::HSTRING;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -16,8 +16,19 @@ const MAX_VALUE_CHARS: usize = 512;
 fn open_run_key(access: windows::Win32::System::Registry::REG_SAM_FLAGS) -> Option<HKEY> {
     let path = HSTRING::from(RUN_KEY);
     let mut key = HKEY::default();
-    let status =
-        unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, &path, 0, None, REG_OPTION_NON_VOLATILE, access, None, &mut key, None) };
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &path,
+            0,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            access,
+            None,
+            &mut key,
+            None,
+        )
+    };
     (status == ERROR_SUCCESS).then_some(key)
 }
 
@@ -137,7 +148,17 @@ mod tests {
             fn drop(&mut self) {
                 let status = match &self.0 {
                     Some(command) => std::process::Command::new("reg")
-                        .args(["add", RUN_KEY_FULL, "/v", APP_VALUE, "/t", "REG_SZ", "/d", command, "/f"])
+                        .args([
+                            "add",
+                            RUN_KEY_FULL,
+                            "/v",
+                            APP_VALUE,
+                            "/t",
+                            "REG_SZ",
+                            "/d",
+                            command,
+                            "/f",
+                        ])
                         .status(),
                     None => std::process::Command::new("reg")
                         .args(["delete", RUN_KEY_FULL, "/v", APP_VALUE, "/f"])

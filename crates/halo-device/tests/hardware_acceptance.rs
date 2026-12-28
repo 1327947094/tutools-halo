@@ -35,7 +35,9 @@ fn require_device() -> halo_win::hid::DeviceInfo {
 }
 
 /// 打开设备并包成 IoHandle，返回 (manager, backend 句柄持有者)。
-fn connect(device: &halo_win::hid::DeviceInfo) -> (DeviceManager, Arc<parking_lot::Mutex<Box<dyn HidBackend>>>) {
+fn connect(
+    device: &halo_win::hid::DeviceInfo,
+) -> (DeviceManager, Arc<parking_lot::Mutex<Box<dyn HidBackend>>>) {
     let mut backend = create_backend();
     backend.open(device).expect("打开设备失败");
     let shared = Arc::new(parking_lot::Mutex::new(backend));
@@ -90,7 +92,9 @@ fn handle_leak_after_20_open_close_cycles() {
 
     for round in 1..=20 {
         let mut backend = create_backend();
-        backend.open(&device).unwrap_or_else(|err| panic!("第 {round} 轮打开失败：{err}"));
+        backend
+            .open(&device)
+            .unwrap_or_else(|err| panic!("第 {round} 轮打开失败：{err}"));
         // 打开后必须真的读写一次，否则句柄可能根本没被真正占用。
         let query = halo_core::protocol::commands::build_volume_query_report().unwrap();
         backend.write_report(&query).expect("写失败");
@@ -192,10 +196,7 @@ fn lighting_array_matches_pro_expectation() {
         state.effects.len()
     );
     assert_eq!(state.array_index, 32, "Pro 的灯光 array 必须是 32");
-    assert!(
-        !state.effects.is_empty(),
-        "灯光状态应至少返回一个效果组"
-    );
+    assert!(!state.effects.is_empty(), "灯光状态应至少返回一个效果组");
     manager.disconnect();
 }
 
@@ -251,7 +252,10 @@ fn custom_text_reaches_device_and_restores() {
     let now = std::time::Instant::now();
     let context = manager.contexts().active().expect("上下文必须存在");
     assert!(
-        context.cooldowns.check_native(TextLayout::Center, now).is_ok(),
+        context
+            .cooldowns
+            .check_native(TextLayout::Center, now)
+            .is_ok(),
         "成功发送后不应进入 2 s 冷却"
     );
     assert!(context.custom_text_modified, "发送成功后应置脏标记");
@@ -275,7 +279,8 @@ fn lyric_lane_accepts_vertical_switch_layout() {
     let (mut manager, _backend) = connect(&device);
     manager.activate_device(&device.selection_id);
 
-    let outcome = manager.send_lyric_text("第一行歌词", TextLayout::VerticalSwitch, TextColor::White);
+    let outcome =
+        manager.send_lyric_text("第一行歌词", TextLayout::VerticalSwitch, TextColor::White);
     assert!(outcome.is_ok(), "歌词 lane 下发失败：{:?}", outcome.err());
 
     // 关掉歌词，避免把设备留在歌词模式。

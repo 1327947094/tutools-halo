@@ -80,26 +80,41 @@ fn layout_routes_to_channel_without_looking_at_length() {
     assert_eq!(route(TextLayout::Center).unwrap(), TextChannel::Native);
     assert_eq!(route(TextLayout::Right).unwrap(), TextChannel::Native);
     assert_eq!(route(TextLayout::Stretch).unwrap(), TextChannel::Native);
-    assert_eq!(route(TextLayout::ScrollLeftToRight).unwrap(), TextChannel::Native);
-    assert_eq!(route(TextLayout::ScrollRightToLeft).unwrap(), TextChannel::Native);
-    assert_eq!(route(TextLayout::VerticalSwitch).unwrap(), TextChannel::LyricLane);
+    assert_eq!(
+        route(TextLayout::ScrollLeftToRight).unwrap(),
+        TextChannel::Native
+    );
+    assert_eq!(
+        route(TextLayout::ScrollRightToLeft).unwrap(),
+        TextChannel::Native
+    );
+    assert_eq!(
+        route(TextLayout::VerticalSwitch).unwrap(),
+        TextChannel::LyricLane
+    );
 }
 
 #[test]
 fn cooldowns_start_clear_and_reset_after_connect() {
     let now = std::time::Instant::now();
     let mut cooldowns = Cooldowns::default();
-    assert!(cooldowns.check_native(TextLayout::ScrollRightToLeft, now).is_ok());
+    assert!(cooldowns
+        .check_native(TextLayout::ScrollRightToLeft, now)
+        .is_ok());
     assert!(cooldowns.check_lyric_lane(now).is_ok());
 
     cooldowns.record_native_failure(now);
     cooldowns.record_lyric_lane_failure(now);
-    assert!(cooldowns.check_native(TextLayout::ScrollRightToLeft, now).is_err());
+    assert!(cooldowns
+        .check_native(TextLayout::ScrollRightToLeft, now)
+        .is_err());
     assert!(cooldowns.check_lyric_lane(now).is_err());
 
     // 契约 #10：连接成功后无条件清零。
     cooldowns.reset();
-    assert!(cooldowns.check_native(TextLayout::ScrollRightToLeft, now).is_ok());
+    assert!(cooldowns
+        .check_native(TextLayout::ScrollRightToLeft, now)
+        .is_ok());
     assert!(cooldowns.check_lyric_lane(now).is_ok());
 }
 
@@ -111,12 +126,19 @@ fn native_cooldown_is_two_seconds_and_lyric_lane_is_five() {
     cooldowns.record_lyric_lane_failure(start);
 
     let just_before = start + std::time::Duration::from_millis(1990);
-    assert!(cooldowns.check_native(TextLayout::Left, just_before).is_err());
+    assert!(cooldowns
+        .check_native(TextLayout::Left, just_before)
+        .is_err());
     assert!(cooldowns.check_lyric_lane(just_before).is_err());
 
     let after_native = start + std::time::Duration::from_millis(2010);
-    assert!(cooldowns.check_native(TextLayout::Left, after_native).is_ok());
-    assert!(cooldowns.check_lyric_lane(after_native).is_err(), "歌词 lane 冷却 5 s，此时仍应拒绝");
+    assert!(cooldowns
+        .check_native(TextLayout::Left, after_native)
+        .is_ok());
+    assert!(
+        cooldowns.check_lyric_lane(after_native).is_err(),
+        "歌词 lane 冷却 5 s，此时仍应拒绝"
+    );
 
     let after_lane = start + std::time::Duration::from_millis(5010);
     assert!(cooldowns.check_lyric_lane(after_lane).is_ok());
@@ -130,7 +152,9 @@ fn native_cooldown_distinguishes_scroll_and_static_message() {
     cooldowns.record_native_failure(now);
 
     assert_eq!(
-        cooldowns.check_native(TextLayout::ScrollRightToLeft, now).unwrap_err(),
+        cooldowns
+            .check_native(TextLayout::ScrollRightToLeft, now)
+            .unwrap_err(),
         HaloError::NativeScrollCooling
     );
     assert_eq!(
@@ -163,7 +187,10 @@ fn scene_reports_are_refused_for_ai_model() {
 fn scene_resource_model_must_match_device() {
     assert!(ensure_resource_model(PRO, PRO).is_ok());
     let err = ensure_resource_model(A106, PRO).unwrap_err();
-    assert_eq!(err.to_string(), "此场景属于另一款音响，请重新选择当前型号的场景");
+    assert_eq!(
+        err.to_string(),
+        "此场景属于另一款音响，请重新选择当前型号的场景"
+    );
 }
 
 #[test]
@@ -218,7 +245,8 @@ fn transport_error_is_not_retried_semantically() {
 
 #[test]
 fn frame_helpers_agree_across_modules() {
-    let via_helper = halo_device::transport::frame_for(DeviceProtocol::Ec, Command::VolumeQuery, &[]).unwrap();
+    let via_helper =
+        halo_device::transport::frame_for(DeviceProtocol::Ec, Command::VolumeQuery, &[]).unwrap();
     let via_core = build_frame(DeviceProtocol::Ec, Command::VolumeQuery, &[]).unwrap();
     assert_eq!(via_helper, via_core);
 }

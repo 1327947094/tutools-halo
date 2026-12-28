@@ -17,20 +17,20 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid, HidD_GetPreparsedData,
-    HidD_GetProductString, HidD_GetSerialNumberString, HidP_GetCaps, HIDD_ATTRIBUTES,
-    HIDP_CAPS, PHIDP_PREPARSED_DATA,
+    HidD_GetProductString, HidD_GetSerialNumberString, HidP_GetCaps, HIDD_ATTRIBUTES, HIDP_CAPS,
+    PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, BOOLEAN, HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
 };
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
 };
 use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 use crate::hid::{DeviceInfo, HidBackend};
 use crate::win_util::{
@@ -128,7 +128,11 @@ fn inspect_open_handle(path: &str, handle: HANDLE) -> Option<DeviceInfo> {
         vendor_id: attributes.VendorID,
         product_id: attributes.ProductID,
         serial_number: serial,
-        product_string: if product.is_empty() { None } else { Some(product) },
+        product_string: if product.is_empty() {
+            None
+        } else {
+            Some(product)
+        },
         usage_page,
         usage,
         interface_number: interface_number_from_path(path),
@@ -172,9 +176,17 @@ fn read_caps(handle: HANDLE) -> Option<(u16, u16, u16, u16, u16)> {
 pub fn enumerate_all_hid_devices() -> Vec<DeviceInfo> {
     let mut devices = Vec::new();
     let Ok(device_info_set) = (unsafe {
-        SetupDiGetClassDevsW(Some(&HidD_GetHidGuid()), windows::core::PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
+        SetupDiGetClassDevsW(
+            Some(&HidD_GetHidGuid()),
+            windows::core::PCWSTR::null(),
+            None,
+            DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+        )
     }) else {
-        log::warn!("SetupDiGetClassDevsW 失败：{}", describe_error(unsafe { GetLastError() }));
+        log::warn!(
+            "SetupDiGetClassDevsW 失败：{}",
+            describe_error(unsafe { GetLastError() })
+        );
         return devices;
     };
 
@@ -219,34 +231,29 @@ fn interface_path(
     // 先问需要多大缓冲。
     let mut required: u32 = 0;
     let _ = unsafe {
-        SetupDiGetDeviceInterfaceDetailW(
-            set,
-            interface_data,
-            None,
-            0,
-            Some(&mut required),
-            None,
-        )
+        SetupDiGetDeviceInterfaceDetailW(set, interface_data, None, 0, Some(&mut required), None)
     };
-    if required == 0 {
+    // 防御下限：结构头 cbSize 占 4 字节、DevicePath 在偏移 4 处，路径至少还要
+    // 容得下结尾 NUL（2 字节）。required 小于 8 说明 API 返回了不可能的尺寸，
+    // 继续走会在写 cbSize 时越界、且后面 `(required - 4) / 2` 也无意义，直接放弃。
+    // 真实设备路径远长于此，正常路径行为不变。
+    if required < 8 {
         return None;
     }
     // 缓冲按字节计：首 4 字节是 cbSize，其后是宽字符路径。
-    let mut buffer = vec![0u8; required as usize];
-    let detail = buffer.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+    // 用 u32 元素分配保证 4 字节对齐：Vec<u8> 只保证 1 字节对齐，把它强转成
+    // SP_DEVICE_INTERFACE_DETAIL_DATA_W 指针解引用是未对齐访问（UB）。
+    // 向上取整后实际分配 >= required 字节，传给 API 的仍是 required。
+    let mut buffer = vec![0u32; (required as usize).div_ceil(4)];
+    let detail = buffer
+        .as_mut_ptr()
+        .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
     unsafe {
         // x64 上 cbSize = 8（4 字节 u32 + 4 字节对齐填充）；x86 上是 6。
         (*detail).cbSize = if cfg!(target_arch = "x86") { 6 } else { 8 };
     }
     let ok = unsafe {
-        SetupDiGetDeviceInterfaceDetailW(
-            set,
-            interface_data,
-            Some(detail),
-            required,
-            None,
-            None,
-        )
+        SetupDiGetDeviceInterfaceDetailW(set, interface_data, Some(detail), required, None, None)
     };
     if ok.is_err() {
         return None;
@@ -433,7 +440,9 @@ enum OverlappedOutcome {
 /// 重叠 IO 的统一收尾：立即完成、或 `ERROR_IO_PENDING` 后等事件 + 取结果。
 ///
 /// 三条语义必须保持：
-/// 1. 等待超时 → `CancelIoEx` 并返回 `Timeout`，**绝不重发**（计划 §3.2）；
+/// 1. 等待超时 → `CancelIoEx` 后用 `GetOverlappedResult(bWait = TRUE)` 等取消
+///    真正完成再返回 `Timeout`（否则内核可能写已释放的 OVERLAPPED/缓冲区），
+///    **绝不重发**（计划 §3.2）；
 /// 2. `GetOverlappedResult` 失败 → `Failed`；
 /// 3. 其它 Win32 错误 → `Failed`，错误码写进日志便于诊断。
 fn finish_overlapped(
@@ -463,9 +472,19 @@ fn finish_overlapped(
 
     let wait = unsafe { WaitForSingleObject(event, timeout_ms) };
     if wait != WAIT_OBJECT_0 {
-        // 超时或取消：撤掉未完成的 IO，避免句柄关掉时留下悬挂请求。
+        // 超时（或等待本身失败）：请求取消未完成的 IO，但**必须等取消真正完成**
+        // 才能返回。`CancelIoEx` 只是发起取消，IRP 在内核/驱动里完成之前仍可能
+        // 写入 OVERLAPPED 结构、读写缓冲区并置位事件对象；若此时直接返回，调用方
+        // 会随即 CloseHandle(event) 且栈上的 OVERLAPPED / 读缓冲区 / 写切片随之
+        // 释放，内核的迟到写入就落到已释放内存上（use-after-free）。
+        // `GetOverlappedResult(bWait = TRUE)` 会阻塞到该 IRP 真正完成（取消完成
+        // 时返回 ERROR_OPERATION_ABORTED，竞态下也可能刚好正常完成），此后
+        // OVERLAPPED 与缓冲区才不再被内核引用。结果本身忽略：语义仍是超时，
+        // 绝不重发（计划 §3.2）。
         unsafe {
             let _ = CancelIoEx(handle, Some(overlapped));
+            let mut transferred: u32 = 0;
+            let _ = GetOverlappedResult(handle, overlapped, &mut transferred, true);
         }
         return Err(OverlappedOutcome::Timeout);
     }
@@ -475,7 +494,6 @@ fn finish_overlapped(
         Err(_) => Err(OverlappedOutcome::Failed),
     }
 }
-
 
 /// 让 `BOOLEAN` / `WIN32_ERROR` 在测试里可比较的小工具（避免在测试中引入 windows 类型）。
 pub fn win32_error_is(error: WIN32_ERROR, expected: WIN32_ERROR) -> bool {

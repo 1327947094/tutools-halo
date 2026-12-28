@@ -128,9 +128,13 @@ fn brightness_card(
             widgets::section_label(ui, "速度");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new(format!("{}/{}", controller.draft().lighting_speed, LIGHTING_SPEED_MAX))
-                        .font(theme::number(11.0))
-                        .color(colors::MUTED),
+                    egui::RichText::new(format!(
+                        "{}/{}",
+                        controller.draft().lighting_speed,
+                        LIGHTING_SPEED_MAX
+                    ))
+                    .font(theme::number(11.0))
+                    .color(colors::MUTED),
                 );
             });
         });
@@ -140,7 +144,12 @@ fn brightness_card(
             let mut speed = controller.draft().lighting_speed as i64;
             let changed = ui
                 .add_enabled_ui(connected, |ui| {
-                    widgets::slider(ui, &mut speed, 1..=LIGHTING_SPEED_MAX as i64, ui.available_width())
+                    widgets::slider(
+                        ui,
+                        &mut speed,
+                        1..=LIGHTING_SPEED_MAX as i64,
+                        ui.available_width(),
+                    )
                 })
                 .inner;
             if changed {
@@ -198,9 +207,13 @@ fn color_card(
                 controller.set_lighting_enabled(enabled);
             }
             ui.label(
-                egui::RichText::new(if enabled { "灯光开启" } else { "灯光关闭" })
-                    .font(theme::body(13.0))
-                    .color(colors::SOFT),
+                egui::RichText::new(if enabled {
+                    "灯光开启"
+                } else {
+                    "灯光关闭"
+                })
+                .font(theme::body(13.0))
+                .color(colors::SOFT),
             );
         });
 
@@ -213,8 +226,7 @@ fn color_card(
 
 fn color_tile(ui: &mut egui::Ui, name: &str, rgb: (u8, u8, u8), selected: bool) -> bool {
     let width = ui.available_width().max(80.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::click());
     let painter = ui.painter();
     painter.rect_filled(
         rect,
@@ -244,7 +256,11 @@ fn color_tile(ui: &mut egui::Ui, name: &str, rgb: (u8, u8, u8), selected: bool) 
         egui::Align2::LEFT_CENTER,
         name,
         theme::body(13.0),
-        if selected { colors::ACCENT } else { colors::SOFT },
+        if selected {
+            colors::ACCENT
+        } else {
+            colors::SOFT
+        },
     );
     response.clicked()
 }

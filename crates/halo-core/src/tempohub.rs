@@ -13,7 +13,8 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -29,6 +30,9 @@ pub const RESOURCES_DIR_NAME: &str = "resources";
 pub const MAX_RECORD_BYTES: u64 = 5 * 1024 * 1024;
 /// 单张图片大小上限（原版 `MAX_IMAGE_BYTES`）。
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// 缓存文件（pickle 包裹后）的大小上限：图片上限 + pickle 头的宽裕量。
+/// 读源文件前先按这个上限挡，免得一个异常大的缓存文件把内存吃满。
+pub const MAX_CACHED_BYTES: usize = MAX_IMAGE_BYTES + 1024;
 /// 解码后预览图的扩展名（索引里的 `file_name` 已带扩展名）。
 pub const PREVIEW_SUFFIX: &str = ".png";
 
@@ -101,7 +105,12 @@ pub fn find_cache_root(selected: &Path) -> Option<PathBuf> {
 
     candidates
         .into_iter()
-        .find(|candidate| candidate.join(RESOURCES_DIR_NAME).join(RECORD_FILE_NAME).is_file())
+        .find(|candidate| {
+            candidate
+                .join(RESOURCES_DIR_NAME)
+                .join(RECORD_FILE_NAME)
+                .is_file()
+        })
         .or_else(|| {
             // 用户很可能直接选 TempoHub 的安装目录，而缓存在「文档」里（原版
             // `_tempo_documents_roots` 也是这条兜底）。
@@ -112,7 +121,10 @@ pub fn find_cache_root(selected: &Path) -> Option<PathBuf> {
                 [root.clone(), root.join("cache")]
                     .into_iter()
                     .find(|candidate| {
-                        candidate.join(RESOURCES_DIR_NAME).join(RECORD_FILE_NAME).is_file()
+                        candidate
+                            .join(RESOURCES_DIR_NAME)
+                            .join(RECORD_FILE_NAME)
+                            .is_file()
                     })
             })
         })
@@ -145,7 +157,9 @@ fn documents_tempohub_roots() -> Vec<PathBuf> {
         let base = PathBuf::from(base);
         for tail in [
             Path::new("Documents").join("EDIFIER TempoHub"),
-            Path::new("OneDrive").join("Documents").join("EDIFIER TempoHub"),
+            Path::new("OneDrive")
+                .join("Documents")
+                .join("EDIFIER TempoHub"),
         ] {
             let candidate = base.join(tail);
             if !roots.contains(&candidate) {
@@ -160,7 +174,10 @@ fn documents_tempohub_roots() -> Vec<PathBuf> {
 pub fn read_records(cache_root: &Path) -> HaloResult<Vec<CacheRecord>> {
     let path = cache_root.join(RESOURCES_DIR_NAME).join(RECORD_FILE_NAME);
     let meta = fs::metadata(&path).map_err(|err| {
-        HaloError::Other(format!("读不到 TempoHub 记录表（{}）：{err}", path.display()))
+        HaloError::Other(format!(
+            "读不到 TempoHub 记录表（{}）：{err}",
+            path.display()
+        ))
     })?;
     if meta.len() > MAX_RECORD_BYTES {
         return Err(HaloError::Other(format!(
@@ -170,11 +187,18 @@ pub fn read_records(cache_root: &Path) -> HaloResult<Vec<CacheRecord>> {
         )));
     }
 
-    let text = fs::read(&path)
-        .map_err(|err| HaloError::Other(format!("读不到 TempoHub 记录表（{}）：{err}", path.display())))?;
+    let text = fs::read(&path).map_err(|err| {
+        HaloError::Other(format!(
+            "读不到 TempoHub 记录表（{}）：{err}",
+            path.display()
+        ))
+    })?;
     let text = String::from_utf8_lossy(&text);
 
     let resources = cache_root.join(RESOURCES_DIR_NAME);
+    // 记录表是外部文件，里面的路径不可信：源文件必须真的落在 resources
+    // 目录内（canonicalize 后比前缀，符号链接/junction 指向外面也挡得住）。
+    let resources_canon = fs::canonicalize(&resources).ok();
     let mut records = Vec::new();
     for line in text.lines() {
         let line = line.trim_start_matches('\u{feff}').trim();
@@ -187,12 +211,32 @@ pub fn read_records(cache_root: &Path) -> HaloResult<Vec<CacheRecord>> {
         if raw.key.is_empty() {
             continue;
         }
-        let bin_path = if !raw.bin_path.is_empty() && Path::new(&raw.bin_path).is_file() {
-            PathBuf::from(raw.bin_path.replace('\\', "/"))
-        } else if !raw.hash_key.is_empty() {
-            resources.join(&raw.hash_key)
+        // bin_path 优先（TempoHub 自己写的绝对路径），但必须落在 resources 内；
+        // 不合格（指向外面、已失效、缓存搬过家）时回退到 resources/<hash_key>。
+        let from_bin_path = if raw.bin_path.is_empty() {
+            None
         } else {
-            continue;
+            let candidate = PathBuf::from(raw.bin_path.replace('\\', "/"));
+            contained_file(&candidate, resources_canon.as_deref())
+        };
+        let bin_path = match from_bin_path {
+            Some(path) => path,
+            None => {
+                if !is_plain_file_name(&raw.hash_key) {
+                    continue;
+                }
+                let candidate = resources.join(&raw.hash_key);
+                if candidate.is_file() {
+                    // 存在就必须通过 containment（挡符号链接外指）；
+                    // 不存在则保留原路径，导出时按 broken 计（与原行为一致）。
+                    match contained_file(&candidate, resources_canon.as_deref()) {
+                        Some(path) => path,
+                        None => continue,
+                    }
+                } else {
+                    candidate
+                }
+            }
         };
         records.push(CacheRecord {
             key: raw.key,
@@ -201,6 +245,28 @@ pub fn read_records(cache_root: &Path) -> HaloResult<Vec<CacheRecord>> {
     }
 
     Ok(records)
+}
+
+/// `candidate` 是普通文件且 canonicalize 后落在 `resources_canon` 之内时，
+/// 返回它的 canonical 路径；否则 `None`。
+fn contained_file(candidate: &Path, resources_canon: Option<&Path>) -> Option<PathBuf> {
+    let resources_canon = resources_canon?;
+    let canon = fs::canonicalize(candidate).ok()?;
+    if canon != resources_canon && canon.starts_with(resources_canon) && canon.is_file() {
+        Some(canon)
+    } else {
+        None
+    }
+}
+
+/// `hash_key` 必须是纯文件名：拒绝路径分隔符、`..`、盘符/ADS 冒号等，
+/// 免得 `resources.join(hash_key)` 拼出目录外的位置。
+fn is_plain_file_name(name: &str) -> bool {
+    if name.is_empty() || name.contains(['/', '\\', ':', '\0']) || name.ends_with(['.', ' ']) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
 /// 解开 TempoHub 的「pickle 包字节」。
@@ -282,18 +348,23 @@ pub fn import_previews(
         .collect();
 
     fs::create_dir_all(out_dir).map_err(|err| {
-        HaloError::Other(format!("建不了预览缓存目录（{}）：{err}", out_dir.display()))
+        HaloError::Other(format!(
+            "建不了预览缓存目录（{}）：{err}",
+            out_dir.display()
+        ))
     })?;
 
     let mut report = ImportReport::default();
     for entry in index.scenes() {
         match records.get(&entry.preview_url) {
             None => report.missing += 1,
-            Some(bin_path) => match export_one(bin_path, &entry.sha256, &out_dir.join(&entry.file_name)) {
-                Some(true) => report.written += 1,
-                Some(false) => report.reused += 1,
-                None => report.broken += 1,
-            },
+            Some(bin_path) => {
+                match export_one(bin_path, &entry.sha256, &out_dir.join(&entry.file_name)) {
+                    Some(true) => report.written += 1,
+                    Some(false) => report.reused += 1,
+                    None => report.broken += 1,
+                }
+            }
         }
     }
     Ok(report)
@@ -313,7 +384,10 @@ pub fn import_resources(
         .collect();
 
     fs::create_dir_all(out_dir).map_err(|err| {
-        HaloError::Other(format!("建不了资源缓存目录（{}）：{err}", out_dir.display()))
+        HaloError::Other(format!(
+            "建不了资源缓存目录（{}）：{err}",
+            out_dir.display()
+        ))
     })?;
 
     let mut report = ImportReport::default();
@@ -338,7 +412,11 @@ pub fn import_resources(
 
 /// 导出一个文件：`Some(true)` 新写、`Some(false)` 已存在且一致、`None` 读不出或摘要不符。
 fn export_one(source: &Path, expected_sha256: &str, target: &Path) -> Option<bool> {
-    let raw = fs::read(source).ok()?;
+    // 先看大小再读：异常大的缓存文件不进内存（限量读再兜一层竞态）。
+    if fs::metadata(source).is_ok_and(|meta| meta.len() > MAX_CACHED_BYTES as u64) {
+        return None;
+    }
+    let raw = read_file_capped(source, MAX_CACHED_BYTES)?;
     let bytes = decode_cached_bytes(&raw)?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return None;
@@ -348,14 +426,39 @@ fn export_one(source: &Path, expected_sha256: &str, target: &Path) -> Option<boo
         return None;
     }
     if fs::metadata(target).is_ok_and(|meta| meta.len() == bytes.len() as u64) {
-        if let Ok(existing) = fs::read(target) {
+        if let Some(existing) = read_file_capped(target, bytes.len()) {
             if hex_digest(&existing) == digest {
                 return Some(false);
             }
         }
     }
-    fs::write(target, bytes).ok()?;
+    write_atomically(target, bytes)?;
     Some(true)
+}
+
+/// 最多读 `cap` 字节；文件比 `cap` 大（或读失败）返回 `None`。
+fn read_file_capped(path: &Path, cap: usize) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(cap as u64 + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() > cap {
+        return None;
+    }
+    Some(buf)
+}
+
+/// 先写同目录 `.part` 临时文件再 rename 替换，写一半崩溃/断电不毁掉旧文件。
+fn write_atomically(target: &Path, bytes: &[u8]) -> Option<()> {
+    let part = PathBuf::from(format!("{}.{}.part", target.display(), std::process::id()));
+    if fs::write(&part, bytes).is_err() {
+        let _ = fs::remove_file(&part);
+        return None;
+    }
+    if fs::rename(&part, target).is_err() {
+        let _ = fs::remove_file(&part);
+        return None;
+    }
+    Some(())
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -433,9 +536,9 @@ mod tests {
     fn index_json(preview_url: &str, resource_url: Option<&str>, bytes: &[u8]) -> String {
         let sha = digest(bytes);
         let resource = match resource_url {
-            Some(url) => format!(
-                r#""resource_url":"{url}","resource_sha256":"{sha}","resource_id":7"#
-            ),
+            Some(url) => {
+                format!(r#""resource_url":"{url}","resource_sha256":"{sha}","resource_id":7"#)
+            }
             None => r#""resource_url":null,"resource_sha256":null,"resource_id":0"#.to_string(),
         };
         format!(
@@ -568,5 +671,80 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].key, "https://x/a.png");
         assert!(records[0].bin_path.is_file());
+    }
+
+    #[test]
+    fn read_records_rejects_paths_escaping_the_resources_dir() {
+        let temp = TempDir::new("escape");
+        let root = temp.join("cache");
+        let resources = root.join(RESOURCES_DIR_NAME);
+        fs::create_dir_all(&resources).expect("建 resources");
+        // resources 外面的一个真实文件，内容甚至是对的——也不许采用。
+        let outside = temp.join("outside.bin");
+        fs::write(&outside, pickled(PNG)).expect("写外部文件");
+        fs::write(resources.join("hash0001"), pickled(PNG)).expect("写 bin");
+        let outside_text = outside.display().to_string().replace('\\', "/");
+        let records_text = format!(
+            "{{\"key\":\"https://x/escape.png\",\"bin_path\":\"{outside_text}\"}}\n\
+             {{\"key\":\"https://x/dotdot.png\",\"hash_key\":\"../outside.bin\"}}\n\
+             {{\"key\":\"https://x/sub.png\",\"hash_key\":\"sub/dir\"}}\n\
+             {{\"key\":\"https://x/fallback.png\",\"hash_key\":\"hash0001\",\"bin_path\":\"{outside_text}\"}}\n"
+        );
+        fs::write(resources.join(RECORD_FILE_NAME), records_text).expect("写记录表");
+
+        let records = read_records(&root).expect("读记录表");
+        // 前三条全部拒绝；第四条 bin_path 越界但 hash_key 合法，回退到 resources 内。
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].key, "https://x/fallback.png");
+        assert!(records[0].bin_path.is_file());
+        assert!(records[0]
+            .bin_path
+            .starts_with(fs::canonicalize(&resources).expect("canonicalize resources")));
+    }
+
+    #[test]
+    fn oversized_cached_file_is_broken_and_leaves_no_part_file() {
+        let temp = TempDir::new("oversized");
+        let root = temp.join("cache");
+        let resources = root.join(RESOURCES_DIR_NAME);
+        fs::create_dir_all(&resources).expect("建 resources");
+        // 稀疏文件撑到上限之外：metadata 先挡，不该真读进内存。
+        let bin = resources.join("hash0001");
+        let file = fs::File::create(&bin).expect("建 bin");
+        file.set_len(MAX_CACHED_BYTES as u64 + 1).expect("撑大 bin");
+        drop(file);
+        fs::write(
+            resources.join(RECORD_FILE_NAME),
+            "{\"key\":\"https://x/preview.png\",\"hash_key\":\"hash0001\"}\n",
+        )
+        .expect("写记录表");
+        let index =
+            SceneIndex::parse(&index_json("https://x/preview.png", None, PNG)).expect("索引可用");
+
+        let out = temp.join("decoded");
+        let report = import_previews(&root, &index, &out).expect("导入成功");
+        assert_eq!(report.broken, 1);
+        assert_eq!(report.written, 0);
+        assert!(!out.join("one.jpg").exists());
+    }
+
+    #[test]
+    fn successful_import_leaves_no_part_file_behind() {
+        let temp = TempDir::new("atomic");
+        let root = temp.join("cache");
+        let url = "https://x/preview.png";
+        write_cache(&root, url, PNG);
+        let index = SceneIndex::parse(&index_json(url, None, PNG)).expect("索引可用");
+
+        let out = temp.join("decoded");
+        let report = import_previews(&root, &index, &out).expect("导入成功");
+        assert_eq!(report.written, 1);
+        let leftovers: Vec<_> = fs::read_dir(&out)
+            .expect("读输出目录")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "残留 .part 文件：{leftovers:?}");
     }
 }

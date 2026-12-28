@@ -184,10 +184,7 @@ impl LxMusicPlayer {
         if retained {
             return self.last.clone();
         }
-        PlayerSnapshot::unavailable(
-            "lxmusic",
-            format!("{}（{detail}）", self.connection_hint()),
-        )
+        PlayerSnapshot::unavailable("lxmusic", format!("{}（{detail}）", self.connection_hint()))
     }
 
     fn snapshot_from(&self, data: &Value) -> PlayerSnapshot {
@@ -204,10 +201,14 @@ impl LxMusicPlayer {
             title: string_of("name"),
             artist: string_of("singer"),
             album: string_of("albumName"),
-            artwork_url: string_of("picUrl"),            artwork: None,
+            artwork_url: string_of("picUrl"),
+            artwork: None,
         };
         let playing = matches!(data.get("status"), Some(Value::Bool(true)))
-            || matches!(data.get("status").and_then(|value| value.as_str()), Some("playing"));
+            || matches!(
+                data.get("status").and_then(|value| value.as_str()),
+                Some("playing")
+            );
         let rate = data
             .get("playbackRate")
             .and_then(|value| value.as_f64())
@@ -292,17 +293,25 @@ impl PlayerAdapter for LxMusicPlayer {
 
         let now = (self.clock)();
         let path = format!("/status?filter={STATUS_FIELDS}");
-        let snapshot = match self.get_json(&path) {
+        // HTTP 失败才算「不可用」并退避（洛雪没开时别每 0.5 s 打一次连接）；
+        // 请求成功但暂无曲目（snapshot 为 Unavailable）不退避，换歌要能立刻发现。
+        // 注意 failure_snapshot 在保留期内会返回上一份可用样本，状态不是
+        // Unavailable，所以这里必须按请求成败判定、不能看 snapshot.status。
+        let (snapshot, reachable) = match self.get_json(&path) {
             Ok(data) => {
                 let mut snapshot = self.snapshot_from(&data);
                 self.last_success_at = now;
                 self.refresh_lyrics(now, &snapshot);
                 snapshot.lrc_text.clone_from(&self.lrc_text);
-                snapshot
+                (snapshot, true)
             }
-            Err(detail) => self.failure_snapshot(&detail, now),
+            Err(detail) => (self.failure_snapshot(&detail, now), false),
         };
-        self.throttle.store(snapshot.clone());
+        if reachable {
+            self.throttle.store(snapshot.clone());
+        } else {
+            self.throttle.store_unavailable(snapshot.clone());
+        }
         self.last = snapshot.clone();
         snapshot
     }
@@ -548,7 +557,9 @@ mod tests {
         );
 
         // 换歌：旧歌词必须清掉（同一首歌也重刷，但跨歌不能串）
-        fixture.server.set_body("/status", status_body("另一首", true));
+        fixture
+            .server
+            .set_body("/status", status_body("另一首", true));
         fixture.clock.advance_ms(2_500);
         let third = fixture.player.poll();
         assert_eq!(third.track.title, "另一首");
@@ -577,7 +588,10 @@ mod tests {
         assert!(fixture.player.play_pause());
         let paths = fixture.server.paths();
         assert_eq!(
-            paths.iter().filter(|path| path.as_str() == "/pause").count(),
+            paths
+                .iter()
+                .filter(|path| path.as_str() == "/pause")
+                .count(),
             2
         );
         assert!(!paths.iter().any(|path| path.as_str() == "/play"));
@@ -622,7 +636,10 @@ mod tests {
         let expired = fixture.player.poll();
         assert_eq!(expired.status, PlaybackStatus::Unavailable);
         let message = expired.error.unwrap_or_default();
-        assert!(message.contains(&port.to_string()), "错误文案要带端口：{message}");
+        assert!(
+            message.contains(&port.to_string()),
+            "错误文案要带端口：{message}"
+        );
         assert!(message.contains("开放 API"));
     }
 
@@ -691,6 +708,9 @@ mod tests {
         assert_eq!(make(0.1).lyric_refresh_seconds(), 2.0);
         assert_eq!(make(99.0).lyric_refresh_seconds(), 3.0);
         assert_eq!(make(2.5).lyric_refresh_seconds(), 2.5);
-        assert_eq!(make(f64::NAN).lyric_refresh_seconds(), DEFAULT_LYRIC_REFRESH_SECONDS);
+        assert_eq!(
+            make(f64::NAN).lyric_refresh_seconds(),
+            DEFAULT_LYRIC_REFRESH_SECONDS
+        );
     }
 }

@@ -163,7 +163,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                 options.import_previews = Some(value.clone());
                 index += 1;
             }
-            "--tray-self-test" => options.tray_self_test = true,            "--startup-self-test" => options.startup_self_test = true,
+            "--tray-self-test" => options.tray_self_test = true,
+            "--startup-self-test" => options.startup_self_test = true,
             "--version" | "-V" => options.version = true,
             "--page" | "--data-dir" | "--player" => {
                 let value = args
@@ -171,9 +172,8 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
                     .ok_or_else(|| format!("{arg} 需要一个参数"))?;
                 match arg {
                     "--page" => {
-                        options.page = Some(
-                            Page::parse(value).ok_or_else(|| format!("未知页面：{value}"))?,
-                        );
+                        options.page =
+                            Some(Page::parse(value).ok_or_else(|| format!("未知页面：{value}"))?);
                     }
                     "--player" => options.player = Some(value.clone()),
                     _ => options.data_dir = Some(PathBuf::from(value)),
@@ -346,7 +346,10 @@ fn tray_icon_path() -> Option<PathBuf> {
         exe.parent()
             .map(|dir| dir.join("assets").join("icons").join("icon.ico"))
     });
-    let build_side = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/icon.ico"));
+    let build_side = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/icons/icon.ico"
+    ));
     [exe_side, Some(build_side)]
         .into_iter()
         .flatten()
@@ -406,7 +409,9 @@ fn run_startup_self_test() -> i32 {
         }
 
         if std::env::var("HALO_STARTUP_KEEP").is_ok() {
-            println!("[信息] HALO_STARTUP_KEEP 已设置：保留 Run 值供 reg query，测试后请手动 reg delete");
+            println!(
+                "[信息] HALO_STARTUP_KEEP 已设置：保留 Run 值供 reg query，测试后请手动 reg delete"
+            );
             return if wrote && matches { 0 } else { 3 };
         }
 
@@ -485,9 +490,9 @@ fn run_diagnose(data_dir: &std::path::Path, log_path: &std::path::Path) {
         let io = IoHandle::spawn(
             move |report: &[u8]| {
                 let mut guard = writer.lock();
-                guard.write_report(report).map_err(|err| {
-                    halo_core::HaloError::transport(err.to_string())
-                })
+                guard
+                    .write_report(report)
+                    .map_err(|err| halo_core::HaloError::transport(err.to_string()))
             },
             move |timeout: u32| {
                 let mut guard = reader.lock();
@@ -612,7 +617,9 @@ fn run_self_test(data_dir: &std::path::Path, write_allowed: bool) -> i32 {
         match &snapshot.lighting {
             Some(state) => println!(
                 "[通过] 灯光 array={} 效果={} 组数={}",
-                state.array_index, state.current_effect, state.effects.len()
+                state.array_index,
+                state.current_effect,
+                state.effects.len()
             ),
             None => {
                 println!("[失败] 没读到灯光状态");
@@ -812,11 +819,12 @@ fn run_netease_probe() -> i32 {
         }
     }
 
-    let window_pids: Vec<u32> = halo_players::win32::windows_of_class(halo_players::netease::WINDOW_CLASS)
-        .into_iter()
-        .filter(|window| window.pid != 0)
-        .map(|window| window.pid)
-        .collect();
+    let window_pids: Vec<u32> =
+        halo_players::win32::windows_of_class(halo_players::netease::WINDOW_CLASS)
+            .into_iter()
+            .filter(|window| window.pid != 0)
+            .map(|window| window.pid)
+            .collect();
     say!(
         "[2a] 窗口类 {} 的 pid：{window_pids:?}",
         halo_players::netease::WINDOW_CLASS
@@ -1112,15 +1120,31 @@ fn run_long_line_self_test() -> i32 {
             TextLayout::Center,
             counted_text(16),
         ),
-        ("静态 · 18 全角（超 2 字）", TextLayout::Center, counted_text(18)),
-        ("静态 · 26 全角（超 10 字）", TextLayout::Center, counted_text(26)),
-        ("静态 · 40 全角（超 24 字）", TextLayout::Center, counted_text(40)),
+        (
+            "静态 · 18 全角（超 2 字）",
+            TextLayout::Center,
+            counted_text(18),
+        ),
+        (
+            "静态 · 26 全角（超 10 字）",
+            TextLayout::Center,
+            counted_text(26),
+        ),
+        (
+            "静态 · 40 全角（超 24 字）",
+            TextLayout::Center,
+            counted_text(40),
+        ),
         (
             "静态 · 32 半角（正好 32 列）",
             TextLayout::Center,
             ascii_text(32),
         ),
-        ("静态 · 40 半角（超 32 列）", TextLayout::Center, ascii_text(40)),
+        (
+            "静态 · 40 半角（超 32 列）",
+            TextLayout::Center,
+            ascii_text(40),
+        ),
         (
             "滚动 R→L · 16 全角（基准）",
             TextLayout::ScrollRightToLeft,
@@ -1323,7 +1347,11 @@ fn run_probe_step(step: usize) -> i32 {
     }
 
     let (label, layout, text) = match step {
-        1 => ("静态 · 16 全角（基准）", TextLayout::Center, counted_text(16)),
+        1 => (
+            "静态 · 16 全角（基准）",
+            TextLayout::Center,
+            counted_text(16),
+        ),
         2 => ("静态 · 26 全角", TextLayout::Center, counted_text(26)),
         3 => ("静态 · 32 半角", TextLayout::Center, ascii_text(32)),
         4 => (
@@ -1368,7 +1396,9 @@ fn run_probe_step(step: usize) -> i32 {
         color: TextColor::White,
     });
     // worker 是异步的：轮询到快照里出现这句话（或报错）再退出。
-    if wait_for(&mut device, 5.0, |s| s.lyric_text.as_deref() == Some(text.as_str())) {
+    if wait_for(&mut device, 5.0, |s| {
+        s.lyric_text.as_deref() == Some(text.as_str())
+    }) {
         println!("[已发送] {label} · {} 字：{text}", text.chars().count());
         0
     } else {
@@ -1456,7 +1486,9 @@ fn run_import_previews(data_dir: &Path, selected: &str) -> i32 {
     let selected = Path::new(selected);
     println!("[目录] {}", selected.display());
     let Some(root) = halo_core::tempohub::find_cache_root(selected) else {
-        println!("[失败] 这个目录下没有 TempoHub 缓存（找不到 resources/resource_cache_record_file）");
+        println!(
+            "[失败] 这个目录下没有 TempoHub 缓存（找不到 resources/resource_cache_record_file）"
+        );
         return 1;
     };
     println!("[缓存] {}", root.display());
@@ -1469,28 +1501,22 @@ fn run_import_previews(data_dir: &Path, selected: &str) -> i32 {
         }
     };
     let cache = data_dir.join(TEMPOHUB_CACHE_DIR);
-    let previews = match halo_core::tempohub::import_previews(
-        &root,
-        &index,
-        &cache.join("previews"),
-    ) {
-        Ok(report) => report,
-        Err(error) => {
-            println!("[失败] 导入预览：{error}");
-            return 1;
-        }
-    };
-    let resources = match halo_core::tempohub::import_resources(
-        &root,
-        &index,
-        &cache.join("resources"),
-    ) {
-        Ok(report) => report,
-        Err(error) => {
-            println!("[失败] 导入场景资源：{error}");
-            return 1;
-        }
-    };
+    let previews =
+        match halo_core::tempohub::import_previews(&root, &index, &cache.join("previews")) {
+            Ok(report) => report,
+            Err(error) => {
+                println!("[失败] 导入预览：{error}");
+                return 1;
+            }
+        };
+    let resources =
+        match halo_core::tempohub::import_resources(&root, &index, &cache.join("resources")) {
+            Ok(report) => report,
+            Err(error) => {
+                println!("[失败] 导入场景资源：{error}");
+                return 1;
+            }
+        };
     println!(
         "[已导入] 预览 新增 {} / 复用 {} / 缺 {} / 坏 {}；资源 新增 {} / 复用 {} / 缺 {} / 坏 {}",
         previews.written,
@@ -1526,7 +1552,10 @@ fn run_fetch_scene(data_dir: &Path, file_name: &str) -> i32 {
         entry.category,
         entry.scene,
         entry.file_name,
-        entry.resource_url.as_deref().unwrap_or("（无 resource_url）")
+        entry
+            .resource_url
+            .as_deref()
+            .unwrap_or("（无 resource_url）")
     );
 
     let cache = data_dir.join(TEMPOHUB_CACHE_DIR);
@@ -1560,4 +1589,3 @@ fn ascii_text(chars: usize) -> String {
         .map(|index| (b'A' + (index % 26) as u8) as char)
         .collect()
 }
-

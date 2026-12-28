@@ -83,7 +83,10 @@ impl LyricSlot {
         let same_line = inner.last_sent.as_ref() == Some(&command.key);
         // 布局/颜色被别处改过时必须重发一次「布局 + 文本」，否则只发文本。
         let layout_dirty = inner.pending_layout_refresh
-            || inner.active_layout.map(|layout| layout != command.layout).unwrap_or(true);
+            || inner
+                .active_layout
+                .map(|layout| layout != command.layout)
+                .unwrap_or(true);
         if same_line && !layout_dirty {
             return None;
         }
@@ -139,6 +142,11 @@ impl LyricSlot {
 
     pub fn desired(&self) -> Option<LyricCommand> {
         self.inner.lock().desired.clone()
+    }
+
+    /// 槽里是否有待发行，只判空不克隆整份 `LyricCommand`（含歌词文本）。
+    pub fn has_desired(&self) -> bool {
+        self.inner.lock().desired.is_some()
     }
 
     pub fn last_sent(&self) -> Option<LineKey> {
@@ -218,7 +226,10 @@ mod tests {
         let slot = LyricSlot::new();
         slot.submit(command("甲", TextLayout::Center));
         assert!(slot.take_due(0, true).is_some());
-        assert!(slot.take_due(0, true).is_some(), "未 confirm 前必须还能取到");
+        assert!(
+            slot.take_due(0, true).is_some(),
+            "未 confirm 前必须还能取到"
+        );
         assert_eq!(slot.last_sent(), None);
     }
 
@@ -277,7 +288,7 @@ mod tests {
 
     #[test]
     fn dispatch_submits_clears_and_reports_leave() {
-        use halo_core::lyrics::{LrcDocument, LineKey};
+        use halo_core::lyrics::{LineKey, LrcDocument};
         use halo_core::playback::PlaybackStatus;
 
         let slot = LyricSlot::new();
@@ -305,14 +316,18 @@ mod tests {
             leave_lyric_mode: false,
         };
         assert!(!dispatch(&output, &slot, TextColor::White));
-        assert_eq!(slot.desired().map(|command| command.text), Some("甲".into()));
+        assert!(slot.has_desired());
+        assert_eq!(
+            slot.desired().map(|command| command.text),
+            Some("甲".into())
+        );
 
         // 空文本 → 清槽
         let mut empty = output.clone();
         empty.text = String::new();
         empty.line_key = None;
         dispatch(&empty, &slot, TextColor::White);
-        assert!(slot.desired().is_none());
+        assert!(!slot.has_desired());
 
         // 无歌词 3 s → 报告「请离开歌词模式」，且不改动文档状态
         let mut leave = empty.clone();

@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use halo_core::lyrics::lrc::parse_lrc;
-use halo_core::lyrics::timeline::{Clock, LyricSynchronizer};
 use halo_core::lyrics::normalize_name;
+use halo_core::lyrics::timeline::{Clock, LyricSynchronizer};
 
 #[derive(Debug, Default)]
 struct FakeClock {

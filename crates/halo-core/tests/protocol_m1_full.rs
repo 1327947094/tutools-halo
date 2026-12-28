@@ -215,7 +215,12 @@ fn all_fifteen_command_codes_are_constructible_and_parseable() {
         };
         let frame = build_frame(protocol, code, &[]).unwrap();
         let parsed = parse_frame(&frame).unwrap();
-        assert_eq!(parsed.command, code.value(), "命令码 0x{:02X}", code.value());
+        assert_eq!(
+            parsed.command,
+            code.value(),
+            "命令码 0x{:02X}",
+            code.value()
+        );
         assert_eq!(parsed.protocol, protocol.value());
         assert!(parsed.payload.is_empty());
         assert_eq!(Command::from_byte(code.value()), Some(code));
@@ -365,7 +370,12 @@ fn checksum_matches_manual_sum() {
 fn payload_boundaries_are_exact() {
     assert_eq!(MAX_PAYLOAD, 57);
     assert!(build_frame(DeviceProtocol::Ec, Command::TextSet, &[0u8; MAX_PAYLOAD]).is_ok());
-    assert!(build_frame(DeviceProtocol::Ec, Command::TextSet, &[0u8; MAX_PAYLOAD + 1]).is_err());
+    assert!(build_frame(
+        DeviceProtocol::Ec,
+        Command::TextSet,
+        &[0u8; MAX_PAYLOAD + 1]
+    )
+    .is_err());
 }
 
 #[test]

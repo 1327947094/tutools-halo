@@ -77,7 +77,12 @@ fn fraction_ms(value: Option<&str>) -> i64 {
     // 原版语义：右补两个 0 后取前 3 位（左对齐补零，不是十进制小数）。
     let mut padded = String::from(value);
     padded.push_str("00");
-    padded.chars().take(3).collect::<String>().parse().unwrap_or(0)
+    padded
+        .chars()
+        .take(3)
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0)
 }
 
 fn timestamp_ms(minutes: &str, seconds: &str, fraction: Option<&str>) -> i64 {
@@ -232,10 +237,7 @@ pub fn parse_lrc(text: &str) -> LrcDocument {
         if stamps.is_empty() {
             if let Some((key, value)) = metadata_match(line) {
                 if key == "offset" {
-                    offset = value
-                        .parse::<f64>()
-                        .map(|v| v as i64)
-                        .unwrap_or(0);
+                    offset = value.parse::<f64>().map(|v| v as i64).unwrap_or(0);
                 }
                 metadata.push((key, value));
             }
@@ -281,8 +283,8 @@ pub fn parse_lrc(text: &str) -> LrcDocument {
 /// Win32 CP_54936 严格解码。utf-16 额外用「可打印字符占比」判据兜底：
 /// 原版没有这道判据，GBK 字节偶尔会被 UTF-16 解成合法 CJK 乱码。
 pub fn read_lrc(path: &Path) -> HaloResult<(String, LrcDocument)> {
-    let raw = std::fs::read(path)
-        .map_err(|err| HaloError::Other(format!("读取歌词文件失败：{err}")))?;
+    let raw =
+        std::fs::read(path).map_err(|err| HaloError::Other(format!("读取歌词文件失败：{err}")))?;
     let (encoding, text) = decode_with_fallback(&raw);
     Ok((encoding.to_string(), parse_lrc(&text)))
 }
@@ -344,4 +346,3 @@ fn decode_utf16(raw: &[u8]) -> Option<String> {
     }
     Some(text)
 }
-

@@ -129,9 +129,8 @@ impl SceneIndex {
 
     /// 从磁盘读取索引文件（BOM / 编码交给 `crate::text::decode_text`）。
     pub fn load(path: &Path) -> HaloResult<Self> {
-        let bytes = std::fs::read(path).map_err(|err| {
-            index_error(format!("读取场景索引失败：{}：{err}", path.display()))
-        })?;
+        let bytes = std::fs::read(path)
+            .map_err(|err| index_error(format!("读取场景索引失败：{}：{err}", path.display())))?;
         let text = crate::text::decode_text(&bytes);
         Self::parse(&text)
     }
@@ -147,7 +146,9 @@ impl SceneIndex {
             return Err(index_error("场景索引的 product_id 不能为 0".to_string()));
         }
         if raw.firmware_version.trim().is_empty() {
-            return Err(index_error("场景索引的 firmware_version 不能为空".to_string()));
+            return Err(index_error(
+                "场景索引的 firmware_version 不能为空".to_string(),
+            ));
         }
         validate_scenes(&raw.scenes)?;
 
@@ -293,10 +294,7 @@ pub fn asset_file_name(product_id: u32) -> Option<&'static str> {
 }
 
 fn is_plain_file_name(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && !value.contains(['/', '\\', '\0'])
+    !value.is_empty() && value != "." && value != ".." && !value.contains(['/', '\\', '\0'])
 }
 
 fn is_https_url(value: &str) -> bool {
@@ -361,11 +359,12 @@ mod tests {
         assert_eq!(first.file_name, "a.jpg");
         assert!(index.find(0, 1).is_none());
 
-        let second = index
-            .by_file_name("b.jpg")
-            .expect("b.jpg 必须存在");
+        let second = index.by_file_name("b.jpg").expect("b.jpg 必须存在");
         assert_eq!(second.resource_id, 7);
-        assert_eq!(second.resource_url.as_deref(), Some("https://example.com/b.bin"));
+        assert_eq!(
+            second.resource_url.as_deref(),
+            Some("https://example.com/b.bin")
+        );
         assert!(index.by_file_name("missing.jpg").is_none());
 
         assert_eq!(index.categories(), vec![0, 3]);
@@ -386,21 +385,30 @@ mod tests {
     fn rejects_missing_required_field() {
         let broken = TINY_INDEX.replace("      \"sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n", "");
         let err = SceneIndex::parse(&broken).expect_err("缺 sha256 必须报错");
-        assert!(err.to_string().contains("场景索引"), "错误文案应带前缀：{err}");
+        assert!(
+            err.to_string().contains("场景索引"),
+            "错误文案应带前缀：{err}"
+        );
     }
 
     #[test]
     fn rejects_bad_sha256() {
         let broken = TINY_INDEX.replace(&"a".repeat(64), "abc");
         let err = SceneIndex::parse(&broken).expect_err("坏 sha256 必须报错");
-        assert!(err.to_string().contains("sha256"), "错误文案应指出 sha256：{err}");
+        assert!(
+            err.to_string().contains("sha256"),
+            "错误文案应指出 sha256：{err}"
+        );
     }
 
     #[test]
     fn rejects_duplicate_file_name() {
         let broken = TINY_INDEX.replace("\"file_name\": \"b.jpg\"", "\"file_name\": \"a.jpg\"");
         let err = SceneIndex::parse(&broken).expect_err("重复 file_name 必须报错");
-        assert!(err.to_string().contains("file_name"), "错误文案应指出 file_name：{err}");
+        assert!(
+            err.to_string().contains("file_name"),
+            "错误文案应指出 file_name：{err}"
+        );
     }
 
     #[test]
@@ -410,7 +418,10 @@ mod tests {
             "      \"category\": 0,\n      \"scene\": 0,",
         );
         let err = SceneIndex::parse(&broken).expect_err("重复槽位必须报错");
-        assert!(err.to_string().contains("槽位"), "错误文案应指出槽位：{err}");
+        assert!(
+            err.to_string().contains("槽位"),
+            "错误文案应指出槽位：{err}"
+        );
     }
 
     #[test]
@@ -431,7 +442,10 @@ mod tests {
     fn rejects_insecure_urls() {
         let broken = TINY_INDEX.replace("https://example.com/a.jpg", "http://example.com/a.jpg");
         let err = SceneIndex::parse(&broken).expect_err("非 https 预览地址必须报错");
-        assert!(err.to_string().contains("preview_url"), "错误文案应指出 preview_url：{err}");
+        assert!(
+            err.to_string().contains("preview_url"),
+            "错误文案应指出 preview_url：{err}"
+        );
     }
 
     #[test]
@@ -462,12 +476,18 @@ mod tests {
     fn rejects_unsupported_version() {
         let broken = TINY_INDEX.replace("\"version\": 1,", "\"version\": 2,");
         let err = SceneIndex::parse(&broken).expect_err("未知版本必须报错");
-        assert!(err.to_string().contains("版本"), "错误文案应指出版本：{err}");
+        assert!(
+            err.to_string().contains("版本"),
+            "错误文案应指出版本：{err}"
+        );
     }
 
     #[test]
     fn maps_product_id_to_asset_file_name() {
-        assert_eq!(asset_file_name(PRODUCT_ID_A106), Some("scene-preview-index.json"));
+        assert_eq!(
+            asset_file_name(PRODUCT_ID_A106),
+            Some("scene-preview-index.json")
+        );
         assert_eq!(
             asset_file_name(PRODUCT_ID_A160),
             Some("scene-preview-index-a160.json")
@@ -493,7 +513,11 @@ mod tests {
         assert_eq!(index.len(), 189, "A160 索引快照应为 189 条场景");
 
         for (position, entry) in index.scenes().iter().enumerate() {
-            assert!(is_sha256_hex(&entry.sha256), "sha256 非法：{}", entry.sha256);
+            assert!(
+                is_sha256_hex(&entry.sha256),
+                "sha256 非法：{}",
+                entry.sha256
+            );
             assert!(!entry.file_name.is_empty(), "file_name 不能为空");
             assert!(is_https_url(&entry.preview_url), "preview_url 必须是 https");
             assert_eq!(

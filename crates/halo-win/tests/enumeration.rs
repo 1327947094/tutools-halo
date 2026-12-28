@@ -65,17 +65,50 @@ fn control_filter_requires_usage_and_report_length() {
     assert!(!bad_report_len.is_control_device());
 
     for allowed in [0u16, 64, 65] {
-        let ok = device(PRO, USAGE_PAGE, 1, allowed, 4, Some("Halo PixelBar"), None, "d");
-        assert!(ok.is_control_device(), "output_report_length={allowed} 应放行");
+        let ok = device(
+            PRO,
+            USAGE_PAGE,
+            1,
+            allowed,
+            4,
+            Some("Halo PixelBar"),
+            None,
+            "d",
+        );
+        assert!(
+            ok.is_control_device(),
+            "output_report_length={allowed} 应放行"
+        );
     }
 }
 
 #[test]
 fn whitelist_keeps_41222_but_rejects_41287() {
-    let a106 = device(A106, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar"), Some("SN000001"), "a106");
-    assert!(a106.is_control_device(), "A106 仍在白名单内，会被列出并允许连接");
+    let a106 = device(
+        A106,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo PixelBar"),
+        Some("SN000001"),
+        "a106",
+    );
+    assert!(
+        a106.is_control_device(),
+        "A106 仍在白名单内，会被列出并允许连接"
+    );
 
-    let ai = device(AI, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar AI"), None, "ai");
+    let ai = device(
+        AI,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo PixelBar AI"),
+        None,
+        "ai",
+    );
     assert!(!ai.is_control_device(), "PixelBar AI 原版就不放行");
     assert!(!ai.is_listed_device());
 }
@@ -92,7 +125,16 @@ fn legacy_fake_filter_only_accepts_zero_usage() {
 #[test]
 fn candidate_score_orders_pro_first() {
     let wrong_usage_page = device(PRO, 0x000C, 1, 64, 4, Some("Halo PixelBar"), None, "u");
-    let no_keyword = device(PRO, USAGE_PAGE, 1, 64, 9, Some("USB Input Device"), None, "n");
+    let no_keyword = device(
+        PRO,
+        USAGE_PAGE,
+        1,
+        64,
+        9,
+        Some("USB Input Device"),
+        None,
+        "n",
+    );
     let best = pro_device();
     let ranked = rank_candidates(&[wrong_usage_page, no_keyword, best]);
     assert_eq!(ranked[0].selection_id, "pro", "正确条目必须排第一");
@@ -122,7 +164,16 @@ fn mock_backend_enumerates_zero_one_and_many() {
     // 多台：A106 与 Pro 都进候选。
     // 注意：原版 _candidate_score 的五元组里没有 PID 偏好，
     // 两台同规格设备分数完全相同，sort 的稳定性会保留输入顺序。
-    let a106 = device(A106, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar"), Some("SN000001"), "a106");
+    let a106 = device(
+        A106,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo PixelBar"),
+        Some("SN000001"),
+        "a106",
+    );
     let many = MockHidBackend::from_devices(vec![a106, pro_device()]);
     let devices = many.enumerate().unwrap();
     assert_eq!(devices.len(), 2);
@@ -136,7 +187,16 @@ fn pro_and_a106_score_identically() {
     // 这是一个必须记录在案的既有行为：型号守卫靠 product_id 拦场景下发，
     // 而候选排序本身不区分 Pro / A106。
     let pro = pro_device();
-    let a106 = device(A106, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar"), Some("SN000001"), "a106");
+    let a106 = device(
+        A106,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo PixelBar"),
+        Some("SN000001"),
+        "a106",
+    );
     assert_eq!(pro.candidate_score(), a106.candidate_score());
     assert_eq!(pro.candidate_score(), (true, true, true, 2, true));
 }
@@ -175,7 +235,16 @@ fn display_label_has_four_branches() {
     let no_serial = device(PRO, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar"), None, "p");
     assert_eq!(no_serial.display_label(), "花再 Halo 2026 款");
 
-    let unknown = device(AI, USAGE_PAGE, 1, 64, 4, Some("PixelBar AI"), Some("SN123456"), "u");
+    let unknown = device(
+        AI,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("PixelBar AI"),
+        Some("SN123456"),
+        "u",
+    );
     assert_eq!(unknown.display_label(), "PixelBar AI · 123456");
 
     let bare = device(AI, USAGE_PAGE, 1, 64, 4, None, None, "b");
@@ -191,7 +260,16 @@ fn display_label_uses_middle_dot_with_spaces() {
 
 #[test]
 fn display_label_takes_last_six_characters() {
-    let long = device(PRO, USAGE_PAGE, 1, 64, 4, Some("Halo"), Some("ABCDEF123456789"), "l");
+    let long = device(
+        PRO,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo"),
+        Some("ABCDEF123456789"),
+        "l",
+    );
     assert!(long.display_label().ends_with("· 456789"));
 }
 
@@ -220,8 +298,26 @@ fn backend_choice_is_stable_within_a_process() {
 /// 两条后端共用同一条过滤链，换后端不会改变下拉框内容。
 #[test]
 fn control_filter_is_backend_independent() {
-    let good = device(PRO, USAGE_PAGE, 1, 64, 4, Some("Halo PixelBar"), Some("37350A"), "pro");
-    let wrong_usage = device(PRO, USAGE_PAGE, 2, 64, 4, Some("Halo PixelBar"), None, "bad");
+    let good = device(
+        PRO,
+        USAGE_PAGE,
+        1,
+        64,
+        4,
+        Some("Halo PixelBar"),
+        Some("37350A"),
+        "pro",
+    );
+    let wrong_usage = device(
+        PRO,
+        USAGE_PAGE,
+        2,
+        64,
+        4,
+        Some("Halo PixelBar"),
+        None,
+        "bad",
+    );
     assert!(good.is_control_device());
     assert!(!wrong_usage.is_control_device());
 
@@ -232,12 +328,17 @@ fn control_filter_is_backend_independent() {
 }
 
 /// hidapi 后端在未打开设备时必须明确报错，而不是 panic 或返回空帧。
+/// `HidApiBackend` 只在 Windows 上存在，非 Windows 由 MockHidBackend 兜底。
+#[cfg(windows)]
 #[test]
 fn hidapi_backend_reports_not_connected_before_open() {
     use halo_win::hid::HidApiBackend;
     let mut backend = HidApiBackend::new();
     let write_err = backend.write_report(&[0u8; 64]).unwrap_err();
-    assert!(write_err.to_string().contains("未连接"), "实际：{write_err}");
+    assert!(
+        write_err.to_string().contains("未连接"),
+        "实际：{write_err}"
+    );
     let read_err = backend.read_report(200).unwrap_err();
     assert!(read_err.to_string().contains("未连接"), "实际：{read_err}");
     backend.close();

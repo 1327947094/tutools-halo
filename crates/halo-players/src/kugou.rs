@@ -26,7 +26,9 @@ pub const QUIET_SECONDS: f64 = 0.9;
 /// KRC 魔数（原版 decode_krc_bytes）。
 pub const KRC_MAGIC: &[u8; 4] = b"krc1";
 /// KRC 的 16 字节异或密钥。
-pub const KRC_KEY: [u8; 16] = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
+pub const KRC_KEY: [u8; 16] = [
+    64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105,
+];
 
 /// KRC 解码错误。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +55,7 @@ pub fn decode_krc_payload(encrypted: &[u8]) -> Result<Vec<u8>, KrcError> {
         .enumerate()
         .map(|(index, byte)| byte ^ KRC_KEY[index % KRC_KEY.len()])
         .collect();
-    let text =
-        support::inflate_zlib(&decoded).map_err(|_| KrcError::InflateFailed)?;
+    let text = support::inflate_zlib(&decoded).map_err(|_| KrcError::InflateFailed)?;
     Ok(text)
 }
 
@@ -266,10 +267,7 @@ pub fn cache_identity(stem: &str) -> Option<CacheIdentity> {
 }
 
 fn base_title(title: &str) -> String {
-    support::split_version_suffix(title)
-        .0
-        .trim()
-        .to_string()
+    support::split_version_suffix(title).0.trim().to_string()
 }
 
 fn leading_title(title: &str) -> String {
@@ -299,8 +297,8 @@ fn leading_title(title: &str) -> String {
 
 /// 缓存文件是否属于目标歌曲（原版 structured_cache_identity 的匹配规则）。
 pub fn cache_matches(identity: &CacheIdentity, artist: &str, title: &str) -> bool {
-    let same_artist = support::normalize_identity(&identity.artist)
-        == support::normalize_identity(artist);
+    let same_artist =
+        support::normalize_identity(&identity.artist) == support::normalize_identity(artist);
     if !same_artist {
         return false;
     }
@@ -378,8 +376,7 @@ pub fn find_lyric_file(directories: &[PathBuf], artist: &str, title: &str) -> Op
                 continue;
             }
             let exact = u8::from(
-                support::normalize_identity(&identity.title)
-                    == support::normalize_identity(title),
+                support::normalize_identity(&identity.title) == support::normalize_identity(title),
             );
             if best.as_ref().is_none_or(|(score, _)| exact > *score) {
                 best = Some((exact, path));
@@ -463,7 +460,8 @@ impl KugouPlayer {
             if !snapshot.track.artist.is_empty() || !snapshot.track.title.is_empty() {
                 if let Some(text) = self.load_lyric(&snapshot.track.artist, &snapshot.track.title) {
                     let parsed = parse_lrc(&text);
-                    snapshot.lyric_line = line_at(&parsed, snapshot.position_ms).unwrap_or_default();
+                    snapshot.lyric_line =
+                        line_at(&parsed, snapshot.position_ms).unwrap_or_default();
                     snapshot.lrc_text = text;
                 }
             }
@@ -471,9 +469,12 @@ impl KugouPlayer {
             let parsed = parse_lrc(&snapshot.lrc_text);
             snapshot.lyric_line = line_at(&parsed, snapshot.position_ms).unwrap_or_default();
         }
-        snapshot.status = self
-            .tracker
-            .update(Some(snapshot.status), &self.identity.clone(), snapshot.position_ms, now);
+        snapshot.status = self.tracker.update(
+            Some(snapshot.status),
+            &self.identity.clone(),
+            snapshot.position_ms,
+            now,
+        );
         snapshot
     }
 
@@ -496,7 +497,12 @@ impl PlayerAdapter for KugouPlayer {
             return self.last.clone();
         }
         let snapshot = self.observe((self.clock)());
-        self.throttle.store(snapshot.clone());
+        // 酷狗没开 / 没会话时退避，别每 0.35 s 全量枚举一次进程。
+        if snapshot.status == PlaybackStatus::Unavailable {
+            self.throttle.store_unavailable(snapshot.clone());
+        } else {
+            self.throttle.store(snapshot.clone());
+        }
         self.last = snapshot.clone();
         snapshot
     }
@@ -567,15 +573,14 @@ mod tests {
         bytes[0] = b'x';
         let lrc = decode_lyric_file(&bytes).expect("普通文本应直接采用");
         assert!(lrc.contains("你好"), "普通文本应保留正文: {lrc:?}");
-        assert_eq!(
-            decode_krc_payload(&[0u8; 8]),
-            Err(KrcError::InflateFailed)
-        );
+        assert_eq!(decode_krc_payload(&[0u8; 8]), Err(KrcError::InflateFailed));
     }
 
     #[test]
     fn lrc_parses_fractional_and_multi_timestamps() {
-        let lines = parse_lrc("[00:01.50]第一句\n[00:02]第二句\n[01:02:03.004]第三句\n[00:05.00][00:06.000]重复");
+        let lines = parse_lrc(
+            "[00:01.50]第一句\n[00:02]第二句\n[01:02:03.004]第三句\n[00:05.00][00:06.000]重复",
+        );
         assert_eq!(lines[0], (1500, "第一句".to_string()));
         assert_eq!(lines[1], (2000, "第二句".to_string()));
         assert_eq!(lines[2], (5000, "重复".to_string()));

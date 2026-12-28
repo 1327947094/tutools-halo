@@ -6,8 +6,8 @@ pub mod io_thread;
 pub mod lyric_slot;
 pub mod manager;
 pub mod reconnect;
-pub mod screen_capture;
 pub mod scene;
+pub mod screen_capture;
 pub mod text_channel;
 pub mod transport;
 

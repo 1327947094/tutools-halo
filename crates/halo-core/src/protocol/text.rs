@@ -41,7 +41,10 @@ pub fn build_lyric_text_report(text: &str) -> HaloResult<[u8; REPORT_SIZE]> {
 /// 一条完整歌词拆成多条 source-0E 包，每包 55 字节，包内不带序号。
 ///
 /// 总长按 UTF-8 字符边界截断到 255 字节（计划 §2.4）。
-pub fn build_lyric_text_reports(text: &str, _center_a106: bool) -> HaloResult<Vec<[u8; REPORT_SIZE]>> {
+pub fn build_lyric_text_reports(
+    text: &str,
+    _center_a106: bool,
+) -> HaloResult<Vec<[u8; REPORT_SIZE]>> {
     let bytes = truncate_utf8(text, LYRIC_TEXT_MAX_UTF8_BYTES);
     let total_len = bytes.len() as u8;
     if bytes.is_empty() {

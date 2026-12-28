@@ -61,7 +61,8 @@ mod imp {
     use windows::Foundation::Collections::IVectorView;
     use windows::Foundation::TimeSpan;
     use windows::Media::Control::{
-        GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
+        GlobalSystemMediaTransportControlsSession,
+        GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionMediaProperties,
     };
     use windows::Storage::Streams::DataReader;
@@ -152,10 +153,7 @@ mod imp {
             }
         }
 
-        fn request<T>(
-            &self,
-            make: impl FnOnce(Sender<T>) -> Request,
-        ) -> Option<T> {
+        fn request<T>(&self, make: impl FnOnce(Sender<T>) -> Request) -> Option<T> {
             let sender = self.requests.as_ref()?;
             let (reply_tx, reply_rx) = channel::<T>();
             sender.send(make(reply_tx)).ok()?;
@@ -288,7 +286,11 @@ mod imp {
     }
 
     impl ArtworkSlot {
-        fn get(&mut self, key: &str, properties: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Arc<[u8]>> {
+        fn get(
+            &mut self,
+            key: &str,
+            properties: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+        ) -> Option<Arc<[u8]>> {
             if self.key != key {
                 self.key = key.to_string();
                 self.bytes = None;
@@ -307,7 +309,9 @@ mod imp {
     }
 
     /// 读 Windows 媒体会话的缩略图（有界：先看 Size，超过 2 MiB 直接放弃）。
-    fn read_thumbnail(properties: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Arc<[u8]>> {
+    fn read_thumbnail(
+        properties: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+    ) -> Option<Arc<[u8]>> {
         let reference = properties.Thumbnail().ok()?;
         let stream = reference.OpenReadAsync().ok()?.get().ok()?;
         let size = stream.Size().ok()?;
@@ -476,7 +480,10 @@ mod imp {
             .and_then(|operation| operation.get())
             .map_err(|err| format!("读取媒体信息失败：{err}"))?;
 
-        let title = properties.Title().map(|value| value.to_string()).unwrap_or_default();
+        let title = properties
+            .Title()
+            .map(|value| value.to_string())
+            .unwrap_or_default();
         let mut artist = properties
             .Artist()
             .map(|value| value.to_string())
@@ -553,7 +560,9 @@ mod imp {
     }
 
     /// WinRT 枚举：`Closed=0 Opened=1 Changing=2 Stopped=3 Playing=4 Paused=5`。
-    fn status_from_raw(raw: windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus) -> PlaybackStatus {
+    fn status_from_raw(
+        raw: windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+    ) -> PlaybackStatus {
         match raw.0 {
             4 => PlaybackStatus::Playing,
             5 => PlaybackStatus::Paused,
@@ -596,7 +605,9 @@ mod imp {
                                         snapshot.track.title,
                                         snapshot.track.artist
                                     )),
-                                    Err(message) => lines.push(format!("{aumid} | 读不到：{message}")),
+                                    Err(message) => {
+                                        lines.push(format!("{aumid} | 读不到：{message}"))
+                                    }
                                 }
                             }
                         }

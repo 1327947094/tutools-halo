@@ -19,12 +19,16 @@ pub fn parse_response_frame(report: &[u8]) -> HaloResult<ParsedFrame> {
         raw = &raw[1..];
     }
     if raw.len() < 6 {
-        return Err(HaloError::protocol("response is shorter than an EC frame header"));
+        return Err(HaloError::protocol(
+            "response is shorter than an EC frame header",
+        ));
     }
     let (command_offset, length_offset, payload_offset, checksum_start);
     if raw[0] == 47 || raw[0] == 85 {
         if raw.len() < 7 {
-            return Err(HaloError::protocol("response is shorter than a common EC frame"));
+            return Err(HaloError::protocol(
+                "response is shorter than a common EC frame",
+            ));
         }
         let known_header = (matches!(raw[1], 187 | 204) && matches!(raw[2], 236 | 237))
             || (raw[1] == 170 && matches!(raw[2], 187 | 204 | 236 | 237));
@@ -51,7 +55,9 @@ pub fn parse_response_frame(report: &[u8]) -> HaloResult<ParsedFrame> {
     let length = ((raw[length_offset] as usize) << 8) | raw[length_offset + 1] as usize;
     let checksum_offset = payload_offset + length;
     if checksum_offset >= raw.len() {
-        return Err(HaloError::protocol("declared response payload length exceeds report"));
+        return Err(HaloError::protocol(
+            "declared response payload length exceeds report",
+        ));
     }
     let actual = raw[checksum_offset];
     let expected = checksum_of(raw, checksum_start, checksum_offset);

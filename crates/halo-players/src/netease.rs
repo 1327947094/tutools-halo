@@ -49,16 +49,47 @@ pub const MODULE_NAME: &str = "cloudmusic.dll";
 /// 但顶层窗口枚举不受影响，所以窗口是拿到 pid 的第二条路。
 pub const WINDOW_CLASS: &str = "OrpheusBrowserHost";
 
-/// 网易云的候选进程：进程名匹配 ∪ 主窗口所属进程。
+/// 一轮 poll 的进程扫描结果：候选 pid 与枚举到的进程总数。
+///
+/// 一轮只做**一次**全量进程枚举（`process_names` 要逐个打开进程问文件名，
+/// 是这条路径上最贵的一步），候选筛选、进程是否在跑、提示文案里的
+/// 「枚举到多少进程」都复用这一份结果，不再各扫一遍。
+struct ProcessScan {
+    /// 网易云候选进程：进程名匹配 ∪ 主窗口所属进程。
+    pids: Vec<u32>,
+    /// 本轮枚举到的进程总数（诊断提示用；非 Windows 为 0）。
+    visible: usize,
+}
+
 #[cfg(windows)]
-fn cloudmusic_pids() -> Vec<u32> {
-    let mut pids = crate::win32::process_ids_where(is_cloudmusic_process);
+fn scan_processes() -> ProcessScan {
+    let names = crate::win32::process_names();
+    let visible = names.len();
+    let mut pids: Vec<u32> = names
+        .into_iter()
+        .filter(|(_, name)| is_cloudmusic_process(name))
+        .map(|(pid, _)| pid)
+        .collect();
     for window in crate::win32::windows_of_class(WINDOW_CLASS) {
         if window.pid != 0 && !pids.contains(&window.pid) {
             pids.push(window.pid);
         }
     }
-    pids
+    ProcessScan { pids, visible }
+}
+
+#[cfg(not(windows))]
+fn scan_processes() -> ProcessScan {
+    ProcessScan {
+        pids: Vec::new(),
+        visible: 0,
+    }
+}
+
+/// 网易云的候选进程（真机测试用；poll 路径走 `scan_processes` 复用枚举）。
+#[cfg(all(windows, test))]
+fn cloudmusic_pids() -> Vec<u32> {
+    scan_processes().pids
 }
 /// 轮询间隔（spec §11：网易云 0.3 s）。
 pub const POLL_INTERVAL_SECONDS: f64 = 0.3;
@@ -94,9 +125,10 @@ pub mod pe {
             if image[offset] != first {
                 continue;
             }
-            let matched = signature.iter().enumerate().all(|(index, expected)| {
-                expected.is_none_or(|byte| image[offset + index] == byte)
-            });
+            let matched = signature
+                .iter()
+                .enumerate()
+                .all(|(index, expected)| expected.is_none_or(|byte| image[offset + index] == byte));
             if matched {
                 return Some(offset);
             }
@@ -112,23 +144,21 @@ pub mod pe {
         if image.len() < 64 || &image[..2] != b"MZ" {
             return None;
         }
-        let pe_offset = u32::from_le_bytes([
-            image[60],
-            image[61],
-            image[62],
-            image[63],
-        ]) as usize;
-        if image.len() < pe_offset + 24 || &image[pe_offset..pe_offset + 4] != b"PE\0\0" {
+        let pe_offset = u32::from_le_bytes([image[60], image[61], image[62], image[63]]) as usize;
+        // 偏移全部来自文件内容，损坏的 PE 可能给出接近 usize 上限的值：
+        // 用 checked_add 拒绝，而不是在加法处溢出 panic。
+        let header_end = pe_offset.checked_add(24)?;
+        if image.len() < header_end || &image[pe_offset..pe_offset + 4] != b"PE\0\0" {
             return None;
         }
         let section_count =
             u16::from_le_bytes([image[pe_offset + 6], image[pe_offset + 7]]) as usize;
         let optional_size =
             u16::from_le_bytes([image[pe_offset + 20], image[pe_offset + 21]]) as usize;
-        let table = pe_offset + 24 + optional_size;
+        let table = header_end.checked_add(optional_size)?;
         for index in 0..section_count {
-            let offset = table + index * 40;
-            if image.len() < offset + 24 {
+            let offset = table.checked_add(index.checked_mul(40)?)?;
+            if image.len() < offset.checked_add(24)? {
                 return None;
             }
             let read = |start: usize| {
@@ -144,9 +174,11 @@ pub mod pe {
             let raw_size = read(offset + 16);
             let raw_pointer = read(offset + 20);
             if raw_pointer <= raw_offset && raw_offset < raw_pointer.saturating_add(raw_size) {
-                return Some(virtual_address + raw_offset - raw_pointer);
+                return virtual_address.checked_add(raw_offset - raw_pointer);
             }
-            if virtual_address <= raw_offset && raw_offset < virtual_address + virtual_size {
+            if virtual_address <= raw_offset
+                && raw_offset < virtual_address.saturating_add(virtual_size)
+            {
                 return Some(raw_offset);
             }
         }
@@ -161,8 +193,9 @@ pub mod pe {
     ) -> Option<usize> {
         let signature = parse_signature(signature_text);
         let matched = find_signature(image, &signature)?;
-        let displacement_at = matched + displacement_offset;
-        if image.len() < displacement_at + 4 {
+        let displacement_at = matched.checked_add(displacement_offset)?;
+        let displacement_end = displacement_at.checked_add(4)?;
+        if image.len() < displacement_end {
             return None;
         }
         let displacement = i32::from_le_bytes([
@@ -171,7 +204,7 @@ pub mod pe {
             image[displacement_at + 2],
             image[displacement_at + 3],
         ]) as i64;
-        let instruction_end = raw_to_rva(image, displacement_at + 4)? as i64;
+        let instruction_end = raw_to_rva(image, displacement_end)? as i64;
         let target = instruction_end + displacement;
         (target >= 0).then_some(target as usize)
     }
@@ -190,13 +223,7 @@ pub mod string_object {
             return None;
         }
         let length = u64::from_le_bytes([
-            object[16],
-            object[17],
-            object[18],
-            object[19],
-            object[20],
-            object[21],
-            object[22],
+            object[16], object[17], object[18], object[19], object[20], object[21], object[22],
             object[23],
         ]) as usize;
         (1..=MAX_LENGTH).contains(&length).then_some(length)
@@ -302,7 +329,8 @@ pub mod playing_list {
                     title,
                     artist,
                     album: album_name,
-                    artwork_url: artwork,                    artwork: None,
+                    artwork_url: artwork,
+                    artwork: None,
                 },
                 duration_ms: duration.max(0),
             });
@@ -370,6 +398,14 @@ pub mod lyric_api {
         }
     }
 
+    /// 歌曲 id 必须是纯数字串（与 `string_object::song_id` 同一条规则）。
+    ///
+    /// id 会直接拼进请求 URL，非数字内容（内存读到的脏数据、搜索回包里的
+    /// 异常字段）可能带 `&`/`#` 改写查询参数，一律在发请求前拒绝。
+    pub fn is_valid_song_id(song_id: &str) -> bool {
+        !song_id.is_empty() && song_id.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
     /// 同步请求一次歌词；网络/解析失败都返回 `None`，由缓存决定要不要重试。
     ///
     /// `key` 有两种写法：
@@ -380,6 +416,9 @@ pub mod lyric_api {
             Some(query) => search_song_id(query)?,
             None => key.to_string(),
         };
+        if !is_valid_song_id(&song_id) {
+            return None;
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .build()
@@ -402,14 +441,22 @@ pub mod lyric_api {
         let first = value.get("result")?.get("songs")?.as_array()?.first()?;
         let id = first.get("id")?;
         match id.as_str() {
-            Some(text) if !text.is_empty() => Some(text.to_string()),
+            // 字符串形态也必须是纯数字，否则拼进歌词 URL 前会被 fetch 拒绝，
+            // 在这里先挡掉省一次无谓往返。
+            Some(text) if is_valid_song_id(text) => Some(text.to_string()),
             Some(_) => None,
             None => id.as_u64().map(|value| value.to_string()),
         }
     }
 
     /// 按「标题 歌手」搜歌，返回第一条的 id。
+    ///
+    /// 关键词经 `encode_query` 百分号编码后才拼进 URL（标题里的 `&`/`#`/空格
+    /// 不会改写查询参数）。
     pub fn search_song_id(query: &str) -> Option<String> {
+        if query.trim().is_empty() {
+            return None;
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .build()
@@ -504,6 +551,13 @@ pub mod lyric_api {
     pub type Shared = std::sync::Arc<Mutex<Cache>>;
 }
 
+/// cloudmusic.dll 读取/签名匹配失败后的负缓存时长（秒）。
+///
+/// 签名对不上通常是客户端版本变了，0.3 s 一轮重读整份 dll 纯属浪费；
+/// 但也不能缓存太久——用户更新/重启网易云后要能较快恢复，取 10 s
+/// （期间还有 throttle 的不可用退避叠加，实际探测更稀）。
+pub const DLL_FAILURE_RETRY_SECONDS: f64 = 10.0;
+
 /// 适配器。
 pub struct NeteasePlayer {
     clock: ClockFn,
@@ -512,6 +566,10 @@ pub struct NeteasePlayer {
     last: PlayerSnapshot,
     closed: bool,
     native: Option<NativeState>,
+    /// dll 路径 → 可重试时刻（负缓存，见 `DLL_FAILURE_RETRY_SECONDS`）。
+    /// 只在 Windows 的 `read_native` 里读写，非 Windows 下允许 dead_code。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    dll_failures: std::collections::HashMap<String, f64>,
     metadata: Option<(String, TrackInfo, i64)>,
     media: Option<Box<dyn PlayerAdapter>>,
     lyrics: lyric_api::Shared,
@@ -534,6 +592,7 @@ impl NeteasePlayer {
             last: PlayerSnapshot::unavailable("netease", "网易云音乐尚未连接"),
             closed: false,
             native: None,
+            dll_failures: std::collections::HashMap::new(),
             metadata: None,
             media: None,
             lyrics: lyric_api::Shared::default(),
@@ -564,29 +623,32 @@ impl NeteasePlayer {
         false
     }
 
-    /// 「进程在跑」的两种证据：进程枚举看到 `cloudmusic.exe`，或 GSMTC 有它的会话。
+    /// 「进程在跑」的两种证据：本轮扫描看到候选进程，或 GSMTC 有它的会话。
     ///
     /// 受限令牌下 Toolhelp 只枚举得到本容器内的进程（实测 42 / 420），所以进程
     /// 不可见**不能**直接判「没打开播放器」——GSMTC 走的是用户媒体会话，看得到。
+    /// `pids` 来自本轮 poll 唯一的一次扫描，这里不再重复枚举。
     #[cfg(windows)]
-    fn process_running(&mut self) -> bool {
-        if !cloudmusic_pids().is_empty() {
+    fn process_running(&mut self, pids: &[u32]) -> bool {
+        if !pids.is_empty() {
             return true;
         }
         self.media_session_available()
     }
 
     #[cfg(not(windows))]
-    fn process_running(&mut self) -> bool {
+    fn process_running(&mut self, _pids: &[u32]) -> bool {
         false
     }
 
     /// 解析原生状态；返回 `(song_id, position_ms)`。
+    ///
+    /// `pids` 来自本轮 poll 唯一的一次扫描，这里不再重复枚举。
     #[cfg(windows)]
-    fn read_native(&mut self) -> Option<(String, i64)> {
-        let pids = cloudmusic_pids();
+    fn read_native(&mut self, pids: &[u32]) -> Option<(String, i64)> {
         // 缓存里的 pid 还在就继续用；否则从候选里挑**真正加载了 cloudmusic.dll**
-        // 的那个（3.x 同时有几个同前缀进程，第一个不一定带 dll）。
+        // 且签名能对上的那个（3.x 同时有几个同前缀进程，第一个不一定带 dll，
+        // 带 dll 的也可能版本对不上——单个候选失败只跳过它，继续试下一个）。
         let cached = self
             .native
             .as_ref()
@@ -595,40 +657,62 @@ impl NeteasePlayer {
         let pid = match cached {
             Some(pid) => pid,
             None => {
+                let now = (self.clock)();
+                // 顺手清掉过期的负缓存，避免路径条目只增不减。
+                self.dll_failures.retain(|_, retry_at| *retry_at > now);
                 let mut chosen = None;
-                for pid in &pids {
-                    if let Some(module) = crate::win32::module_info(*pid, MODULE_NAME) {
-                        let image = std::fs::read(&module.path).ok()?;
-                        let offsets = NativeOffsets::from_image(&image)?;
-                        log::debug!(
-                            "netease pid={pid} offsets schedule=0x{:x} player=0x{:x}",
-                            offsets.schedule_rva,
-                            offsets.player_rva
-                        );
-                        self.native = Some(NativeState {
-                            pid: *pid,
-                            module_base: module.base,
-                            offsets,
-                            dll_path: module.path,
-                        });
-                        chosen = Some(*pid);
-                        break;
+                for pid in pids {
+                    let Some(module) = crate::win32::module_info(*pid, MODULE_NAME) else {
+                        continue;
+                    };
+                    // 这份 dll 刚失败过（读不到/签名对不上）：负缓存期内不重读，
+                    // 但别的候选（可能是另一份安装）照常试。
+                    if self.dll_failures.contains_key(&module.path) {
+                        continue;
                     }
+                    let offsets = std::fs::read(&module.path)
+                        .ok()
+                        .and_then(|image| NativeOffsets::from_image(&image));
+                    let Some(offsets) = offsets else {
+                        self.dll_failures
+                            .insert(module.path.clone(), now + DLL_FAILURE_RETRY_SECONDS);
+                        continue;
+                    };
+                    log::debug!(
+                        "netease pid={pid} offsets schedule=0x{:x} player=0x{:x}",
+                        offsets.schedule_rva,
+                        offsets.player_rva
+                    );
+                    self.native = Some(NativeState {
+                        pid: *pid,
+                        module_base: module.base,
+                        offsets,
+                        dll_path: module.path,
+                    });
+                    chosen = Some(*pid);
+                    break;
                 }
                 chosen?
             }
         };
         let state = self.native.as_ref()?;
         let process = crate::win32::Process::open(pid)?;
-        let position = process.read_f64(state.module_base + state.offsets.schedule_rva)?;
+        // 地址全部来自目标进程内存/文件内容，用 checked_add 拒绝溢出，
+        // 而不是在加法处 panic 或绕回一个看似合法的低地址。
+        let schedule_address = state.module_base.checked_add(state.offsets.schedule_rva)?;
+        let position = process.read_f64(schedule_address)?;
         if !position.is_finite() || !(0.0..=MAX_POSITION_SECONDS).contains(&position) {
             return None;
         }
-        let play_info = process.read_u64(state.module_base + state.offsets.player_rva + 80)?;
+        let player_address = state
+            .module_base
+            .checked_add(state.offsets.player_rva)?
+            .checked_add(80)?;
+        let play_info = process.read_u64(player_address)?;
         if play_info == 0 {
             return None;
         }
-        let string_object = play_info as usize + 16;
+        let string_object = usize::try_from(play_info).ok()?.checked_add(16)?;
         let length = string_object::read_length(&{
             let mut buffer = [0u8; 24];
             if !process.read(string_object, &mut buffer) {
@@ -639,7 +723,7 @@ impl NeteasePlayer {
         let data_address = if length <= string_object::SSO_CAPACITY {
             string_object
         } else {
-            let pointer = process.read_u64(string_object)? as usize;
+            let pointer = usize::try_from(process.read_u64(string_object)?).ok()?;
             if pointer == 0 {
                 return None;
             }
@@ -655,7 +739,7 @@ impl NeteasePlayer {
     }
 
     #[cfg(not(windows))]
-    fn read_native(&mut self) -> Option<(String, i64)> {
+    fn read_native(&mut self, _pids: &[u32]) -> Option<(String, i64)> {
         None
     }
 
@@ -669,7 +753,11 @@ impl NeteasePlayer {
         let path = playing_list::path()?;
         let contents = std::fs::read_to_string(path).ok()?;
         let local = playing_list::parse(&contents, song_id)?;
-        self.metadata = Some((local.song_id.clone(), local.track.clone(), local.duration_ms));
+        self.metadata = Some((
+            local.song_id.clone(),
+            local.track.clone(),
+            local.duration_ms,
+        ));
         Some((local.track, local.duration_ms))
     }
 
@@ -713,8 +801,8 @@ impl NeteasePlayer {
         snapshot
     }
 
-    fn poll_native(&mut self) -> Option<PlayerSnapshot> {
-        let (song_id, position_ms) = self.read_native()?;
+    fn poll_native(&mut self, pids: &[u32]) -> Option<PlayerSnapshot> {
+        let (song_id, position_ms) = self.read_native(pids)?;
         let now = (self.clock)();
         let status = self.tracker.update(None, &song_id, position_ms, now);
         let (track, duration_ms) = match self.local_metadata(&song_id) {
@@ -755,16 +843,20 @@ impl PlayerAdapter for NeteasePlayer {
         if !self.throttle.due() {
             return self.last.clone();
         }
-        let snapshot = match self.poll_native() {
+        // 本轮唯一的一次全量进程枚举：候选 pid、进程是否在跑、提示文案里的
+        // 进程总数全部复用这一份（此前网易云缺席时一轮要枚举三次）。
+        // 非 Windows 时 scan 为空、visible=0，也不触碰 cfg(windows) 的 win32。
+        let scan = scan_processes();
+        let snapshot = match self.poll_native(&scan.pids) {
             Some(snapshot) => snapshot,
             None => {
                 // 两种「读不到」要分开说：
                 // - 进程不可见且 GSMTC 里也没有它的会话：受限环境或没启动；
                 // - 会话在（或进程在）、但内存布局读不动：降级到它的会话。
-                if !self.process_running() {
+                if !self.process_running(&scan.pids) {
                     // 把「枚举到多少进程」写进提示：如果这个数字明显偏小，说明
                     // 进程列表被会话/权限挡住了，而不是网易云没开。
-                    let visible = crate::win32::process_names().len();
+                    let visible = scan.visible;
                     PlayerSnapshot::unavailable(
                         "netease",
                         format!(
@@ -776,7 +868,13 @@ impl PlayerAdapter for NeteasePlayer {
                 }
             }
         };
-        self.throttle.store(snapshot.clone());
+        // 网易云没开 / 降级后仍无会话时退避，别每 0.3 s 全量枚举一次进程；
+        // 降级到 GSMTC 且能读到播放状态时不退避（位置还要按原节奏更新）。
+        if snapshot.status == PlaybackStatus::Unavailable {
+            self.throttle.store_unavailable(snapshot.clone());
+        } else {
+            self.throttle.store(snapshot.clone());
+        }
         self.last = snapshot.clone();
         snapshot
     }
@@ -857,7 +955,8 @@ mod tests {
 
     #[test]
     fn lyric_response_takes_the_lrc_field() {
-        let body = r#"{"lrc":{"version":1,"lyric":"[00:00.000]歌名\n[00:12.300]第一句"},"code":200}"#;
+        let body =
+            r#"{"lrc":{"version":1,"lyric":"[00:00.000]歌名\n[00:12.300]第一句"},"code":200}"#;
         assert_eq!(
             lyric_api::parse_response(body).as_deref(),
             Some("[00:00.000]歌名\n[00:12.300]第一句")
@@ -866,19 +965,45 @@ mod tests {
 
     #[test]
     fn search_response_takes_the_first_song_id() {
-        let body = r#"{"result":{"songs":[{"id":1901371647,"name":"海阔天空"},{"id":2}]},"code":200}"#;
-        assert_eq!(lyric_api::parse_search_id(body).as_deref(), Some("1901371647"));
+        let body =
+            r#"{"result":{"songs":[{"id":1901371647,"name":"海阔天空"},{"id":2}]},"code":200}"#;
+        assert_eq!(
+            lyric_api::parse_search_id(body).as_deref(),
+            Some("1901371647")
+        );
         // 有的回包把 id 写成字符串。
         let body = r#"{"result":{"songs":[{"id":"347230"}]}}"#;
         assert_eq!(lyric_api::parse_search_id(body).as_deref(), Some("347230"));
         // 没搜到 / 坏 JSON。
-        assert_eq!(lyric_api::parse_search_id(r#"{"result":{"songs":[]}}"#), None);
+        assert_eq!(
+            lyric_api::parse_search_id(r#"{"result":{"songs":[]}}"#),
+            None
+        );
         assert_eq!(lyric_api::parse_search_id("not json"), None);
+        // 字符串 id 非纯数字：不能拼进歌词 URL，直接拒绝。
+        let body = r#"{"result":{"songs":[{"id":"347230&lv=0"}]}}"#;
+        assert_eq!(lyric_api::parse_search_id(body), None);
+    }
+
+    #[test]
+    fn lyric_fetch_rejects_non_numeric_song_id_without_a_request() {
+        assert!(lyric_api::is_valid_song_id("1901371647"));
+        assert!(!lyric_api::is_valid_song_id(""));
+        assert!(!lyric_api::is_valid_song_id("123&lv=0"));
+        assert!(!lyric_api::is_valid_song_id("12a3"));
+        assert!(!lyric_api::is_valid_song_id(" 123"));
+        // 非数字 id 在发请求前就被拒绝（这里若真发了网络请求，测试环境会挂/失败）。
+        assert_eq!(lyric_api::fetch("123&lv=0"), None);
+        assert_eq!(lyric_api::fetch(""), None);
+        assert_eq!(lyric_api::search_song_id("   "), None);
     }
 
     #[test]
     fn search_query_is_percent_encoded() {
-        assert_eq!(lyric_api::encode_query("海阔天空 Beyond"), "%E6%B5%B7%E9%98%94%E5%A4%A9%E7%A9%BA%20Beyond");
+        assert_eq!(
+            lyric_api::encode_query("海阔天空 Beyond"),
+            "%E6%B5%B7%E9%98%94%E5%A4%A9%E7%A9%BA%20Beyond"
+        );
     }
 
     #[test]
@@ -942,6 +1067,20 @@ mod tests {
         assert_eq!(pe::raw_to_rva(&image, 0x300), Some(0x1100));
         assert_eq!(pe::raw_to_rva(&image, 0x100), None);
         assert_eq!(pe::raw_to_rva(b"not a pe", 0), None);
+        // 损坏 PE 给出天文数字的 PE 头偏移：拒绝而不是加法溢出 panic。
+        let mut broken = vec![0u8; 64];
+        broken[0..2].copy_from_slice(b"MZ");
+        broken[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(pe::raw_to_rva(&broken, 0), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn process_scan_is_empty_off_windows() {
+        // 非 Windows 不触碰 win32：候选为空、可见进程数 0，poll 走不可用文案。
+        let scan = scan_processes();
+        assert!(scan.pids.is_empty());
+        assert_eq!(scan.visible, 0);
     }
 
     #[test]
@@ -967,7 +1106,10 @@ mod tests {
             pe::rip_target_rva(&image, "48 8D 0D ?? ?? ?? ?? E8", 0),
             None
         );
-        assert_eq!(pe::find_signature(&image, &pe::parse_signature("AA BB")), None);
+        assert_eq!(
+            pe::find_signature(&image, &pe::parse_signature("AA BB")),
+            None
+        );
     }
 
     #[test]

@@ -23,7 +23,16 @@ const PRO: u16 = 41312;
 
 /// 灯光应答：array + current + 6 字节效果组。
 fn lighting_reply(array_index: u8, current_effect: u8) -> Vec<u8> {
-    let mut body = vec![0x2F, 0xBB, 0xEC, 0x6A, 0x00, 0x08, array_index, current_effect];
+    let mut body = vec![
+        0x2F,
+        0xBB,
+        0xEC,
+        0x6A,
+        0x00,
+        0x08,
+        array_index,
+        current_effect,
+    ];
     body.extend_from_slice(&[current_effect, 0x10, 0x20, 0x30, 0x05, 0x05]);
     let sum: u32 = body[1..].iter().map(|b| *b as u32).sum();
     body.push((sum & 0xFF) as u8);

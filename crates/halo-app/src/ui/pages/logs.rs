@@ -20,13 +20,13 @@ enum LogLevel {
 
 fn classify(line: &str) -> LogLevel {
     let lower = line.to_ascii_lowercase();
-    if lower.starts_with("[error]") || line.contains("ERROR") || line.contains("失败") || line.contains("错误")
+    if lower.starts_with("[error]")
+        || line.contains("ERROR")
+        || line.contains("失败")
+        || line.contains("错误")
     {
         LogLevel::Error
-    } else if lower.starts_with("[warn]")
-        || line.contains("WARN")
-        || line.contains("警告")
-    {
+    } else if lower.starts_with("[warn]") || line.contains("WARN") || line.contains("警告") {
         LogLevel::Warn
     } else {
         LogLevel::Info
@@ -152,7 +152,10 @@ mod tests {
             classify("保存设置失败：配置错误：拒绝访问。（os error 5）"),
             LogLevel::Error
         );
-        assert_eq!(classify("歌词下发失败：设备不支持所选文字布局"), LogLevel::Error);
+        assert_eq!(
+            classify("歌词下发失败：设备不支持所选文字布局"),
+            LogLevel::Error
+        );
         assert_eq!(classify("写入时遇到警告，稍后重试"), LogLevel::Warn);
     }
 
@@ -164,7 +167,10 @@ mod tests {
 
     #[test]
     fn plain_info_is_not_downgraded() {
-        assert_eq!(classify("[info] 自动连接：selection_id=2D99:A160"), LogLevel::Info);
+        assert_eq!(
+            classify("[info] 自动连接：selection_id=2D99:A160"),
+            LogLevel::Info
+        );
         assert_eq!(classify("设备在线，等待指令"), LogLevel::Info);
     }
 }

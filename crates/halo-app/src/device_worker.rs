@@ -17,12 +17,13 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{select, tick, unbounded, Receiver, Sender};
 use halo_core::error::HaloError;
+use halo_core::lyrics::paging::split_pages;
 use halo_core::protocol::commands::LightingState;
 use halo_core::protocol::constants::{model, SoundMode, TextColor, TextLayout, UiPreset};
 use halo_device::io_thread::IoHandle;
-use halo_core::lyrics::paging::split_pages;
 use halo_device::lyric_slot::LyricSlot;
 use halo_device::manager::DeviceManager;
+use halo_device::reconnect::effective_interval;
 use halo_device::text_channel::{route, TextChannel};
 use halo_win::hid::DeviceInfo;
 use parking_lot::Mutex;
@@ -190,7 +191,8 @@ pub fn resolve_selection(selection_id: &str, candidates: &[DeviceInfo]) -> Devic
 
 /// 旧版 `selection_id` 里的序列号是 UTF-8 字节的十六进制；解不出来就返回 `None`。
 fn hex_decode(text: &str) -> Option<String> {
-    if text.is_empty() || text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if text.is_empty() || text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
         return None;
     }
     let mut bytes = Vec::with_capacity(text.len() / 2);
@@ -274,6 +276,8 @@ pub enum DeviceCommand {
     Scan,
     Connect(String),
     Disconnect,
+    /// 热更新自动重连间隔（秒）：设置页松手落盘时发，构造后也会先发一次。
+    SetReconnectInterval(f64),
     RefreshState,
     SetVolume(u8),
     /// 自检专用：写音量后回读确认，慢但能证明设备真的接受了写入。
@@ -376,6 +380,11 @@ impl DeviceClient {
         self.sync_enabled.store(enabled, Ordering::Relaxed);
     }
 
+    /// 把设置里的重连间隔（秒）传进工作线程，立即生效不用重启。
+    pub fn set_reconnect_interval(&self, seconds: f64) {
+        self.send(DeviceCommand::SetReconnectInterval(seconds));
+    }
+
     /// 取回所有待处理事件，返回快照是否变化。
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
@@ -446,8 +455,15 @@ fn worker_loop(
                 }
             },
             recv(ticker) -> _ => {
+                // 先推进重连调度（探测断线 / 到点重试），再发歌词：
+                // 刚重连上时这一拍就能补发最新行，刚判定断线时也不会再往死设备写。
+                // 长命令（场景下发等）执行期间工作线程忙、tick 自然不跑，无额外并发。
+                let mut changed = pool.reconnect_tick();
                 let enabled = sync_enabled.load(Ordering::Relaxed);
                 if pool.send_due_lyric(&slot, enabled) {
+                    changed = true;
+                }
+                if changed {
                     pool.snapshot.revision = pool.snapshot.revision.wrapping_add(1);
                     pool.publish(&tx);
                 }
@@ -479,7 +495,11 @@ fn coalesce_volume(
 }
 
 /// 执行一条命令并发布快照；返回 false 表示收到 Shutdown。
-fn execute_command(pool: &mut DevicePool, tx: &Sender<DeviceEvent>, command: DeviceCommand) -> bool {
+fn execute_command(
+    pool: &mut DevicePool,
+    tx: &Sender<DeviceEvent>,
+    command: DeviceCommand,
+) -> bool {
     if let DeviceCommand::Shutdown = &command {
         return false;
     }
@@ -514,9 +534,7 @@ const MAX_PAGE_DWELL: Duration = Duration::from_millis(3500);
 fn page_dwell(duration_ms: Option<i64>, pages: usize) -> Duration {
     let pages = pages.max(1) as u64;
     match duration_ms.filter(|ms| *ms > 0) {
-        Some(ms) => {
-            Duration::from_millis(ms as u64 / pages).clamp(MIN_PAGE_DWELL, MAX_PAGE_DWELL)
-        }
+        Some(ms) => Duration::from_millis(ms as u64 / pages).clamp(MIN_PAGE_DWELL, MAX_PAGE_DWELL),
         None => LYRIC_PAGE_DWELL,
     }
 }
@@ -578,6 +596,132 @@ impl LyricPager {
     }
 }
 
+/// 自动重连调度状态（纯逻辑，不碰 HID，时间由调用方注入便于单测）。
+///
+/// 语义：`Connect(id)` 即 arm（记住 desired 并允许自动重试），手动
+/// `Disconnect` 即 disarm（绝不自动连回）；启动 autoconnect 走的也是
+/// `Connect`，所以设备不在场时会按间隔重试直到出现。已连接时靠
+/// 「距上次成功命令超过间隔才探测、连续 2 次探测失败判定断线」发现拔线，
+/// 单次失败只记数不拆连接，避免设备忙时一次超时就误判。
+#[derive(Debug, Clone)]
+struct ReconnectState {
+    /// 想连回的那台（回退链连上后更新为实际选中的 id，下次走精确匹配）。
+    desired: Option<String>,
+    armed: bool,
+    interval: Duration,
+    /// 未连接时下一次重试时刻；`None` = 没有排队的重试。
+    next_attempt: Option<Instant>,
+    /// 已连接时下一次探测的最早时刻（第一次探测失败后才设，避免连环探测）。
+    next_probe: Option<Instant>,
+    probe_failures: u32,
+    /// 上一次设备命令成功时刻；歌词/音量等正常流量都会刷新它，忙时不探测。
+    last_ok: Option<Instant>,
+}
+
+impl Default for ReconnectState {
+    fn default() -> Self {
+        Self {
+            desired: None,
+            armed: false,
+            interval: effective_interval(2.0),
+            next_attempt: None,
+            next_probe: None,
+            probe_failures: 0,
+            last_ok: None,
+        }
+    }
+}
+
+impl ReconnectState {
+    /// `Connect(id)`：记住目标并允许自动重试。本次尝试由调用方立刻执行，
+    /// 失败后再 `schedule_retry`，所以这里不排队。
+    fn arm(&mut self, selection_id: String) {
+        self.desired = Some(selection_id);
+        self.armed = true;
+        self.next_attempt = None;
+        self.next_probe = None;
+        self.probe_failures = 0;
+    }
+
+    /// 手动断开：停止一切自动重试。desired 保留，快照里的 selected 也保留，
+    /// 用户再点连接时还能连回同一台。
+    fn disarm(&mut self) {
+        self.armed = false;
+        self.next_attempt = None;
+        self.next_probe = None;
+        self.probe_failures = 0;
+    }
+
+    /// 热更新间隔：已排队的重试按新间隔从现在重新排，改小立刻变快、改大立刻变慢。
+    fn set_interval(&mut self, configured_seconds: f64, now: Instant) {
+        self.interval = effective_interval(configured_seconds);
+        if self.armed && self.next_attempt.is_some() {
+            self.next_attempt = Some(now + self.interval);
+        }
+    }
+
+    fn schedule_retry(&mut self, now: Instant) {
+        if self.armed {
+            self.next_attempt = Some(now + self.interval);
+        }
+    }
+
+    /// 任一设备命令成功都刷新「活着」的证据，探测计数清零。
+    fn note_success(&mut self, now: Instant) {
+        self.last_ok = Some(now);
+        self.probe_failures = 0;
+        self.next_probe = None;
+        self.next_attempt = None;
+    }
+
+    /// 未连接且重试到点。已连接时永远不重试（探测路径负责发现断线）。
+    fn retry_due(&self, now: Instant, connected: bool) -> bool {
+        self.armed
+            && !connected
+            && self.desired.is_some()
+            && self.next_attempt.is_some_and(|at| now >= at)
+    }
+
+    /// 已连接、距上次成功超过间隔、且不在探测退避期，才值得发一次探测查询。
+    fn probe_due(&self, now: Instant, connected: bool) -> bool {
+        if !connected {
+            return false;
+        }
+        if self.next_probe.is_some_and(|at| now < at) {
+            return false;
+        }
+        match self.last_ok {
+            Some(last_ok) => now.duration_since(last_ok) >= self.interval,
+            None => true,
+        }
+    }
+
+    /// 记一次探测失败；返回 true 表示连续 2 次失败、判定断线并已排好重试。
+    fn note_probe_failure(&mut self, now: Instant) -> bool {
+        self.probe_failures += 1;
+        if self.probe_failures >= 2 {
+            self.probe_failures = 0;
+            self.next_probe = None;
+            self.schedule_retry(now);
+            true
+        } else {
+            // 第一次失败先退避一个间隔再探：设备忙/固件慢时不连环打它，
+            // 代价是真拔线时判定延迟约一个间隔加两次查询超时。
+            self.next_probe = Some(now + self.interval);
+            false
+        }
+    }
+
+    fn interval_label(&self) -> String {
+        let seconds = self.interval.as_secs_f64();
+        if seconds.fract() == 0.0 {
+            format!("{} 秒", seconds as u64)
+        } else {
+            format!("{seconds:.1} 秒")
+        }
+    }
+}
+
 /// 真正持有 DeviceManager 与 HID 句柄的一侧。
 struct DevicePool {
     manager: DeviceManager,
@@ -586,6 +730,8 @@ struct DevicePool {
     started: Instant,
     /// 长行分页轮播（F30）。
     pager: LyricPager,
+    /// 自动重连调度（desired / armed / 间隔 / 探测计数）。
+    reconnect: ReconnectState,
 }
 
 impl DevicePool {
@@ -595,6 +741,7 @@ impl DevicePool {
             snapshot: DeviceSnapshot::default(),
             started: Instant::now(),
             pager: LyricPager::default(),
+            reconnect: ReconnectState::default(),
         }
     }
 
@@ -603,11 +750,47 @@ impl DevicePool {
     }
 
     fn handle(&mut self, command: DeviceCommand) -> Result<(), String> {
-        match command {
+        // 真正和设备打过交道的命令成功后刷新 last_ok，探测就不会在正常
+        // 流量（歌词/音量/灯光）期间插进来。Scan/Disconnect/改间隔不算。
+        let touches_device = matches!(
+            command,
+            DeviceCommand::Connect(_)
+                | DeviceCommand::RefreshState
+                | DeviceCommand::SetVolume(_)
+                | DeviceCommand::SetVolumeAndConfirm(_)
+                | DeviceCommand::SetSoundMode(_)
+                | DeviceCommand::SetLighting { .. }
+                | DeviceCommand::SetLightingEnabled(_)
+                | DeviceCommand::SetPixelColor(..)
+                | DeviceCommand::SendCustomText { .. }
+                | DeviceCommand::SendProbeText { .. }
+                | DeviceCommand::LeaveLyricMode
+                | DeviceCommand::SelectPreset(..)
+                | DeviceCommand::ApplyScene { .. }
+        );
+        let result = match command {
             DeviceCommand::Scan => self.scan(),
-            DeviceCommand::Connect(selection_id) => self.connect(&selection_id),
+            DeviceCommand::Connect(selection_id) => {
+                // 记住目标并 arm：这次失败（设备不在场/打开失败/状态读不到）
+                // 也按间隔自动重试，autoconnect 因此天然带重试。
+                self.reconnect.arm(selection_id.clone());
+                match self.connect(&selection_id) {
+                    Ok(()) => Ok(()),
+                    Err(err) => {
+                        self.note_connect_failure(&err);
+                        Err(err)
+                    }
+                }
+            }
             DeviceCommand::Disconnect => {
+                // 手动断开绝不自动连回；内部 teardown（切换设备/判定断线）
+                // 走 self.disconnect()，不经过这里，不会误 disarm。
+                self.reconnect.disarm();
                 self.disconnect();
+                Ok(())
+            }
+            DeviceCommand::SetReconnectInterval(seconds) => {
+                self.reconnect.set_interval(seconds, Instant::now());
                 Ok(())
             }
             DeviceCommand::RefreshState => self.refresh(),
@@ -658,16 +841,26 @@ impl DevicePool {
             DeviceCommand::SetPixelColor(red, green, blue) => {
                 self.manager.set_pixel_color(red, green, blue).map_err(show)
             }
-            DeviceCommand::SendCustomText { text, layout, color } => {
-                self.manager.send_custom_text(&text, layout, color).map_err(show)
-            }
-            DeviceCommand::SendProbeText { text, layout, color } => {
+            DeviceCommand::SendCustomText {
+                text,
+                layout,
+                color,
+            } => self
+                .manager
+                .send_custom_text(&text, layout, color)
+                .map_err(show),
+            DeviceCommand::SendProbeText {
+                text,
+                layout,
+                color,
+            } => {
                 // 长句探针：原生通道走不截断的 raw 路径，歌词 lane 本来就不截
                 // （只有 255 字节上限），两种通道都不经过 `lyric_line_text`。
                 let result = match lyric_channel(layout) {
-                    TextChannel::LyricLane => {
-                        self.manager.send_lyric_text(&text, layout, color).map_err(show)
-                    }
+                    TextChannel::LyricLane => self
+                        .manager
+                        .send_lyric_text(&text, layout, color)
+                        .map_err(show),
                     TextChannel::Native => self
                         .manager
                         .send_raw_custom_text(text.as_bytes(), layout, color)
@@ -683,19 +876,25 @@ impl DevicePool {
                 self.snapshot.lyric_text = None;
                 result
             }
-            DeviceCommand::SelectPreset(preset, scene) => {
-                self.manager.select_preset_scene(preset, scene).map_err(show)
-            }
+            DeviceCommand::SelectPreset(preset, scene) => self
+                .manager
+                .select_preset_scene(preset, scene)
+                .map_err(show),
             DeviceCommand::ApplyScene {
                 category,
                 scene,
                 payload,
             } => {
                 let bytes = payload.len();
-                if let Err(err) = self.manager.apply_scene_resource(model::PIXELBAR_PRO, &payload) {
+                if let Err(err) = self
+                    .manager
+                    .apply_scene_resource(model::PIXELBAR_PRO, &payload)
+                {
                     // 失败文案由 worker_loop 统一落到 last_error / toast，这里只补一行日志。
                     // 不重试：包已经在内存里，重发只会让设备停在半截状态。
-                    log::warn!("场景下发失败：分类 {category} · 场景 {scene} · {bytes} 字节：{err}");
+                    log::warn!(
+                        "场景下发失败：分类 {category} · 场景 {scene} · {bytes} 字节：{err}"
+                    );
                     return Err(show(err));
                 }
                 self.snapshot.last_error = None;
@@ -704,6 +903,80 @@ impl DevicePool {
                 Ok(())
             }
             DeviceCommand::Shutdown => Ok(()),
+        };
+        if result.is_ok() && touches_device && self.manager.is_connected() {
+            self.reconnect.note_success(Instant::now());
+        }
+        result
+    }
+
+    /// 连接失败后的统一收尾：排下一次重试，快照 detail 写明原因与重试节奏。
+    /// toast 由调用方决定（手动 Connect 失败弹一次，tick 重试失败不弹）。
+    fn note_connect_failure(&mut self, err: &str) {
+        self.reconnect.schedule_retry(Instant::now());
+        self.snapshot.connected = false;
+        self.snapshot.status_text = "未连接".to_string();
+        self.snapshot.detail_text = format!("{err}；{}后自动重试", self.reconnect.interval_label());
+    }
+
+    /// 每 tick 推进一次重连调度。返回快照是否变化（需要 publish）。
+    ///
+    /// 已连接：距上次成功超过间隔才发一次固件查询探测，连续 2 次失败判定
+    /// 断线并拆连接排重试。未连接且 armed：到点就枚举+回退链重试一次。
+    /// 探测/重试失败只写 detail 与日志，绝不发 toast 刷屏。
+    fn reconnect_tick(&mut self) -> bool {
+        let now = Instant::now();
+        if self.manager.is_connected() {
+            if !self.reconnect.probe_due(now, true) {
+                return false;
+            }
+            return match self.manager.query_firmware_version() {
+                Ok(firmware) => {
+                    let changed = self.snapshot.firmware.as_deref() != Some(firmware.as_str());
+                    self.snapshot.firmware = Some(firmware);
+                    self.reconnect.note_success(Instant::now());
+                    changed
+                }
+                Err(err) => {
+                    if self.reconnect.note_probe_failure(Instant::now()) {
+                        log::warn!("设备探测连续失败，判定断线：{err}");
+                        // 保留 selected/desired（disconnect 不清它们），
+                        // 只清连接态字段，detail 写明将重试。
+                        self.disconnect();
+                        self.snapshot.detail_text = format!(
+                            "与音响的连接已断开，{}后自动重试",
+                            self.reconnect.interval_label()
+                        );
+                        self.snapshot.last_error =
+                            Some("与音响的连接已断开，正在自动重连".to_string());
+                        true
+                    } else {
+                        log::debug!("设备探测失败一次，暂不判定断线：{err}");
+                        false
+                    }
+                }
+            };
+        }
+        if !self.reconnect.retry_due(now, false) {
+            return false;
+        }
+        let Some(selection_id) = self.reconnect.desired.clone() else {
+            return false;
+        };
+        match self.connect(&selection_id) {
+            Ok(()) => {
+                self.reconnect.note_success(Instant::now());
+                log::info!("自动重连成功：{}", self.snapshot.detail_text);
+                true
+            }
+            Err(err) => {
+                log::debug!(
+                    "自动重连失败，{}后重试：{err}",
+                    self.reconnect.interval_label()
+                );
+                self.note_connect_failure(&err);
+                true
+            }
         }
     }
 
@@ -721,7 +994,7 @@ impl DevicePool {
             return false;
         }
         // 槽被清空（停歌/换歌/无歌词）时停止轮播，否则旧行会被一直翻页。
-        if slot.desired().is_none() {
+        if !slot.has_desired() {
             self.pager.reset();
             return false;
         }
@@ -737,6 +1010,7 @@ impl DevicePool {
             let first = pages[0].clone();
             return match self.write_lyric(&first, pending.command.layout, pending.command.color) {
                 Ok(()) => {
+                    self.reconnect.note_success(Instant::now());
                     slot.confirm(&pending);
                     self.pager.start(
                         pages,
@@ -765,7 +1039,10 @@ impl DevicePool {
             return false;
         };
         match self.write_lyric(&page, layout, color) {
-            Ok(()) => self.set_lyric_text(page),
+            Ok(()) => {
+                self.reconnect.note_success(Instant::now());
+                self.set_lyric_text(page)
+            }
             Err(err) => {
                 // 失败就停轮播，别每页都刷一条错误。
                 self.pager.next_at = None;
@@ -828,7 +1105,15 @@ impl DevicePool {
         }
         // 候选只枚举一次：既喂给回退链，也刷新概览页的下拉框 ——
         // 回退失败时用户要能直接在列表里手动点一台。
-        let devices = enumerate_candidates()?;
+        let devices = match enumerate_candidates() {
+            Ok(devices) => devices,
+            Err(err) => {
+                self.snapshot.connected = false;
+                self.snapshot.status_text = "未连接".to_string();
+                self.snapshot.detail_text = err.clone();
+                return Err(err);
+            }
+        };
         self.snapshot.devices = device_entries(&devices);
 
         // 回退链：精确 → 同型号唯一 → 序列号/标签唯一 → 多台不盲连。
@@ -843,6 +1128,8 @@ impl DevicePool {
             };
             self.manager.fail_no_candidates();
             // 卡片第二行写「为什么没连上」，而不是笼统的「等待连接」。
+            self.snapshot.connected = false;
+            self.snapshot.status_text = "未连接".to_string();
             self.snapshot.detail_text = message.clone();
             return Err(message);
         };
@@ -850,9 +1137,15 @@ impl DevicePool {
 
         self.manager.begin_connect();
         let mut backend = halo_win::hid::create_backend();
-        backend
-            .open(device)
-            .map_err(|err| format!("打开设备失败：{err}"))?;
+        if let Err(err) = backend.open(device) {
+            let message = format!("打开设备失败：{err}");
+            // 状态机也要落到 Error，否则停在 Connecting，下次 begin_connect 被挡。
+            self.manager.fail_open(&message);
+            self.snapshot.connected = false;
+            self.snapshot.status_text = "未连接".to_string();
+            self.snapshot.detail_text = message.clone();
+            return Err(message);
+        }
 
         let shared = Arc::new(Mutex::new(backend));
         let writer = Arc::clone(&shared);
@@ -876,22 +1169,49 @@ impl DevicePool {
         );
 
         let label = device.display_label();
-        let _ = self.manager.finish_connect(
-            device.selection_id.clone(),
-            label.clone(),
-            device.product_id,
-            io,
-        );
+        if self
+            .manager
+            .finish_connect(
+                device.selection_id.clone(),
+                label.clone(),
+                device.product_id,
+                io,
+            )
+            .is_none()
+        {
+            // 代次失效 = 这次连接已被取消，不能假装连上。io 随返回值丢弃
+            // 自动 shutdown；状态机落 Error，下次重试的 begin_connect 才不被挡。
+            let message = "连接已被新的设备状态取消".to_string();
+            self.manager.fail_open(&message);
+            self.snapshot.connected = false;
+            self.snapshot.status_text = "未连接".to_string();
+            self.snapshot.detail_text = message.clone();
+            return Err(message);
+        }
         self.snapshot.connected = true;
         self.snapshot.selected = Some(device.selection_id.clone());
         self.snapshot.product_id = Some(device.product_id);
         self.snapshot.status_text = "已连接".to_string();
         self.snapshot.detail_text = format!("已连接 {label}");
         self.snapshot.last_error = None;
+        // 回退链可能连上的 id 与 desired 不同（serial 退化成 path）：
+        // desired 更新为实际选中的，下次重连走精确匹配；
+        // controller 的 settle_connection 也靠 snapshot.selected 回写设置。
+        if self.reconnect.armed {
+            self.reconnect.desired = Some(device.selection_id.clone());
+        }
 
-        // 首屏捕获 + 状态读取：失败只记错误，不把已建立的连接拆掉。
+        // 首屏捕获失败不致命（保留原语义）；但状态三项全读不到说明这条
+        // 连接是死的，拆掉报错并由调用方排重试，不能留「已连接」假象。
         let _ = self.manager.capture_initial_screen_state();
-        let _ = self.refresh();
+        if let Err(err) = self.refresh() {
+            let selected = self.snapshot.selected.clone();
+            self.disconnect();
+            self.snapshot.selected = selected;
+            let message = format!("连接后状态读取失败：{err}");
+            self.snapshot.detail_text = message.clone();
+            return Err(message);
+        }
         Ok(())
     }
 
@@ -899,14 +1219,36 @@ impl DevicePool {
         if !self.manager.is_connected() {
             return Err("设备尚未连接".to_string());
         }
-        self.snapshot.firmware = self.manager.query_firmware_version().ok();
-        if let Ok(audio) = self.manager.query_audio_state() {
-            self.apply_audio(audio.volume, audio.sound_mode);
+        // 三项独立读：部分成功就更新成功的那几项（失败项保留旧值不清空），
+        // 全失败才报错 —— 那是连接已死的证据，不能再报 Ok 留旧快照装活着。
+        let mut successes = 0;
+        let mut last_err = String::new();
+        match self.manager.query_firmware_version() {
+            Ok(firmware) => {
+                self.snapshot.firmware = Some(firmware);
+                successes += 1;
+            }
+            Err(err) => last_err = err.to_string(),
         }
-        if let Ok(state) = self.manager.query_lighting_state() {
-            self.snapshot.lighting = Some(state);
+        match self.manager.query_audio_state() {
+            Ok(audio) => {
+                self.apply_audio(audio.volume, audio.sound_mode);
+                successes += 1;
+            }
+            Err(err) => last_err = err.to_string(),
         }
-        Ok(())
+        match self.manager.query_lighting_state() {
+            Ok(state) => {
+                self.snapshot.lighting = Some(state);
+                successes += 1;
+            }
+            Err(err) => last_err = err.to_string(),
+        }
+        if successes == 0 {
+            Err(last_err)
+        } else {
+            Ok(())
+        }
     }
 
     fn apply_audio(&mut self, volume: u8, mode: SoundMode) {
@@ -1197,7 +1539,11 @@ mod tests {
     fn page_dwell_follows_the_line_duration() {
         assert_eq!(page_dwell(Some(6_000), 3), Duration::from_millis(2_000));
         assert_eq!(page_dwell(Some(3_000), 3), MIN_PAGE_DWELL, "太短的行有下限");
-        assert_eq!(page_dwell(Some(40_000), 2), MAX_PAGE_DWELL, "尾奏再长也别等半分钟");
+        assert_eq!(
+            page_dwell(Some(40_000), 2),
+            MAX_PAGE_DWELL,
+            "尾奏再长也别等半分钟"
+        );
         assert_eq!(page_dwell(None, 2), LYRIC_PAGE_DWELL, "时间轴未知用兜底");
         assert_eq!(page_dwell(Some(0), 2), LYRIC_PAGE_DWELL, "0 当未知");
     }
@@ -1244,10 +1590,99 @@ mod tests {
             Some(DeviceCommand::RefreshState)
         ));
         assert!(pending.is_empty());
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(DeviceCommand::SetVolume(9))
-        ));
+        assert!(matches!(rx.try_recv(), Ok(DeviceCommand::SetVolume(9))));
+    }
+
+    #[test]
+    fn reconnect_retry_waits_for_the_interval_after_arm_and_failure() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_interval(2.0, base);
+        state.arm("2D99:A160:path:6162".to_string());
+        // arm 本身不排队：第一次尝试由 Connect 命令立刻执行。
+        assert!(!state.retry_due(base + Duration::from_secs(60), false));
+        state.schedule_retry(base);
+        assert!(!state.retry_due(base + Duration::from_millis(1_999), false));
+        assert!(state.retry_due(base + Duration::from_secs(2), false));
+        // 已连接时不重试，断线靠探测发现。
+        assert!(!state.retry_due(base + Duration::from_secs(60), true));
+    }
+
+    #[test]
+    fn manual_disconnect_disarms_and_never_retries() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.arm("2D99:A160:path:6162".to_string());
+        state.schedule_retry(base);
+        state.disarm();
+        assert!(!state.retry_due(base + Duration::from_secs(3600), false));
+        // desired 保留，用户再点连接还能连回同一台。
+        assert_eq!(state.desired.as_deref(), Some("2D99:A160:path:6162"));
+    }
+
+    #[test]
+    fn probe_only_after_interval_since_last_success() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_interval(2.0, base);
+        state.arm("id".to_string());
+        state.note_success(base);
+        assert!(!state.probe_due(base + Duration::from_millis(1_999), true));
+        assert!(state.probe_due(base + Duration::from_secs(2), true));
+        assert!(!state.probe_due(base + Duration::from_secs(60), false));
+        // 正常流量刷新 last_ok 后，探测重新计时。
+        state.note_success(base + Duration::from_secs(10));
+        assert!(!state.probe_due(base + Duration::from_secs(11), true));
+    }
+
+    #[test]
+    fn two_probe_failures_declare_disconnect_and_schedule_retry() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_interval(2.0, base);
+        state.arm("id".to_string());
+        state.note_success(base);
+        // 第一次失败不判定，且退避一个间隔不连环探测。
+        assert!(!state.note_probe_failure(base + Duration::from_secs(2)));
+        assert!(!state.probe_due(base + Duration::from_secs(3), true));
+        assert!(state.probe_due(base + Duration::from_secs(4), true));
+        // 第二次失败判定断线并排重试；计数清零，下次连接重新算。
+        assert!(state.note_probe_failure(base + Duration::from_secs(4)));
+        assert_eq!(state.probe_failures, 0);
+        assert!(!state.retry_due(base + Duration::from_secs(5), false));
+        assert!(state.retry_due(base + Duration::from_secs(6), false));
+    }
+
+    #[test]
+    fn probe_success_clears_failure_count() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_interval(2.0, base);
+        state.arm("id".to_string());
+        state.note_success(base);
+        assert!(!state.note_probe_failure(base + Duration::from_secs(2)));
+        state.note_success(base + Duration::from_secs(4));
+        // 计数已清零：下一次失败又是「第一次」，不判定断线。
+        assert!(!state.note_probe_failure(base + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn interval_hot_update_reschedules_and_clamps_to_floor() {
+        let base = Instant::now();
+        let mut state = ReconnectState::default();
+        state.set_interval(60.0, base);
+        state.arm("id".to_string());
+        state.schedule_retry(base);
+        assert!(!state.retry_due(base + Duration::from_secs(10), false));
+        // 改小立刻生效：从现在起 1 秒后重试，而不是等满原来的 60 秒。
+        state.set_interval(1.0, base + Duration::from_secs(10));
+        assert!(!state.retry_due(base + Duration::from_millis(10_999), false));
+        assert!(state.retry_due(base + Duration::from_secs(11), false));
+        // 配置写坏（0/NaN）也抬到 0.5 秒下限，不会变成忙循环枚举。
+        state.set_interval(0.0, base);
+        assert_eq!(state.interval, Duration::from_millis(500));
+        state.set_interval(f64::NAN, base);
+        assert_eq!(state.interval, Duration::from_millis(500));
     }
 
     #[test]
@@ -1260,4 +1695,3 @@ mod tests {
         assert_eq!(scene_applied_text(0, 0, 1), "分类 00 · 场景 00 · 1 字节");
     }
 }
-

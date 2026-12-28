@@ -8,11 +8,11 @@
 //! - 并发的第二次调用者等待 **1.5 s**，超时也返回（此时可能仍是 `None`）；
 //! - 查询报错时**仍然**置 `complete` 并唤醒等待者，否则另一个等待者会永久阻塞。
 
-use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use halo_core::error::{HaloError, HaloResult};
 use halo_core::protocol::commands::ScreenState;
+use parking_lot::{Condvar, Mutex};
 
 /// 等待首屏捕获完成的超时（原版 `event.wait(1.5)`）。
 pub const SCREEN_CAPTURE_WAIT: Duration = Duration::from_millis(1500);
@@ -21,10 +21,22 @@ pub const SCREEN_CAPTURE_WAIT: Duration = Duration::from_millis(1500);
 ///
 /// 对应原版 `_screen_capture_lock` + `_initial_screen_capture_started`：
 /// 只有一个调用者会拿到 `Capture`，其余拿到 `Wait` 并去等 `Condvar`。
-#[derive(Debug, Default)]
+/// 用 parking_lot 的 Mutex/Condvar 而不是 std 的：std 锁一旦有线程持锁 panic
+/// 就会毒化，之后每个调用方 `expect` 连环 panic；parking_lot 无毒化语义，
+/// 捕获线程出问题也不该把等待者一起打崩。
+#[derive(Debug)]
 pub struct CaptureGate {
     inner: Mutex<CaptureInner>,
     done: Condvar,
+}
+
+impl Default for CaptureGate {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            done: Condvar::new(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -45,7 +57,7 @@ pub enum CaptureRole {
 impl CaptureGate {
     /// 已经完成时直接返回 `None`（原版第一步的早退）。
     pub fn begin(&self) -> Option<CaptureRole> {
-        let mut inner = self.inner.lock().expect("capture gate poisoned");
+        let mut inner = self.inner.lock();
         if inner.complete {
             return None;
         }
@@ -59,12 +71,10 @@ impl CaptureGate {
 
     /// 等待完成；超时返回 `false`，不视为错误。
     pub fn wait(&self, timeout: Duration) -> bool {
-        let inner = self.inner.lock().expect("capture gate poisoned");
-        let inner = self
-            .done
-            .wait_timeout_while(inner, timeout, |state| !state.complete)
-            .expect("capture gate poisoned")
-            .0;
+        let mut inner = self.inner.lock();
+        // parking_lot 的 wait_while_for 以 &mut guard 原地等待，条件已满足时立刻返回。
+        self.done
+            .wait_while_for(&mut inner, |state| !state.complete, timeout);
         inner.complete
     }
 
@@ -73,14 +83,14 @@ impl CaptureGate {
     /// **无论成功还是失败都必须调用**（原版在 `OSError` / `ProtocolError` 分支里同样 `event.set()`），
     /// 否则并发等待者会卡满 1.5 s 才超时返回。
     pub fn finish(&self) {
-        let mut inner = self.inner.lock().expect("capture gate poisoned");
+        let mut inner = self.inner.lock();
         inner.complete = true;
         inner.started = true;
         self.done.notify_all();
     }
 
     pub fn is_complete(&self) -> bool {
-        self.inner.lock().expect("capture gate poisoned").complete
+        self.inner.lock().complete
     }
 }
 
@@ -133,7 +143,9 @@ pub fn decide_restore(has_state: bool) -> RestorePath {
 /// 任一字节不合法都返回错误 —— 调用方据此拒绝把坏数据写到设备上。
 pub fn verify_screen_before_restore(settings: &[[u8; 9]]) -> HaloResult<ScreenState> {
     if settings.is_empty() {
-        return Err(HaloError::protocol("screen state has no settings to restore"));
+        return Err(HaloError::protocol(
+            "screen state has no settings to restore",
+        ));
     }
     let mut canonical = Vec::with_capacity(settings.len() * 9);
     for setting in settings {

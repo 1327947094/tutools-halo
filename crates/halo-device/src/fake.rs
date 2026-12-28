@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 
 use halo_core::error::{HaloError, HaloResult};
+use halo_core::protocol::codec::ParsedFrame;
 use halo_core::protocol::constants::REPORT_SIZE;
 use halo_core::protocol::response::parse_response_frame;
-use halo_core::protocol::codec::ParsedFrame;
 
 use crate::transport::TransportError;
 
@@ -78,10 +78,7 @@ impl FakeBackend {
 
 /// 从 HID 抓包文本里加载十六进制帧。
 pub fn parse_hex_frame(text: &str) -> HaloResult<Vec<u8>> {
-    let cleaned: String = text
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .collect();
+    let cleaned: String = text.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if cleaned.len() % 2 != 0 {
         return Err(HaloError::protocol("十六进制帧长度为奇数"));
     }

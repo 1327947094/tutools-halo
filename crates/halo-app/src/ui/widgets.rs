@@ -70,15 +70,14 @@ pub fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
 /// 定宽的选择项按钮：歌词页的「文字效果 / 对齐方式」要让一行按钮等宽铺满。
 pub fn choice_button_sized(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> bool {
     let font = theme::body(13.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
     let enabled = ui.is_enabled();
     if response.clicked() {
         response.request_focus();
     }
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let painter = ui.painter();
     let stroke = if selected {
         egui::Stroke::new(1.0_f32, colors::ACCENT)
@@ -117,12 +116,7 @@ pub fn choice_button_sized(ui: &mut egui::Ui, label: &str, selected: bool, width
 }
 
 /// 可选卡片：标题 + 一行说明，选中态用 1px 琥珀边 + 左侧 2px 琥珀条。
-pub fn selectable_tile(
-    ui: &mut egui::Ui,
-    title: &str,
-    description: &str,
-    selected: bool,
-) -> bool {
+pub fn selectable_tile(ui: &mut egui::Ui, title: &str, description: &str, selected: bool) -> bool {
     selectable_tile_sized(ui, title, description, selected, 64.0)
 }
 
@@ -135,15 +129,14 @@ pub fn selectable_tile_sized(
     height: f32,
 ) -> bool {
     let width = ui.available_width().max(120.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let enabled = ui.is_enabled();
     if response.clicked() {
         response.request_focus();
     }
-    let hover = ui
-        .ctx()
-        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let painter = ui.painter();
     let fill = if selected {
         colors::RAISED
@@ -364,7 +357,8 @@ pub fn separator(ui: &mut egui::Ui) {
     ui.add_space(theme::space::S);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, egui::Rounding::ZERO, colors::HAIRLINE);
+    ui.painter()
+        .rect_filled(rect, egui::Rounding::ZERO, colors::HAIRLINE);
     ui.add_space(theme::space::S);
 }
 
@@ -427,17 +421,12 @@ enum Kind {
     Danger,
 }
 
-fn sized_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    min_width: f32,
-    height: f32,
-    kind: Kind,
-) -> bool {
+fn sized_button(ui: &mut egui::Ui, label: &str, min_width: f32, height: f32, kind: Kind) -> bool {
     let font = theme::body(13.5);
-    let width = (text_width(ui, label, &font) + 30.0).max(min_width).max(56.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let width = (text_width(ui, label, &font) + 30.0)
+        .max(min_width)
+        .max(56.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let enabled = ui.is_enabled();
     if response.clicked() {
         response.request_focus();
@@ -480,14 +469,25 @@ fn sized_button(
             painter.rect_stroke(
                 rect,
                 egui::Rounding::same(radius),
-                egui::Stroke::new(1.0_f32, if enabled { colors::DANGER } else { colors::HAIRLINE }),
+                egui::Stroke::new(
+                    1.0_f32,
+                    if enabled {
+                        colors::DANGER
+                    } else {
+                        colors::HAIRLINE
+                    },
+                ),
             );
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 label,
                 font,
-                if enabled { colors::DANGER } else { colors::MUTED },
+                if enabled {
+                    colors::DANGER
+                } else {
+                    colors::MUTED
+                },
             );
         }
         Kind::Ghost => {
@@ -519,7 +519,13 @@ fn sized_button(
             } else {
                 colors::SOFT
             };
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, color);
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                color,
+            );
         }
     }
     focus_ring(ui, rect, radius, response.has_focus());
@@ -537,10 +543,16 @@ pub fn segmented(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) -> b
         .map(|option| (text_width(ui, option, &font) + 26.0).max(56.0))
         .collect();
     let total = widths.iter().sum::<f32>() + 8.0;
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(total, theme::CONTROL_HEIGHT), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(total, theme::CONTROL_HEIGHT),
+        egui::Sense::hover(),
+    );
     let painter = ui.painter();
-    painter.rect_filled(rect, egui::Rounding::same(theme::CONTROL_RADIUS), colors::RAISED);
+    painter.rect_filled(
+        rect,
+        egui::Rounding::same(theme::CONTROL_RADIUS),
+        colors::RAISED,
+    );
     painter.rect_stroke(
         rect,
         egui::Rounding::same(theme::CONTROL_RADIUS),
@@ -649,17 +661,33 @@ pub fn slider(
         painter.rect_filled(
             egui::Rect::from_min_size(track.min, egui::vec2(track.width() * t, track.height())),
             egui::Rounding::same(2.0),
-            if enabled { colors::ACCENT } else { colors::MUTED },
+            if enabled {
+                colors::ACCENT
+            } else {
+                colors::MUTED
+            },
         );
     }
     let handle = egui::pos2(track.left() + track.width() * t, track.center().y);
-    painter.circle_filled(handle, 7.0, if enabled { colors::SURFACE } else { colors::RAISED });
+    painter.circle_filled(
+        handle,
+        7.0,
+        if enabled {
+            colors::SURFACE
+        } else {
+            colors::RAISED
+        },
+    );
     painter.circle_stroke(
         handle,
         7.0,
         egui::Stroke::new(
             2.0_f32,
-            if enabled { colors::ACCENT } else { colors::MUTED },
+            if enabled {
+                colors::ACCENT
+            } else {
+                colors::MUTED
+            },
         ),
     );
     if enabled && (response.hovered() || response.has_focus()) {
@@ -689,7 +717,12 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool {
         response.request_focus();
     }
     paint_checkbox(ui, rect, *checked, label, enabled, response.hovered());
-    focus_ring(ui, rect.shrink2(egui::vec2(0.0, 2.0)), 6.0, response.has_focus());
+    focus_ring(
+        ui,
+        rect.shrink2(egui::vec2(0.0, 2.0)),
+        6.0,
+        response.has_focus(),
+    );
     false
 }
 
@@ -761,8 +794,7 @@ fn paint_checkbox(
 
 /// 开关：36×20 轨道 + 16 px 圆钮。
 pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
     let enabled = ui.is_enabled();
     if response.clicked() && enabled {
         *on = !*on;
@@ -824,7 +856,9 @@ pub fn empty_state(ui: &mut egui::Ui, title: &str, hint_text: &str) {
 pub fn inline_error(ui: &mut egui::Ui, text: &str) {
     let width = ui.available_width().max(80.0);
     let font = theme::body(12.0);
-    let lines = (text_width(ui, text, &font) / (width - 24.0)).ceil().max(1.0) as usize;
+    let lines = (text_width(ui, text, &font) / (width - 24.0))
+        .ceil()
+        .max(1.0) as usize;
     let height = 12.0 + lines as f32 * 16.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
@@ -884,7 +918,10 @@ pub fn led_strip(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool)
         }
         let x = inner.left() + index as f32 * (led_width + GAP);
         painter.rect_filled(
-            egui::Rect::from_min_size(egui::pos2(x, inner.top()), egui::vec2(led_width, inner.height())),
+            egui::Rect::from_min_size(
+                egui::pos2(x, inner.top()),
+                egui::vec2(led_width, inner.height()),
+            ),
             egui::Rounding::same(1.5),
             color,
         );
@@ -897,14 +934,20 @@ pub fn led_strip(ui: &mut egui::Ui, height: f32, connected: bool, playing: bool)
 /// 内容决定，内容一高就把页面顶出视口）。这里由调用方给定高度，超出的内容会被裁剪。
 pub fn panel_fixed(ui: &mut egui::Ui, height: f32) -> egui::Ui {
     let width = ui.available_width().max(1.0);
-    let (outer, _) = ui.allocate_exact_size(
-        egui::vec2(width, height.max(1.0)),
-        egui::Sense::hover(),
-    );
+    let (outer, _) =
+        ui.allocate_exact_size(egui::vec2(width, height.max(1.0)), egui::Sense::hover());
     {
         let painter = ui.painter();
-        painter.rect_filled(outer, egui::Rounding::same(theme::CARD_RADIUS), colors::SURFACE);
-        painter.rect_stroke(outer, egui::Rounding::same(theme::CARD_RADIUS), theme::hairline());
+        painter.rect_filled(
+            outer,
+            egui::Rounding::same(theme::CARD_RADIUS),
+            colors::SURFACE,
+        );
+        painter.rect_stroke(
+            outer,
+            egui::Rounding::same(theme::CARD_RADIUS),
+            theme::hairline(),
+        );
     }
     let inner = outer.shrink(theme::CARD_MARGIN);
     let mut child = ui.new_child(
@@ -931,8 +974,7 @@ pub fn spectrum_glyph(ui: &mut egui::Ui, height: f32, connected: bool, playing: 
         1.0
     };
     let gap = 3.0;
-    let bar = ((rect.width() - gap * (WEIGHTS.len() as f32 - 1.0)) / WEIGHTS.len() as f32)
-        .max(1.0);
+    let bar = ((rect.width() - gap * (WEIGHTS.len() as f32 - 1.0)) / WEIGHTS.len() as f32).max(1.0);
     for (index, weight) in WEIGHTS.iter().enumerate() {
         let bar_height = (rect.height() * weight).max(3.0);
         let x = rect.left() + index as f32 * (bar + gap);
@@ -966,7 +1008,11 @@ pub fn led_equalizer(ui: &mut egui::Ui, height: f32, connected: bool, playing: b
         egui::Rounding::same(theme::CARD_RADIUS),
         egui::Color32::from_rgb(0x04, 0x06, 0x09),
     );
-    painter.rect_stroke(rect, egui::Rounding::same(theme::CARD_RADIUS), theme::hairline());
+    painter.rect_stroke(
+        rect,
+        egui::Rounding::same(theme::CARD_RADIUS),
+        theme::hairline(),
+    );
 
     const BARS: usize = 30;
     const GAP: f32 = 2.0;
@@ -1173,7 +1219,11 @@ pub fn title_bar(ui: &mut egui::Ui, ctx: &egui::Context, controller: &HaloContro
         .product_id
         .and_then(halo_core::protocol::constants::model::display_name)
         .unwrap_or("Halo PixelBar");
-    let label = if online { model.to_string() } else { "设备离线".to_string() };
+    let label = if online {
+        model.to_string()
+    } else {
+        "设备离线".to_string()
+    };
     let font = theme::body(12.0);
     let chip_width = text_width(ui, &label, &font) + 36.0;
     let chip = egui::Rect::from_min_size(
@@ -1187,7 +1237,11 @@ pub fn title_bar(ui: &mut egui::Ui, ctx: &egui::Context, controller: &HaloContro
         painter.circle_filled(
             egui::pos2(chip.left() + 13.0, mid),
             3.0,
-            if online { colors::SUCCESS } else { colors::MUTED },
+            if online {
+                colors::SUCCESS
+            } else {
+                colors::MUTED
+            },
         );
         painter.text(
             egui::pos2(chip.left() + 23.0, mid),
@@ -1217,22 +1271,14 @@ pub fn title_bar(ui: &mut egui::Ui, ctx: &egui::Context, controller: &HaloContro
         }
     }
 
-    for (index, (button, glyph)) in buttons
-        .iter()
-        .zip(["—", "□", "×"])
-        .enumerate()
-    {
+    for (index, (button, glyph)) in buttons.iter().zip(["—", "□", "×"]).enumerate() {
         let response = ui.interact(
             *button,
             ui.id().with(("window-button", index)),
             egui::Sense::click(),
         );
         let close = index == 2;
-        let hover = ctx.animate_bool_with_time(
-            response.id.with("hover"),
-            response.hovered(),
-            0.12,
-        );
+        let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
         let painter = ui.painter();
         if hover > 0.0 {
             let fill = if close {
@@ -1310,9 +1356,9 @@ pub fn sidebar(ui: &mut egui::Ui, controller: &mut HaloController) {
             response.request_focus();
         }
         let active = controller.page() == *page;
-        let hover = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+        let hover =
+            ui.ctx()
+                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
         let painter = ui.painter();
         if hover > 0.0 && !active {
             painter.rect_filled(
@@ -1341,7 +1387,11 @@ pub fn sidebar(ui: &mut egui::Ui, controller: &mut HaloController) {
             egui::Align2::LEFT_CENTER,
             format!("{:02}", index + 1),
             theme::number(11.0),
-            if active { colors::ACCENT } else { colors::MUTED },
+            if active {
+                colors::ACCENT
+            } else {
+                colors::MUTED
+            },
         );
         painter.text(
             egui::pos2(item.left() + 46.0, item.center().y),
@@ -1368,12 +1418,20 @@ pub fn sidebar(ui: &mut egui::Ui, controller: &mut HaloController) {
         painter.circle_filled(
             egui::pos2(rect.left() + 21.0, status_y),
             3.0,
-            if online { colors::SUCCESS } else { colors::MUTED },
+            if online {
+                colors::SUCCESS
+            } else {
+                colors::MUTED
+            },
         );
         painter.text(
             egui::pos2(rect.left() + 30.0, status_y),
             egui::Align2::LEFT_CENTER,
-            if online { "设备在线" } else { "设备离线" },
+            if online {
+                "设备在线"
+            } else {
+                "设备离线"
+            },
             theme::body(12.0),
             if online { colors::SOFT } else { colors::MUTED },
         );
@@ -1396,7 +1454,10 @@ mod tests {
         let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 56.0));
         let [minimize, maximize, close] = window_button_rects(bar);
         for rect in [minimize, maximize, close] {
-            assert!(bar.contains_rect(rect), "窗口按钮必须完整落在标题栏内（B2）");
+            assert!(
+                bar.contains_rect(rect),
+                "窗口按钮必须完整落在标题栏内（B2）"
+            );
             assert!(rect.width() >= 32.0 && rect.height() >= 32.0);
         }
         assert!(minimize.left() < maximize.left() && maximize.left() < close.left());
@@ -1408,7 +1469,10 @@ mod tests {
         let row = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 28.0));
         let (box_rect, label_rect) = checkbox_geometry(row);
         assert!(box_rect.left() >= row.left() - 0.01);
-        assert!(label_rect.left() > box_rect.right(), "标签必须在方块右侧（B4）");
+        assert!(
+            label_rect.left() > box_rect.right(),
+            "标签必须在方块右侧（B4）"
+        );
         assert!((box_rect.center().y - label_rect.center().y).abs() < 0.01);
         assert!(row.contains_rect(box_rect) && row.contains_rect(label_rect));
     }

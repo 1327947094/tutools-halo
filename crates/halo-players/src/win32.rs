@@ -28,8 +28,8 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
-    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_ACCESS_RIGHTS,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
@@ -454,12 +454,7 @@ pub fn send_copy_data(hwnd: HWND, command: usize, payload: &[u8]) -> bool {
 ///
 /// `lparam` 的高 16 位是虚拟键码（原版 `lParam = vk << 16`）。
 pub fn send_hotkey(hwnd: HWND, hotkey_id: usize, virtual_key: u32) -> bool {
-    send_message_timeout(
-        hwnd,
-        WM_HOTKEY,
-        hotkey_id,
-        (virtual_key as isize) << 16,
-    )
+    send_message_timeout(hwnd, WM_HOTKEY, hotkey_id, (virtual_key as isize) << 16)
 }
 
 /// 打开命名共享内存并复制前 `len` 字节（酷我 `kwplayobject.section`）。

@@ -225,7 +225,8 @@ impl KuwoPlayer {
                 title: section.title.clone(),
                 artist: section.artist.clone(),
                 album: section.album.clone(),
-                artwork_url: String::new(),                artwork: None,
+                artwork_url: String::new(),
+                artwork: None,
             },
             position_ms: section.position_ms,
             duration_ms: section.duration_ms,
@@ -347,7 +348,13 @@ impl PlayerAdapter for KuwoPlayer {
             ((self.clock)() - started) * 1000.0,
             snapshot.status
         );
-        self.throttle.store(snapshot.clone());
+        // 酷我没开 / 没发布播放信息时退避，别每 0.2 s 全量枚举一次进程；
+        // 控制命令的 accept_control() 走 invalidate()，不受退避拖延。
+        if snapshot.status == PlaybackStatus::Unavailable {
+            self.throttle.store_unavailable(snapshot.clone());
+        } else {
+            self.throttle.store(snapshot.clone());
+        }
         self.last = snapshot.clone();
         snapshot
     }
@@ -441,7 +448,10 @@ mod tests {
         assert_eq!(parsed.duration_ms, 240_000);
         assert_eq!(parsed.position_ms, 42_000);
         assert_eq!(parsed.rate, 1.0);
-        assert_eq!(section::status_of(parsed.native_status), PlaybackStatus::Playing);
+        assert_eq!(
+            section::status_of(parsed.native_status),
+            PlaybackStatus::Playing
+        );
     }
 
     #[test]

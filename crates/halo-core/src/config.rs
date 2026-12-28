@@ -3,6 +3,7 @@
 //! 本轮按用户决定「允许新版重写格式」：不再实现 v1→v5 五级迁移链，
 //! 只保留版本号写入与未知键丢弃，读不懂的旧文件走默认值并备份。
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,10 @@ pub const FONT_WEIGHT_PRESETS: [i64; 3] = [50, 100, 300];
 
 /// 数据目录环境变量（仍是旧名 HALO_LYRICS）。
 pub const DATA_DIR_ENV: &str = "HALO_LYRICS_DATA_DIR";
+
+/// 设置文件大小上限：正常设置只有几 KB，超过这个数按损坏处理
+/// （备份为 settings.broken.json 并回退默认值），免得异常文件吃满内存。
+pub const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
 
 /// 解析数据目录：环境变量 → LOCALAPPDATA/APPDATA → 家目录兜底。
 pub fn app_data_dir(env: &dyn EnvAccess) -> PathBuf {
@@ -67,8 +72,17 @@ pub fn default_lrc_directories(env: &dyn EnvAccess) -> Vec<String> {
     push(PathBuf::from(&home).join("Music"));
     push(PathBuf::from(&home).join("Downloads"));
     if let Some(appdata) = env.var("APPDATA") {
-        push(PathBuf::from(&appdata).join("lx-music-desktop").join("LxDatas"));
-        push(PathBuf::from(&appdata).join("Tencent").join("QQMusic").join("Lyric"));
+        push(
+            PathBuf::from(&appdata)
+                .join("lx-music-desktop")
+                .join("LxDatas"),
+        );
+        push(
+            PathBuf::from(&appdata)
+                .join("Tencent")
+                .join("QQMusic")
+                .join("Lyric"),
+        );
     }
     if let Some(local) = env.var("LOCALAPPDATA") {
         push(
@@ -264,8 +278,9 @@ impl AppSettings {
         };
         if let Some(device) = object.get("device").and_then(|v| v.as_object()) {
             let d = &mut settings.device;
-            d.vid = as_i64(device.get("vid")).unwrap_or(d.vid);
-            d.pid = as_i64(device.get("pid")).unwrap_or(d.pid);
+            // USB VID/PID 是 16 位数，越界值夹回合法区间。
+            d.vid = as_i64(device.get("vid")).unwrap_or(d.vid).clamp(0, 0xFFFF);
+            d.pid = as_i64(device.get("pid")).unwrap_or(d.pid).clamp(0, 0xFFFF);
             if let Some(selection) = as_str(device.get("selection_id")) {
                 if selection.len() <= 16384 {
                     d.selection_id = selection;
@@ -273,24 +288,33 @@ impl AppSettings {
             }
             d.auto_connect = as_bool(device.get("auto_connect")).unwrap_or(d.auto_connect);
             if let Some(seconds) = parse_number(device.get("reconnect_seconds")) {
-                d.reconnect_seconds = seconds;
+                // 字符串形态能解析出 NaN/inf；非有限值保留默认值，
+                // 有限值夹到 [0.5, 60]（下限是重连线程的最小间隔，上限对齐设置页）。
+                if seconds.is_finite() {
+                    d.reconnect_seconds = seconds.clamp(0.5, 60.0);
+                }
             }
             d.text_color = as_str(device.get("text_color")).unwrap_or_else(|| d.text_color.clone());
-            d.text_layout = as_str(device.get("text_layout")).unwrap_or_else(|| d.text_layout.clone());
+            d.text_layout =
+                as_str(device.get("text_layout")).unwrap_or_else(|| d.text_layout.clone());
         }
         if let Some(lyrics) = object.get("lyrics").and_then(|v| v.as_object()) {
             let l = &mut settings.lyrics;
             l.source = as_str(lyrics.get("source")).unwrap_or_else(|| l.source.clone());
-            l.offset_ms = as_i64(lyrics.get("offset_ms")).unwrap_or(l.offset_ms);
+            // 与 controller.set_lyric_offset 的 ±10 s 夹取对齐。
+            l.offset_ms = as_i64(lyrics.get("offset_ms"))
+                .unwrap_or(l.offset_ms)
+                .clamp(-10_000, 10_000);
             l.show_progress = as_bool(lyrics.get("show_progress")).unwrap_or(l.show_progress);
             if let Some(list) = lyrics.get("lrc_directories").and_then(|v| v.as_array()) {
                 l.lrc_directories = list
                     .iter()
                     .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .take(128)
                     .collect();
             }
             if let Some(port) = as_i64(lyrics.get("lxmusic_port")) {
-                l.lxmusic_port = port.clamp(0, u16::MAX as i64) as u16;
+                l.lxmusic_port = port.clamp(1, u16::MAX as i64) as u16;
             }
             if let Some(enabled) = lyrics.get("sync_enabled").and_then(|v| v.as_bool()) {
                 l.sync_enabled = enabled;
@@ -298,18 +322,23 @@ impl AppSettings {
         }
         if let Some(window) = object.get("window").and_then(|v| v.as_object()) {
             let w = &mut settings.window;
-            w.width = as_i64(window.get("width")).unwrap_or(w.width);
-            w.height = as_i64(window.get("height")).unwrap_or(w.height);
-            w.x = as_i64(window.get("x"));
-            w.y = as_i64(window.get("y"));
+            w.width = as_i64(window.get("width"))
+                .unwrap_or(w.width)
+                .clamp(320, 16_384);
+            w.height = as_i64(window.get("height"))
+                .unwrap_or(w.height)
+                .clamp(240, 16_384);
+            w.x = as_i64(window.get("x")).map(|value| value.clamp(-32_768, 32_768));
+            w.y = as_i64(window.get("y")).map(|value| value.clamp(-32_768, 32_768));
             w.close_to_tray = as_bool(window.get("close_to_tray")).unwrap_or(w.close_to_tray);
             w.confirm_close = as_bool(window.get("confirm_close")).unwrap_or(w.confirm_close);
             if let Some(scale) = parse_number(window.get("font_scale_percent")) {
                 w.font_scale_percent = normalize_font_scale(scale);
             }
-            w.font_family = as_str(window.get("font_family")).unwrap_or_else(|| w.font_family.clone());
-            w.custom_font_file =
-                as_str(window.get("custom_font_file")).unwrap_or_else(|| w.custom_font_file.clone());
+            w.font_family =
+                as_str(window.get("font_family")).unwrap_or_else(|| w.font_family.clone());
+            w.custom_font_file = as_str(window.get("custom_font_file"))
+                .unwrap_or_else(|| w.custom_font_file.clone());
             if let Some(weight) = parse_number(window.get("font_weight_percent")) {
                 w.font_weight_percent = normalize_font_weight(weight);
             }
@@ -318,14 +347,12 @@ impl AppSettings {
         }
         if let Some(appearance) = object.get("appearance").and_then(|v| v.as_object()) {
             let a = &mut settings.appearance;
-            a.scene_preview_directory =
-                as_str(appearance.get("scene_preview_directory"))
-                    .unwrap_or_else(|| a.scene_preview_directory.clone());
+            a.scene_preview_directory = as_str(appearance.get("scene_preview_directory"))
+                .unwrap_or_else(|| a.scene_preview_directory.clone());
             a.artwork_mode =
                 as_str(appearance.get("artwork_mode")).unwrap_or_else(|| a.artwork_mode.clone());
-            a.custom_artwork_file =
-                as_str(appearance.get("custom_artwork_file"))
-                    .unwrap_or_else(|| a.custom_artwork_file.clone());
+            a.custom_artwork_file = as_str(appearance.get("custom_artwork_file"))
+                .unwrap_or_else(|| a.custom_artwork_file.clone());
         }
         settings.start_with_windows =
             as_bool(object.get("start_with_windows")).unwrap_or(settings.start_with_windows);
@@ -361,12 +388,39 @@ impl SettingsStore {
     ///
     /// 损坏文件会被改名为 settings.broken.json 后保留现场（计划 M0 验收）。
     pub fn load(&self) -> AppSettings {
-        let raw = match std::fs::read_to_string(&self.path) {
-            Ok(raw) => raw,
+        // 限量读：超过 MAX_SETTINGS_BYTES 按损坏处理（备份 + 默认值），
+        // 不把异常大的文件整份读进内存。
+        let file = match std::fs::File::open(&self.path) {
+            Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return AppSettings::default()
             }
             Err(err) => {
+                log::warn!(target: "halo::config", "读取设置失败：{err}");
+                return AppSettings::default();
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Err(err) = file
+            .take(MAX_SETTINGS_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+        {
+            log::warn!(target: "halo::config", "读取设置失败：{err}");
+            return AppSettings::default();
+        }
+        if bytes.len() > MAX_SETTINGS_BYTES {
+            log::warn!(
+                target: "halo::config",
+                "设置文件异常大（超过 {} 字节），回退默认值",
+                MAX_SETTINGS_BYTES
+            );
+            self.backup_broken();
+            return AppSettings::default();
+        }
+        let raw = match String::from_utf8(bytes) {
+            Ok(raw) => raw,
+            Err(err) => {
+                // 与旧 read_to_string 行为一致：非法 UTF-8 只回退默认值，不备份。
                 log::warn!(target: "halo::config", "读取设置失败：{err}");
                 return AppSettings::default();
             }

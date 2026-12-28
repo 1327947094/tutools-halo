@@ -20,7 +20,7 @@ use halo_core::protocol::constants::{Command, DeviceProtocol, SoundMode};
 use halo_core::protocol::response::parse_response_frame;
 use halo_device::fake::{parse_hex_frame, FakeBackend, FrameExchange};
 use halo_device::io_thread::IoHandle;
-use halo_device::manager::{DeviceManager, ConnectionState};
+use halo_device::manager::{ConnectionState, DeviceManager};
 use halo_device::transport::Deadline;
 use parking_lot::Mutex;
 
@@ -133,8 +133,20 @@ fn full_m2_flow_over_fake_backend() {
 /// 灯光应答：[array, current] + N*(index,R,G,B,bright,color_speed)
 fn lighting_reply(array_index: u8, current: u8) -> Vec<u8> {
     let mut body = vec![
-        0x2F, 0xBB, 0xEC, Command::LightingQuery.value(), 0x00, 0x08, array_index, current, 1, 255,
-        0, 0, 80, 5,
+        0x2F,
+        0xBB,
+        0xEC,
+        Command::LightingQuery.value(),
+        0x00,
+        0x08,
+        array_index,
+        current,
+        1,
+        255,
+        0,
+        0,
+        80,
+        5,
     ];
     let sum: u32 = body[1..].iter().map(|b| *b as u32).sum();
     body.push((sum & 0xFF) as u8);
@@ -247,7 +259,10 @@ fn deadline_defaults_are_two_seconds_and_scene_is_ninety() {
 
 #[test]
 fn query_frame_helpers_produce_expected_commands() {
-    assert_eq!(build_volume_query_report().unwrap()[3], Command::VolumeQuery.value());
+    assert_eq!(
+        build_volume_query_report().unwrap()[3],
+        Command::VolumeQuery.value()
+    );
     assert_eq!(
         build_sound_mode_query_report().unwrap()[3],
         Command::SoundModeQuery.value()

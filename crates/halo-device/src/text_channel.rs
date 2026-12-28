@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use halo_core::error::{HaloError, HaloResult};
-use halo_core::protocol::constants::{TextLayout, LYRIC_LANE_FAILURE_COOLDOWN_SECS, NATIVE_MARQUEE_RETRY_COOLDOWN_SECS};
+use halo_core::protocol::constants::{
+    TextLayout, LYRIC_LANE_FAILURE_COOLDOWN_SECS, NATIVE_MARQUEE_RETRY_COOLDOWN_SECS,
+};
 
 /// 一次文本写入的目标通道。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

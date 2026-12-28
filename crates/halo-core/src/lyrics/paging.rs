@@ -90,7 +90,11 @@ mod tests {
     #[test]
     fn short_line_is_a_single_page() {
         assert_eq!(split_pages("短句"), vec!["短句"]);
-        assert_eq!(split_pages(&wide(16)), vec![wide(16)], "16 个全角字正好一页");
+        assert_eq!(
+            split_pages(&wide(16)),
+            vec![wide(16)],
+            "16 个全角字正好一页"
+        );
     }
 
     #[test]
@@ -137,7 +141,11 @@ mod tests {
         let line = "abcdefghij klmnopqrstuvwxyz0123456789"; // 37 列
         let pages = split_pages(line);
         assert_eq!(pages.len(), 2);
-        assert_eq!(pages[0].chars().count(), 32, "硬切在一屏边界，不回到第 11 列");
+        assert_eq!(
+            pages[0].chars().count(),
+            32,
+            "硬切在一屏边界，不回到第 11 列"
+        );
         assert!(pages[0].contains(' '));
         assert_eq!(pages[1], "56789");
     }
@@ -158,7 +166,10 @@ mod tests {
         let line = "I could stay awake just to hear you breathing 中文歌词也要能切 opening";
         for page in split_pages(line) {
             let columns: usize = page.chars().map(char_columns).sum();
-            assert!(columns <= PAGE_COLUMNS, "页「{page}」有 {columns} 列，超过一屏");
+            assert!(
+                columns <= PAGE_COLUMNS,
+                "页「{page}」有 {columns} 列，超过一屏"
+            );
         }
     }
 

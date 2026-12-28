@@ -54,7 +54,9 @@ pub struct LightingState {
 impl LightingState {
     /// 当前效果对应的组；找不到时返回 None（原版 state.effect() 语义）。
     pub fn current(&self) -> Option<&LightingEffectState> {
-        self.effects.iter().find(|e| e.effect == self.current_effect)
+        self.effects
+            .iter()
+            .find(|e| e.effect == self.current_effect)
     }
 }
 
@@ -65,10 +67,14 @@ pub fn build_lighting_query_report() -> HaloResult<[u8; REPORT_SIZE]> {
 /// 解析 [array,current] + N * [index,R,G,B,brightness,speed]。
 pub fn parse_lighting_state(payload: &[u8]) -> HaloResult<LightingState> {
     if payload.len() < 2 {
-        return Err(HaloError::protocol("lighting response is missing array/current fields"));
+        return Err(HaloError::protocol(
+            "lighting response is missing array/current fields",
+        ));
     }
     if (payload.len() - 2) % 6 != 0 {
-        return Err(HaloError::protocol("lighting response contains a partial effect group"));
+        return Err(HaloError::protocol(
+            "lighting response contains a partial effect group",
+        ));
     }
     let array_index = payload[0];
     let current_effect = payload[1];
@@ -81,7 +87,10 @@ pub fn parse_lighting_state(payload: &[u8]) -> HaloResult<LightingState> {
     let mut offset = 2;
     while offset < payload.len() {
         let group = &payload[offset..offset + 6];
-        if effects.iter().any(|e: &LightingEffectState| e.effect == group[0]) {
+        if effects
+            .iter()
+            .any(|e: &LightingEffectState| e.effect == group[0])
+        {
             return Err(HaloError::protocol(format!(
                 "lighting response repeats effect {}",
                 group[0]
@@ -146,9 +155,8 @@ pub fn build_lighting_report(
             "Halo PixelBar lighting effect must be between 1 and 6",
         ));
     }
-    let values = lighting_brightness_values(array_index).ok_or_else(|| {
-        HaloError::protocol(format!("unknown lighting array {array_index}"))
-    })?;
+    let values = lighting_brightness_values(array_index)
+        .ok_or_else(|| HaloError::protocol(format!("unknown lighting array {array_index}")))?;
     if brightness_index < 1 || brightness_index as usize > values.len() {
         return Err(HaloError::protocol(format!(
             "lighting brightness must be between 1 and {}",
@@ -156,7 +164,9 @@ pub fn build_lighting_report(
         )));
     }
     if !(1..=LIGHTING_SPEED_MAX).contains(&speed) {
-        return Err(HaloError::protocol("lighting speed must be between 1 and 10"));
+        return Err(HaloError::protocol(
+            "lighting speed must be between 1 and 10",
+        ));
     }
     let state = LightingEffectState {
         effect,
@@ -195,7 +205,11 @@ pub fn build_lighting_reset_report(effect: u8, array_index: u8) -> HaloResult<[u
             "Halo PixelBar lighting effect must be between 1 and 6",
         ));
     }
-    build_frame(protocol_ec(), Command::LightingReset, &[array_index, effect])
+    build_frame(
+        protocol_ec(),
+        Command::LightingReset,
+        &[array_index, effect],
+    )
 }
 
 fn validate_rgb(_red: u8, _green: u8, _blue: u8) -> HaloResult<()> {
@@ -337,7 +351,9 @@ pub fn parse_screen_state(payload: &[u8]) -> HaloResult<ScreenState> {
 /// 把一份已校验的屏幕快照重放成若干 CM_EF 报告。
 pub fn build_screen_state_reports(state: &ScreenState) -> HaloResult<Vec<[u8; REPORT_SIZE]>> {
     if state.settings.is_empty() {
-        return Err(HaloError::protocol("screen state has no replayable settings"));
+        return Err(HaloError::protocol(
+            "screen state has no replayable settings",
+        ));
     }
     let mut canonical = vec![1u8];
     for setting in &state.settings {

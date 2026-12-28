@@ -10,7 +10,8 @@ pub mod win_util;
 
 #[cfg(windows)]
 pub mod dpi;
-#[cfg(windows)]
+// enumerate 内部已有非 Windows 桩（返回空列表），无条件导出，
+// 让依赖方在 Linux 上也能引用同一 API 面。
 pub mod enumerate;
 #[cfg(windows)]
 pub mod fonts;

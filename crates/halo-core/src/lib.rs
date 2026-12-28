@@ -25,8 +25,7 @@ pub use text::{decode_gb18030, decode_text, decode_utf8_or_gb18030};
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 单实例互斥量名（原版是 Local 前缀的 Tutools-Halo 互斥量，契约 #12）。
-pub const SINGLE_INSTANCE_MUTEX: &str =
-    "Local\\Tutools-Halo-D71D6C6A-4E7B-4B3F-9A21-6F0E7E0F1C58";
+pub const SINGLE_INSTANCE_MUTEX: &str = "Local\\Tutools-Halo-D71D6C6A-4E7B-4B3F-9A21-6F0E7E0F1C58";
 
 /// 主窗口标题（单实例唤醒时按标题 FindWindowW，契约 #12）。
 pub const MAIN_WINDOW_TITLE: &str = "Tutools-Halo";

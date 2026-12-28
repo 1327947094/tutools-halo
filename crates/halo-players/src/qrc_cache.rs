@@ -306,7 +306,12 @@ fn split_file_stem(base: &str) -> Option<(String, String, String, Option<i64>)> 
     }
     match tokens.len() {
         1 => Some((String::new(), tokens[0].to_string(), String::new(), None)),
-        2 => Some((tokens[0].to_string(), tokens[1].to_string(), String::new(), None)),
+        2 => Some((
+            tokens[0].to_string(),
+            tokens[1].to_string(),
+            String::new(),
+            None,
+        )),
         _ => {
             let album = tokens[tokens.len() - 1].to_string();
             let title = tokens[1..tokens.len() - 1].join(" - ");

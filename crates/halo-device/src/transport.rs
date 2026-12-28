@@ -57,6 +57,10 @@ impl From<TransportError> for HaloError {
 }
 
 /// 构造一条待发送帧。
-pub fn frame_for(protocol: DeviceProtocol, command: Command, payload: &[u8]) -> HaloResult<[u8; REPORT_SIZE]> {
+pub fn frame_for(
+    protocol: DeviceProtocol,
+    command: Command,
+    payload: &[u8],
+) -> HaloResult<[u8; REPORT_SIZE]> {
     build_frame(protocol, command, payload)
 }

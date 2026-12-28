@@ -99,12 +99,8 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
         if let Some(error) = view.error.as_deref() {
             body.add_space(theme::space::XS);
             body.add(
-                egui::Label::new(
-                    egui::RichText::new(error)
-                        .size(11.5)
-                        .color(colors::DANGER),
-                )
-                .truncate(),
+                egui::Label::new(egui::RichText::new(error).size(11.5).color(colors::DANGER))
+                    .truncate(),
             );
         }
         return;
@@ -154,10 +150,8 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
                     view.artist.clone()
                 };
                 ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(artist).size(13.0).color(colors::SOFT),
-                    )
-                    .truncate(),
+                    egui::Label::new(egui::RichText::new(artist).size(13.0).color(colors::SOFT))
+                        .truncate(),
                 );
                 if !view.album.is_empty() {
                     ui.add_space(2.0);
@@ -178,15 +172,15 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
                     &format!(
                         "{} · {}",
                         status_label(view.status),
-                        if connected { "设备在线" } else { "设备离线" }
+                        if connected {
+                            "设备在线"
+                        } else {
+                            "设备离线"
+                        }
                     ),
                 );
             } else {
-                widgets::empty_state(
-                    ui,
-                    "未检测到播放器",
-                    "到「歌词」页切换来源，或先播放一首歌",
-                );
+                widgets::empty_state(ui, "未检测到播放器", "到「歌词」页切换来源，或先播放一首歌");
             }
         });
     });
@@ -234,12 +228,8 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
     if let Some(error) = view.error.as_deref() {
         body.add_space(if compact { 2.0 } else { theme::space::XS });
         body.add(
-            egui::Label::new(
-                egui::RichText::new(error)
-                    .size(11.5)
-                    .color(colors::DANGER),
-            )
-            .truncate(),
+            egui::Label::new(egui::RichText::new(error).size(11.5).color(colors::DANGER))
+                .truncate(),
         );
     }
 }
@@ -340,12 +330,20 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
         egui::Label::new(
             egui::RichText::new(status_text)
                 .size(12.0)
-                .color(if connected { colors::SUCCESS } else { colors::MUTED }),
+                .color(if connected {
+                    colors::SUCCESS
+                } else {
+                    colors::MUTED
+                }),
         )
         .truncate(),
     );
 
-    body.add_space(if compact { 24.0 } else { theme::space::M + 20.0 });
+    body.add_space(if compact {
+        24.0
+    } else {
+        theme::space::M + 20.0
+    });
     body.horizontal(|ui| {
         if connected {
             if widgets::danger_button(ui, "断开设备") {
@@ -438,20 +436,25 @@ enum Transport {
 }
 
 fn transport_button(ui: &mut egui::Ui, size: f32, kind: Transport, playing: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(size, size),
-        egui::Sense::click(),
-    );
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
     let hovered = response.hovered();
     let play_style = matches!(kind, Transport::Play);
     let fill = if play_style {
-        if hovered { colors::ACCENT_HOVER } else { colors::ACCENT }
+        if hovered {
+            colors::ACCENT_HOVER
+        } else {
+            colors::ACCENT
+        }
     } else if hovered {
         colors::RAISED_HOVER
     } else {
         colors::RAISED
     };
-    let icon = if play_style { colors::INK } else { colors::TEXT };
+    let icon = if play_style {
+        colors::INK
+    } else {
+        colors::TEXT
+    };
     let painter = ui.painter();
     painter.circle_filled(rect.center(), size / 2.0, fill);
     if !play_style {
@@ -485,7 +488,11 @@ fn transport_button(ui: &mut egui::Ui, size: f32, kind: Transport, playing: bool
             ));
         }
         Transport::Previous | Transport::Next => {
-            let direction = if matches!(kind, Transport::Previous) { -1.0 } else { 1.0 };
+            let direction = if matches!(kind, Transport::Previous) {
+                -1.0
+            } else {
+                1.0
+            };
             let tip = center + egui::vec2(direction * size * 0.20, 0.0);
             let base = center + egui::vec2(-direction * size * 0.06, 0.0);
             painter.add(egui::Shape::convex_polygon(
@@ -507,7 +514,9 @@ fn transport_button(ui: &mut egui::Ui, size: f32, kind: Transport, playing: bool
             );
         }
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn status_label(status: halo_players::PlaybackStatus) -> &'static str {

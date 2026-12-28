@@ -134,6 +134,10 @@ pub trait HidBackend: Send {
 /// 2. **读结果截断到实际字节数**：原生后端用 `GetOverlappedResult` 拿 transferred 再
 ///    `truncate`；hidapi 的 `read_timeout` 直接返回 usize，这里同样截断，
 ///    上层解析看到的载荷长度才一致。
+///
+/// 只在 Windows 上存在（hidapi 走 windows-native 后端）；非 Windows 由
+/// `create_backend` 返回 `MockHidBackend` 兜底。
+#[cfg(windows)]
 #[derive(Default)]
 pub struct HidApiBackend {
     api: Option<hidapi::HidApi>,
@@ -142,6 +146,7 @@ pub struct HidApiBackend {
     input_report_length: usize,
 }
 
+#[cfg(windows)]
 impl std::fmt::Debug for HidApiBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HidApiBackend")
@@ -150,6 +155,7 @@ impl std::fmt::Debug for HidApiBackend {
     }
 }
 
+#[cfg(windows)]
 impl HidApiBackend {
     pub fn new() -> Self {
         Self::default()
@@ -158,19 +164,18 @@ impl HidApiBackend {
     /// 惰性初始化 HidApi：构造本身可能失败（驱动未就绪），所以错误留到调用点。
     fn api(&mut self) -> HaloResult<&hidapi::HidApi> {
         if self.api.is_none() {
-            self.api = Some(
-                hidapi::HidApi::new().map_err(|err| HaloError::transport(err.to_string()))?,
-            );
+            self.api =
+                Some(hidapi::HidApi::new().map_err(|err| HaloError::transport(err.to_string()))?);
         }
         Ok(self.api.as_ref().expect("刚刚初始化过"))
     }
 }
 
+#[cfg(windows)]
 impl HidBackend for HidApiBackend {
     fn enumerate(&self) -> HaloResult<Vec<DeviceInfo>> {
         // enumerate 是 &self，不能惰性建 HidApi；用一次性实例读设备表。
-        let mut api =
-            hidapi::HidApi::new().map_err(|err| HaloError::transport(err.to_string()))?;
+        let mut api = hidapi::HidApi::new().map_err(|err| HaloError::transport(err.to_string()))?;
         api.refresh_devices()
             .map_err(|err| HaloError::transport(err.to_string()))?;
 
@@ -180,7 +185,10 @@ impl HidBackend for HidApiBackend {
             let device = DeviceInfo {
                 vendor_id: info.vendor_id(),
                 product_id: info.product_id(),
-                serial_number: info.serial_number().filter(|s| !s.is_empty()).map(str::to_string),
+                serial_number: info
+                    .serial_number()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
                 product_string: info.product_string().map(str::to_string),
                 usage_page: info.usage_page(),
                 usage: info.usage(),
@@ -214,9 +222,10 @@ impl HidBackend for HidApiBackend {
         handle
             .set_blocking_mode(false)
             .map_err(|err| HaloError::transport(err.to_string()))?;
-        self.input_report_length = device.input_report_length.max(
-            halo_core::protocol::constants::REPORT_SIZE as u16,
-        ) as usize;
+        self.input_report_length = device
+            .input_report_length
+            .max(halo_core::protocol::constants::REPORT_SIZE as u16)
+            as usize;
         self.device = Some(handle);
         Ok(())
     }
@@ -275,7 +284,8 @@ pub struct MockHidBackend {
 impl MockHidBackend {
     /// 用一批原始设备构造：先按 `is_control_device` 过滤，再按候选分数排序去重。
     pub fn from_devices(raw: Vec<DeviceInfo>) -> Self {
-        let candidates: Vec<DeviceInfo> = raw.into_iter().filter(|d| d.is_control_device()).collect();
+        let candidates: Vec<DeviceInfo> =
+            raw.into_iter().filter(|d| d.is_control_device()).collect();
         Self {
             devices: rank_candidates(&candidates),
             replies: std::collections::VecDeque::new(),
@@ -291,7 +301,11 @@ impl HidBackend for MockHidBackend {
     }
 
     fn open(&mut self, device: &DeviceInfo) -> HaloResult<()> {
-        if self.devices.iter().any(|d| d.selection_id == device.selection_id) {
+        if self
+            .devices
+            .iter()
+            .any(|d| d.selection_id == device.selection_id)
+        {
             self.opened = Some(device.selection_id.clone());
             Ok(())
         } else {

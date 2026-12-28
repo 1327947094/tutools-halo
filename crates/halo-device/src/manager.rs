@@ -4,8 +4,8 @@
 //! 真正的 HID 读写在 `IoHandle` 后面的单 IO 线程里，假后端同理 —— 因此这一层可以被
 //! `FakeBackend` 完整驱动，不依赖真机。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use halo_core::audio::{parse_firmware_version, parse_sound_mode, parse_volume, AudioState};
 use halo_core::error::{HaloError, HaloResult};
@@ -29,10 +29,10 @@ use halo_core::protocol::text::{
 
 use crate::device_context::{CustomTextSnapshot, DeviceContexts};
 use crate::io_thread::IoHandle;
-use crate::text_channel::{route, TextChannel};
 use crate::screen_capture::{
     decide_restore, verify_screen_before_restore, CaptureRole, RestorePath, SCREEN_CAPTURE_WAIT,
 };
+use crate::text_channel::{route, TextChannel};
 use crate::transport::{Deadline, TransportError};
 
 /// 连接状态（原版 `ConnectionState`，值必须与 settings/日志里的一致）。
@@ -231,7 +231,10 @@ impl DeviceManager {
     }
 
     /// 连接过程的第 5 步：切换 per-device 上下文。
-    pub fn activate_device(&mut self, selection_id: &str) -> &mut crate::device_context::DeviceContext {
+    pub fn activate_device(
+        &mut self,
+        selection_id: &str,
+    ) -> &mut crate::device_context::DeviceContext {
         self.contexts.activate(selection_id)
     }
 
@@ -256,11 +259,17 @@ impl DeviceManager {
         self.connects += 1;
         // 第 10 步：冷却无条件清零（契约 #10）。
         let now = std::time::Instant::now();
-        self.contexts.activate(&self.selection_id.clone().unwrap_or_default());
+        self.contexts
+            .activate(&self.selection_id.clone().unwrap_or_default());
         if let Some(context) = self.contexts.active_mut() {
             context.reset_cooldowns(now);
         }
-        Some(self.set_state_with_detail(ConnectionState::Connected, connected_detail(&display_label)))
+        Some(
+            self.set_state_with_detail(
+                ConnectionState::Connected,
+                connected_detail(&display_label),
+            ),
+        )
     }
 
     /// 断开：清连接并回到 `Disconnected`（原版 disconnect 不设 detail）。
@@ -494,7 +503,12 @@ impl DeviceManager {
         };
         match role {
             // 已完成：直接给缓存值（可能为 None，即上次就查失败了）。
-            None => return self.contexts.active().and_then(|c| c.initial_screen_state.clone()),
+            None => {
+                return self
+                    .contexts
+                    .active()
+                    .and_then(|c| c.initial_screen_state.clone())
+            }
             Some(CaptureRole::Wait) => {
                 let completed = self.screen_capture_gate.wait(SCREEN_CAPTURE_WAIT);
                 let _ = completed;
@@ -602,10 +616,8 @@ impl DeviceManager {
         // 固件自己滚）。更长的一行由上层分页（`halo_core::lyrics::paging`）。
         let max_characters = custom_text_character_limit(layout);
         let bytes = custom_text_bytes(text, max_characters)?;
-        let reports = build_custom_text_reports_from_bytes(
-            &bytes,
-            A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
-        )?;
+        let reports =
+            build_custom_text_reports_from_bytes(&bytes, A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH)?;
         let effect = build_custom_text_effect_report(layout, color, 0)?;
         // 原版 `_try_native_text_locked` 在效果帧之后按布局再补一帧：静态发对齐、
         // 滚动发方向/速度。只发静态那一帧时，滚动布局在真机上根本不滚 ——
@@ -736,10 +748,9 @@ impl DeviceManager {
         // 没有快照时发一条空文字，等价于「清空自定义文字」。
         let reports = match reports {
             Some(reports) => reports,
-            None => build_custom_text_reports_from_bytes(
-                &[],
-                A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH,
-            )?,
+            None => {
+                build_custom_text_reports_from_bytes(&[], A106_CUSTOM_TEXT_DEFAULT_PACKAGE_LENGTH)?
+            }
         };
         let frames: Vec<&[u8]> = reports.iter().map(|report| report.as_slice()).collect();
         self.write_frames(&frames)?;
@@ -756,7 +767,12 @@ impl DeviceManager {
     /// （`build_lyric_enable_report` → `build_layout_report`），等设备切过去，
     /// 再发文本包。反过来的顺序（文本先到、模式后到）真机实测单发一次什么都
     /// 不显示，连发几次才显出来 —— 模式切换把先到的文本吃掉了。
-    pub fn send_lyric_text(&mut self, text: &str, layout: TextLayout, color: TextColor) -> HaloResult<()> {
+    pub fn send_lyric_text(
+        &mut self,
+        text: &str,
+        layout: TextLayout,
+        color: TextColor,
+    ) -> HaloResult<()> {
         if route(layout)? != TextChannel::LyricLane {
             return Err(HaloError::UnsupportedTextLayout);
         }
@@ -835,7 +851,10 @@ impl DeviceManager {
 
     /// 关闭歌词显示并清掉 lane 状态。
     pub fn restore_music_lyrics(&mut self) -> HaloResult<()> {
-        self.write_frame(&build_lyric_enable_report(TextColor::White, 0, false)?, Deadline::default())?;
+        self.write_frame(
+            &build_lyric_enable_report(TextColor::White, 0, false)?,
+            Deadline::default(),
+        )?;
         if let Some(context) = self.contexts.active_mut() {
             context.lyric_display_active = false;
             context.music_lyrics_modified = false;
@@ -908,10 +927,23 @@ impl DeviceManager {
         payload: &[u8],
     ) -> HaloResult<()> {
         self.ensure_scene_supported()?;
-        let reports = crate::scene::build_scene_reports(self.product_id, resource_product_id, payload)?;
+        let reports =
+            crate::scene::build_scene_reports(self.product_id, resource_product_id, payload)?;
+        // 场景传输单包超时 5 s、总超时 90 s：每帧的等待上限取两者剩余的较小值，
+        // 不能每帧都给满 90 s（write_only 现在真的按传入 deadline 等待/过期）。
+        let started = std::time::Instant::now();
         for report in &reports {
-            // 场景传输单包超时 5 s、总超时 90 s。
-            self.write_frame(report, Deadline::SCENE)?;
+            let remaining_ms = Deadline::SCENE
+                .total_ms
+                .saturating_sub(started.elapsed().as_millis() as u64);
+            if remaining_ms == 0 {
+                return Err(HaloError::Transport("场景传输总超时".to_string()));
+            }
+            let deadline = Deadline {
+                total_ms: remaining_ms.min(Deadline::SCENE.per_packet_ms),
+                per_packet_ms: Deadline::SCENE.per_packet_ms,
+            };
+            self.write_frame(report, deadline)?;
         }
         if let Some(context) = self.contexts.active_mut() {
             context.current_scene = Some(crate::scene::SavedScene {
@@ -963,7 +995,10 @@ mod tests {
         let mut manager = DeviceManager::new();
         manager.selection_id = Some("2D99:A160:serial:37350A".into());
         manager.begin_connect();
-        assert_eq!(manager.fail_no_candidates().detail, WAITING_SELECTION_DETAIL);
+        assert_eq!(
+            manager.fail_no_candidates().detail,
+            WAITING_SELECTION_DETAIL
+        );
     }
 
     #[test]
@@ -981,7 +1016,11 @@ mod tests {
         manager.begin_connect();
         // 另一次连接尝试让旧代次失效。
         manager.lifecycle_generation.fetch_add(1, Ordering::SeqCst);
-        let io = IoHandle::spawn(|_r: &[u8]| Ok(64), |_t: u32| Ok(Vec::new()), Default::default());
+        let io = IoHandle::spawn(
+            |_r: &[u8]| Ok(64),
+            |_t: u32| Ok(Vec::new()),
+            Default::default(),
+        );
         let outcome = manager.finish_connect("id".into(), "label".into(), model::PIXELBAR_PRO, io);
         assert!(outcome.is_none(), "代次失效必须拒绝登记连接");
         assert!(!manager.is_connected());
@@ -992,14 +1031,28 @@ mod tests {
         let mut manager = DeviceManager::new();
         manager.begin_connect();
         manager.activate_device("id").native_scroll_blocked_until = Some(std::time::Instant::now());
-        let io = IoHandle::spawn(|_r: &[u8]| Ok(64), |_t: u32| Ok(Vec::new()), Default::default());
+        let io = IoHandle::spawn(
+            |_r: &[u8]| Ok(64),
+            |_t: u32| Ok(Vec::new()),
+            Default::default(),
+        );
         let change = manager
-            .finish_connect("id".into(), "花再 Halo 2026 款 · 37350A".into(), model::PIXELBAR_PRO, io)
+            .finish_connect(
+                "id".into(),
+                "花再 Halo 2026 款 · 37350A".into(),
+                model::PIXELBAR_PRO,
+                io,
+            )
             .unwrap();
         assert_eq!(change.state, ConnectionState::Connected);
         assert_eq!(change.detail, "已连接 花再 Halo 2026 款 · 37350A");
         assert!(
-            manager.contexts().get("id").unwrap().native_scroll_blocked_until.is_none(),
+            manager
+                .contexts()
+                .get("id")
+                .unwrap()
+                .native_scroll_blocked_until
+                .is_none(),
             "连接成功后冷却必须无条件清零"
         );
     }
@@ -1047,7 +1100,9 @@ mod tests {
         let frames: Vec<Vec<u8>> = rx.try_iter().collect();
         let clock = build_preset_report(UiPreset::Clock, 0).unwrap();
         assert!(
-            frames.iter().any(|frame| frame.as_slice() == clock.as_slice()),
+            frames
+                .iter()
+                .any(|frame| frame.as_slice() == clock.as_slice()),
             "原生文字歌词离开后必须显式切回时钟，不能只清空文字"
         );
         let context = manager.contexts().get("id").unwrap();

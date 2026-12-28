@@ -75,9 +75,35 @@ pub fn identity_key(value: &str) -> String {
 
 /// 酷狗已知的版本后缀（原版 `_KUGOU_VERSION_SUFFIXES`，29 项）。
 pub const KUGOU_VERSION_SUFFIXES: [&str; 29] = [
-    "男声版", "女声版", "童声版", "独唱版", "对唱版", "合唱版", "现场版", "live", "live版", "伴奏",
-    "伴奏版", "纯音乐", "纯音乐版", "翻唱", "翻唱版", "重制版", "新版", "完整版", "剪辑版", "dj",
-    "dj版", "remix", "remix版", "cover", "cover版", "acoustic", "acoustic版", "demo", "demo版",
+    "男声版",
+    "女声版",
+    "童声版",
+    "独唱版",
+    "对唱版",
+    "合唱版",
+    "现场版",
+    "live",
+    "live版",
+    "伴奏",
+    "伴奏版",
+    "纯音乐",
+    "纯音乐版",
+    "翻唱",
+    "翻唱版",
+    "重制版",
+    "新版",
+    "完整版",
+    "剪辑版",
+    "dj",
+    "dj版",
+    "remix",
+    "remix版",
+    "cover",
+    "cover版",
+    "acoustic",
+    "acoustic版",
+    "demo",
+    "demo版",
 ];
 
 /// 拆出括号里的版本后缀；括号内容必须命中 `KUGOU_VERSION_SUFFIXES` 才算后缀。
@@ -224,21 +250,27 @@ mod tests {
 
     #[test]
     fn version_suffix_only_matches_known_suffixes() {
-        assert_eq!(split_version_suffix("歌名 (男声版)"), ("歌名", Some("男声版")));
+        assert_eq!(
+            split_version_suffix("歌名 (男声版)"),
+            ("歌名", Some("男声版"))
+        );
         assert_eq!(split_version_suffix("歌名（Live）"), ("歌名", Some("Live")));
         assert_eq!(split_version_suffix("歌名 (翻唱)"), ("歌名", Some("翻唱")));
-        assert_eq!(split_version_suffix("歌名 (某人的名字)"), ("歌名 (某人的名字)", None));
+        assert_eq!(
+            split_version_suffix("歌名 (某人的名字)"),
+            ("歌名 (某人的名字)", None)
+        );
         assert_eq!(split_version_suffix("歌名"), ("歌名", None));
     }
 
     #[test]
     fn structured_krc_stem_requires_full_pattern() {
         let name = "某人 - 歌名-0123456789abcdef0123456789abcdef-1234567-89abcdef";
+        assert_eq!(structured_krc_stem(name), ("某人 - 歌名".to_string(), true));
         assert_eq!(
-            structured_krc_stem(name),
-            ("某人 - 歌名".to_string(), true)
+            structured_krc_stem("普通歌名"),
+            ("普通歌名".to_string(), false)
         );
-        assert_eq!(structured_krc_stem("普通歌名"), ("普通歌名".to_string(), false));
         assert_eq!(
             structured_krc_stem("某人 - 歌名-xyz-1-2"),
             ("某人 - 歌名-xyz-1-2".to_string(), false)

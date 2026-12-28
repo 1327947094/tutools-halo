@@ -96,7 +96,11 @@ fn volume_card(
                         .unwrap_or_else(|| "—".to_string()),
                 )
                 .font(theme::number(56.0))
-                .color(if connected { colors::TEXT } else { colors::MUTED }),
+                .color(if connected {
+                    colors::TEXT
+                } else {
+                    colors::MUTED
+                }),
             );
             ui.label(
                 egui::RichText::new("/ 16")
@@ -184,8 +188,12 @@ fn mode_card(
         body.add_space(theme::space::M);
         body.add_enabled_ui(connected, |ui| {
             for option in [SoundMode::Music, SoundMode::Game, SoundMode::Movie] {
-                if widgets::selectable_tile(ui, option.label(), mode_hint(option), mode == Some(option))
-                {
+                if widgets::selectable_tile(
+                    ui,
+                    option.label(),
+                    mode_hint(option),
+                    mode == Some(option),
+                ) {
                     controller.set_sound_mode(option);
                 }
                 ui.add_space(theme::space::S);

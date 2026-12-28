@@ -41,7 +41,10 @@ fn halo_win_rank(devices: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
 pub fn diagnostics_line(info: &DeviceInfo) -> String {
     let name = halo_core::protocol::constants::model::display_name(info.product_id)
         .unwrap_or("EDIFIER HID");
-    let product = info.product_string.clone().unwrap_or_else(|| info.path.clone());
+    let product = info
+        .product_string
+        .clone()
+        .unwrap_or_else(|| info.path.clone());
     format!(
         "{name}\nVID={:04X} PID={:04X}\nUsage={:04X}/{:04X} Interface={}\n{product}",
         info.vendor_id, info.product_id, info.usage_page, info.usage, info.interface_number
@@ -54,5 +57,4 @@ pub fn scan_summary(devices: &[DeviceInfo]) -> String {
 }
 
 /// 无设备时的完整提示（原版文案，换行不能用 `\n` 之外的字符）。
-pub const NO_DEVICE_HINT: &str =
-    "没有发现 Halo HID 接口。\n请检查 USB 数据线、电源和设备管理器。";
+pub const NO_DEVICE_HINT: &str = "没有发现 Halo HID 接口。\n请检查 USB 数据线、电源和设备管理器。";

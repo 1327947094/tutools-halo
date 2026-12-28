@@ -177,7 +177,11 @@ fn parse_name_table(table: &[u8]) -> Option<String> {
             _ => 3,
         };
         let rank = name_rank * 4 + language_rank;
-        if best.as_ref().map(|(current, _)| rank < *current).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(current, _)| rank < *current)
+            .unwrap_or(true)
+        {
             best = Some((rank, text));
         }
     }
@@ -328,12 +332,19 @@ mod tests {
     fn fonts_directory_resolves_without_windir() {
         // WINDIR 在 bash/计划任务里可能为空；此时应回退 SystemRoot/C:\\Windows。
         let dir = fonts_directory().expect("Windows 字体目录必须能找到");
-        assert!(dir.is_dir(), "字体目录应该是真实存在的目录：{}", dir.display());
+        assert!(
+            dir.is_dir(),
+            "字体目录应该是真实存在的目录：{}",
+            dir.display()
+        );
     }
 
     #[test]
     fn family_matches_registry_value_names() {
-        assert!(family_matches("Microsoft YaHei (TrueType)", "Microsoft YaHei"));
+        assert!(family_matches(
+            "Microsoft YaHei (TrueType)",
+            "Microsoft YaHei"
+        ));
         assert!(family_matches(
             "Microsoft YaHei & Microsoft YaHei UI (TrueType)",
             "microsoft yahei"
@@ -349,7 +360,11 @@ mod tests {
     fn system_font_lookup_finds_yahei_when_present() {
         match system_font_path("Microsoft YaHei") {
             Some(path) => {
-                assert!(path.is_file(), "注册表映射到的字体文件必须存在：{}", path.display());
+                assert!(
+                    path.is_file(),
+                    "注册表映射到的字体文件必须存在：{}",
+                    path.display()
+                );
                 assert!(
                     family_name(&path).is_some(),
                     "注册表里的字体文件必须能解析出族名：{}",

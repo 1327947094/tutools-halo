@@ -425,7 +425,11 @@ mod tests {
         let (mut p, clock) = pipeline_with_clock(empty_loader());
         let mut input = input_at(0);
         input.lrc_text = demo_lrc().into();
-        assert_eq!(p.update(&input).line_duration_ms, Some(5_000), "第一行停 5 秒");
+        assert_eq!(
+            p.update(&input).line_duration_ms,
+            Some(5_000),
+            "第一行停 5 秒"
+        );
 
         clock.advance_ms(5_000);
         let mut input = input_at(5_000);

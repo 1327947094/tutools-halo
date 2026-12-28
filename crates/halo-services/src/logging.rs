@@ -1,8 +1,9 @@
 //! 日志：文件滚动 2 MB × 3 + UI 环缓冲 2000 行（计划 M0 验收）。
 
-use std::io::Write;
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use log::{LevelFilter, Log, Metadata, Record};
 use parking_lot::Mutex;
@@ -17,21 +18,20 @@ pub const UI_RING_LINES: usize = 2000;
 /// UI 端可消费的日志环。
 #[derive(Debug, Default)]
 pub struct LogRing {
-    lines: Mutex<Vec<String>>,
+    lines: Mutex<VecDeque<String>>,
 }
 
 impl LogRing {
     pub fn push(&self, line: String) {
         let mut guard = self.lines.lock();
-        guard.push(line);
-        if guard.len() > UI_RING_LINES {
-            let excess = guard.len() - UI_RING_LINES;
-            guard.drain(0..excess);
+        guard.push_back(line);
+        while guard.len() > UI_RING_LINES {
+            guard.pop_front();
         }
     }
 
     pub fn snapshot(&self) -> Vec<String> {
-        self.lines.lock().clone()
+        self.lines.lock().iter().cloned().collect()
     }
 
     pub fn clear(&self) {
@@ -39,37 +39,103 @@ impl LogRing {
     }
 }
 
-/// 滚动写盘器。
+/// 滚动写盘器：句柄常开、自记当前文件长度，每行只剩一次带缓冲写 + flush。
+///
+/// 同一路径的多个实例共享同一份内部状态（main 的全局 logger 与 controller
+/// 各持一个 `RollingFile` 指向同一个 halo.log）：若各开各的句柄，滚动
+/// rename 之后另一个实例会继续写进已被改名的备份文件。共享后多实例
+/// 语义与旧的「每行重开」一致，滚动也只发生一次。
 #[derive(Debug)]
 pub struct RollingFile {
     path: PathBuf,
     ring: Arc<LogRing>,
+    inner: Arc<Mutex<RollingInner>>,
+}
+
+/// 常开句柄与自记长度；`writer` 为 `None` 表示尚未打开或出错后待重开。
+#[derive(Debug, Default)]
+struct RollingInner {
+    writer: Option<BufWriter<std::fs::File>>,
+    len: u64,
+}
+
+/// 路径 → 共享状态的注册表（弱引用，实例全释放后自动失效）。
+fn shared_inners() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<RollingInner>>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<RollingInner>>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl RollingFile {
     pub fn new(path: PathBuf, ring: Arc<LogRing>) -> Self {
-        Self { path, ring }
+        let inner = {
+            let mut registry = shared_inners().lock();
+            // 顺手清掉已失效的弱引用，注册表不随路径数无限涨。
+            registry.retain(|_, weak| weak.strong_count() > 0);
+            match registry.get(&path).and_then(Weak::upgrade) {
+                Some(existing) => existing,
+                None => {
+                    let fresh = Arc::new(Mutex::new(RollingInner::default()));
+                    registry.insert(path.clone(), Arc::downgrade(&fresh));
+                    fresh
+                }
+            }
+        };
+        Self { path, ring, inner }
     }
 
     /// 追加一行；超过上限时滚动 halo.log → halo.log.1 → ...
     pub fn append(&self, line: &str) -> std::io::Result<()> {
         self.ring.push(line.to_string());
+        let mut inner = self.inner.lock();
+        if inner.writer.is_none() {
+            self.open(&mut inner)?;
+        }
+        if inner.len + line.len() as u64 + 1 > MAX_FILE_BYTES {
+            self.roll(&mut inner)?;
+        }
+        let result = match inner.writer.as_mut() {
+            Some(writer) => writeln!(writer, "{line}").and_then(|()| writer.flush()),
+            None => Ok(()),
+        };
+        match result {
+            Ok(()) => {
+                inner.len += line.len() as u64 + 1;
+                Ok(())
+            }
+            Err(err) => {
+                // 写失败就丢弃句柄：下一行重开并按文件实际长度重新计数。
+                inner.writer = None;
+                Err(err)
+            }
+        }
+    }
+
+    /// 打开（或重开）日志文件并按实际长度初始化计数。
+    fn open(&self, inner: &mut RollingInner) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
         }
-        let current_len = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if current_len + line.len() as u64 + 1 > MAX_FILE_BYTES {
-            self.roll()?;
-        }
-        let mut file = std::fs::OpenOptions::new()
+        let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?;
-        writeln!(file, "{line}")?;
+        inner.len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        inner.writer = Some(BufWriter::new(file));
         Ok(())
     }
 
-    fn roll(&self) -> std::io::Result<()> {
+    /// 刷出缓冲（每行 append 已 flush，这里供 `Log::flush` 用）。
+    pub fn flush(&self) {
+        if let Some(writer) = self.inner.lock().writer.as_mut() {
+            let _ = writer.flush();
+        }
+    }
+
+    fn roll(&self, inner: &mut RollingInner) -> std::io::Result<()> {
+        // 先关句柄再 rename（Windows 上开着的文件改名不可靠），滚完重开新文件。
+        inner.writer = None;
         for index in (1..=MAX_BACKUPS).rev() {
             let from = self.backup_path(index - 1);
             let to = self.backup_path(index);
@@ -80,7 +146,8 @@ impl RollingFile {
         if self.path.exists() {
             let _ = std::fs::rename(&self.path, self.backup_path(0));
         }
-        Ok(())
+        // 重开新文件（rename 失败时则续写旧文件，open 会按实际长度计数）。
+        self.open(inner)
     }
 
     fn backup_path(&self, index: usize) -> PathBuf {
@@ -97,7 +164,10 @@ impl RollingFile {
                 entries
                     .flatten()
                     .map(|entry| entry.path())
-                    .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("log") || path.to_string_lossy().contains(".log."))
+                    .filter(|path| {
+                        path.extension().and_then(|e| e.to_str()) == Some("log")
+                            || path.to_string_lossy().contains(".log.")
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -148,7 +218,9 @@ impl Log for HaloLogger {
         let _ = self.write(record.level(), *record.args());
     }
 
-    fn flush(&self) {}
+    fn flush(&self) {
+        self.file.flush();
+    }
 }
 
 static GLOBAL: OnceLock<HaloLogger> = OnceLock::new();
@@ -214,5 +286,43 @@ mod logger_tests {
         assert!(ring.snapshot().is_empty(), "debug 行不该进 Info 级别日志");
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
+    #[test]
+    fn ring_keeps_only_the_newest_lines_in_order() {
+        let ring = LogRing::default();
+        for index in 0..UI_RING_LINES + 5 {
+            ring.push(format!("line-{index}"));
+        }
+        let snapshot = ring.snapshot();
+        assert_eq!(snapshot.len(), UI_RING_LINES);
+        assert_eq!(snapshot.first().map(String::as_str), Some("line-5"));
+        assert_eq!(
+            snapshot.last().map(String::as_str),
+            Some(format!("line-{}", UI_RING_LINES + 4).as_str())
+        );
+    }
+
+    #[test]
+    fn two_instances_on_one_path_share_the_handle_across_a_roll() {
+        let dir = temp_dir("shared");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("halo.log");
+        let first = RollingFile::new(path.clone(), Arc::new(LogRing::default()));
+        let second = RollingFile::new(path.clone(), Arc::new(LogRing::default()));
+
+        // 一行撑爆上限：写进去之后，下一行（来自另一个实例）必须触发滚动，
+        // 且滚动之后两个实例都写新文件，而不是已改名的备份。
+        let huge = "x".repeat(MAX_FILE_BYTES as usize);
+        first.append(&huge).expect("写大行");
+        second.append("after-roll").expect("滚动后写");
+        first.append("still-current").expect("旧实例继续写");
+
+        let current = std::fs::read_to_string(&path).expect("读当前日志");
+        assert_eq!(current, "after-roll\nstill-current\n");
+        let backup = std::fs::read_to_string(dir.join("halo.log.1")).expect("读备份日志");
+        assert_eq!(backup.len(), huge.len() + 1);
+        drop(first);
+        drop(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -6,11 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 
 [dev-dependencies]
+# 主链接缝测试（adapter → pipeline → slot）需要真实适配器实现。
+# halo-players 内部已做非 Windows 门控，Linux 上可正常编译，故不加 target 限制。
+halo-players = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
 # 真机验收测试需要真实 HID 后端；dev-dependency 不进入 lib 构建，因此不破坏
 # halo-device「与传输实现无关」的设计（lib 仍只依赖 halo-core）。
+# 只在 Windows 上引入：hardware_acceptance.rs 已 #![cfg(windows)]，无条件引入
+# 会让 Linux 上 `cargo test -p halo-device` 因 halo-win 编不过而整体失败。
 halo-win = { workspace = true }
-# 主链接缝测试（adapter → pipeline → slot）需要真实适配器实现。
-halo-players = { workspace = true }
 
 [dependencies]
 halo-core = { workspace = true }

@@ -28,7 +28,7 @@ pub fn normalize_name(value: &str) -> String {
         .collect()
 }
 
-/// 在给定目录里找最匹配的 LRC 文件（不递归子目录，只认 .lrc）。
+/// 在给定目录里找最匹配的 LRC 文件（不递归子目录，只认 .lrc，扩展名大小写不敏感）。
 pub fn find(title: &str, artist: &str, directories: &[PathBuf]) -> Option<PathBuf> {
     let tk = normalize_name(title);
     if tk.is_empty() {
@@ -46,7 +46,11 @@ pub fn find(title: &str, artist: &str, directories: &[PathBuf]) -> Option<PathBu
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("lrc") {
+            let is_lrc = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"));
+            if !is_lrc {
                 continue;
             }
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -77,4 +81,44 @@ pub fn load(title: &str, artist: &str, directories: &[PathBuf]) -> Option<(PathB
 /// 目录是否可读。
 pub fn is_readable_dir(path: &Path) -> bool {
     path.is_dir() && std::fs::read_dir(path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试目录落在工作区 target/ 下（与 logging 单测同因：沙箱不让写 %TEMP%）。
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.subsec_nanos())
+            .unwrap_or(0);
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-provider")
+            .join(format!("{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn find_matches_lrc_extension_case_insensitively() {
+        let dir = scratch_dir("case");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建测试目录");
+        std::fs::write(dir.join("Blue Sky.LRC"), "[00:01.00]hi").expect("写 .LRC");
+        std::fs::write(dir.join("Green Field.LrC"), "[00:01.00]hi").expect("写 .LrC");
+        std::fs::write(dir.join("Red Sun.txt"), "[00:01.00]hi").expect("写 .txt");
+
+        let dirs = vec![dir.clone()];
+        assert_eq!(
+            find("Blue Sky", "", &dirs),
+            Some(dir.join("Blue Sky.LRC")),
+            "大写 .LRC 应被认出"
+        );
+        assert_eq!(
+            find("Green Field", "", &dirs),
+            Some(dir.join("Green Field.LrC")),
+            "混合大小写 .LrC 应被认出"
+        );
+        assert_eq!(find("Red Sun", "", &dirs), None, ".txt 不该被认作歌词");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

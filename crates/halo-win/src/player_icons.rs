@@ -12,9 +12,9 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, ERROR_SUCCESS, HWND};
+use windows::Win32::Foundation::{CloseHandle, BOOL, ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetDIBits, GetDC, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, RGBQUAD,
 };
 use windows::Win32::System::Com::{
@@ -300,9 +300,12 @@ fn shortcut_target(exe_name: &str) -> Option<PathBuf> {
 fn resolve_shortcut(shortcut: &Path) -> Option<PathBuf> {
     let wide = to_wide(&shortcut.to_string_lossy());
     unsafe {
-        let link: IShellLinkW =
-            CoCreateInstance(&ShellLink, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER)
-                .ok()?;
+        let link: IShellLinkW = CoCreateInstance(
+            &ShellLink,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()?;
         let persist: IPersistFile = link.cast().ok()?;
         persist.Load(pcwstr(&wide), STGM_READ).ok()?;
 
@@ -498,7 +501,11 @@ fn monochrome_rgba(mask: HBITMAP, width: i32, height: i32) -> Option<Vec<u8>> {
     for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
         let x = index % width as usize;
         let y = index / width as usize;
-        pixel[3] = if mask_bit(&bits, stride, x, y) { 0 } else { 255 };
+        pixel[3] = if mask_bit(&bits, stride, x, y) {
+            0
+        } else {
+            255
+        };
     }
     Some(rgba)
 }

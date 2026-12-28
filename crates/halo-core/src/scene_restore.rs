@@ -116,12 +116,7 @@ pub fn parse_saved_scene(value: &Value) -> Option<SavedScene> {
     let resource_sha256 = object.get("resource_sha256")?.as_str()?.to_string();
     let updated_at = object.get("updated_at")?.as_str()?.to_string();
     // base64 必须是标准字母表（等价 validate=True）。
-    if base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        &data_base64,
-    )
-    .is_err()
-    {
+    if base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &data_base64).is_err() {
         return None;
     }
     Some(SavedScene {

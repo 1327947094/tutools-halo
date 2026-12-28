@@ -1,2 +1,8 @@
 /target
 *.pdb
+*.exe
+*.log
+installer/output/
+.vscode/
+.idea/
+.DS_Store

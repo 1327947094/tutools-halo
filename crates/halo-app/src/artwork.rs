@@ -18,10 +18,22 @@ pub const USER_AGENT: &str = "Tutools-Halo/0.1";
 pub const MAX_URL_BYTES: usize = 2048;
 /// 单图字节上限（响应体超过即拒收，不做不完整解码）。
 pub const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
+/// 解码像素上限：压缩字节小不等于像素少（纯色巨图可压到几 KB），
+/// 必须在解码器层面限宽高与分配，否则一张恶意图就能吃掉几百 MB。
+/// 封面最终缩到 640，4096 已远超正常封面尺寸。场景预览共用这组数值。
+pub const MAX_DECODE_WIDTH: u32 = 4096;
+pub const MAX_DECODE_HEIGHT: u32 = 4096;
+/// 解码分配上限（image::Limits::max_alloc）。
+pub const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 /// 连接超时（毫秒）。
 pub const CONNECT_TIMEOUT_MS: i32 = 3_000;
 /// 接收超时（毫秒）。
 pub const RECEIVE_TIMEOUT_MS: i32 = 6_000;
+/// 一次抓取的总时限（含全部重定向跳）：单步超时防单次卡死，
+/// 总时限防慢滴数据（每 <6 s 吐一点）把后台线程无限拖住。
+pub const FETCH_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// 手动跟随重定向的最大跳数，超过即报错（防重定向环）。
+pub const MAX_REDIRECTS: usize = 5;
 /// 缩略图最长边。
 pub const THUMBNAIL_LONG_EDGE: u32 = 640;
 /// LRU 条目上限。
@@ -51,11 +63,12 @@ pub enum UrlReject {
 impl UrlReject {
     /// 直接进日志与 `ArtworkState::Failed` 的文案。
     pub fn message(self) -> &'static str {
+        // 封面与场景下载共用这套校验，文案保持中性，方便日志里定位是哪条通道。
         match self {
-            Self::Scheme => "封面地址必须是 http/https",
-            Self::Host => "封面地址的主机不合法（空 / IP 字面量 / 本机或内网）",
-            Self::Length => "封面地址过长（上限 2048 字节）",
-            Self::UserInfo => "封面地址不得携带用户名或密码",
+            Self::Scheme => "地址必须是 http/https",
+            Self::Host => "地址的主机不合法（空 / IP 字面量 / 本机或内网）",
+            Self::Length => "地址过长（上限 2048 字节）",
+            Self::UserInfo => "地址不得携带用户名或密码",
         }
     }
 }
@@ -121,6 +134,190 @@ pub fn validate_url(raw: &str) -> Result<HttpUrl, UrlReject> {
         port,
         path,
     })
+}
+
+/// 抓取通道分级：同一套 SSRF 校验，场景比封面严。
+///
+/// 封面 URL 来自播放器（洛雪 picUrl / 网易云 / GSMTC），场景 `resource_url`
+/// 来自可替换的本地索引——两者都不可信，但场景是二进制下发设备，
+/// 且官方索引全是 https 默认端口，所以场景通道只许 https:443；
+/// 封面允许 http 与常见 CDN 备用端口，但任意端口（如 2375）一律拒。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchPolicy {
+    Cover,
+    Scene,
+}
+
+/// 按通道校验 scheme 与端口（`validate_url` 的语法四拒之外的一层）。
+/// 第一跳与每一跳重定向都要过这一关。
+fn check_policy(url: &HttpUrl, policy: FetchPolicy) -> Result<(), String> {
+    let port = url.port_or_default();
+    match policy {
+        FetchPolicy::Scene => {
+            if !url.secure {
+                return Err(format!(
+                    "场景资源地址必须是 https（拒绝 http）：{}",
+                    url.host
+                ));
+            }
+            if port != 443 {
+                return Err(format!(
+                    "场景资源地址端口不允许：{}:{port}（只许 443）",
+                    url.host
+                ));
+            }
+        }
+        FetchPolicy::Cover => {
+            if ![80, 443, 8080, 8443].contains(&port) {
+                return Err(format!(
+                    "封面地址端口不允许：{}:{port}（只许 80/443/8080/8443）",
+                    url.host
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 语法四拒 + 通道分级，一步到位。
+pub fn validate_url_for(raw: &str, policy: FetchPolicy) -> Result<HttpUrl, String> {
+    let url = validate_url(raw).map_err(|reject| reject.message().to_string())?;
+    check_policy(&url, policy)?;
+    Ok(url)
+}
+
+/// 还能不能再跟一跳：`hops_done` 是已经跟过的跳数。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ensure_redirect_allowed(hops_done: usize) -> Result<(), String> {
+    if hops_done >= MAX_REDIRECTS {
+        return Err(format!(
+            "重定向次数超过上限（{MAX_REDIRECTS} 跳），疑似重定向环"
+        ));
+    }
+    Ok(())
+}
+
+/// 把一跳重定向的 Location 解析成下一跳 URL 并完整复验。
+///
+/// WinHTTP 自动跟随已关闭（NEVER），每一跳都回到这里：
+/// 绝对 URL / scheme-relative（`//host`）/ 根路径 / 相对路径（含 `../`）/
+/// query-only 都先拼成绝对 URL，再过 `validate_url` 四拒、
+/// https→http 降级检查与通道分级，任一不过即整条抓取失败。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn resolve_redirect(
+    current: &HttpUrl,
+    location: &str,
+    policy: FetchPolicy,
+) -> Result<HttpUrl, String> {
+    let location = location.trim();
+    if location.is_empty() {
+        return Err("重定向 Location 为空".to_string());
+    }
+    if location
+        .chars()
+        .any(|ch| ch.is_control() || ch == ' ' || ch == '\\')
+    {
+        return Err(format!("重定向 Location 不合法：{location}"));
+    }
+    // fragment 不进请求；只有 fragment 的 Location 等于跳回自己，直接拒。
+    let location = location.split('#').next().unwrap_or_default();
+    if location.is_empty() {
+        return Err("重定向 Location 只有 fragment".to_string());
+    }
+
+    let scheme = if current.secure { "https" } else { "http" };
+    let origin = if current.port == 0 {
+        format!("{scheme}://{}", current.host)
+    } else {
+        format!("{scheme}://{}:{}", current.host, current.port)
+    };
+
+    let raw = if has_scheme_prefix(location) {
+        // 绝对 URL（含 javascript: 之类无 // 的伪 scheme，交给 validate_url 拒）。
+        location.to_string()
+    } else if let Some(rest) = location.strip_prefix("//") {
+        format!("{scheme}://{rest}")
+    } else if location.starts_with('/') {
+        format!("{origin}{location}")
+    } else if location.starts_with('?') {
+        // query-only：路径不变，只换查询串。
+        let base_path = current.path.split('?').next().unwrap_or("/");
+        format!("{origin}{base_path}{location}")
+    } else {
+        // 相对路径：以当前路径的目录为基准合并，再消解 ./ 与 ../。
+        let (rel_path, query) = match location.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (location, None),
+        };
+        let base_path = current.path.split('?').next().unwrap_or("/");
+        let base_dir = match base_path.rfind('/') {
+            Some(index) => &base_path[..=index],
+            None => "/",
+        };
+        let merged = normalize_path(&format!("{base_dir}{rel_path}"));
+        match query {
+            Some(query) => format!("{origin}{merged}?{query}"),
+            None => format!("{origin}{merged}"),
+        }
+    };
+
+    let next = validate_url(&raw).map_err(|reject| {
+        format!(
+            "重定向目标被拒：{}（Location: {location}）",
+            reject.message()
+        )
+    })?;
+    if current.secure && !next.secure {
+        return Err(format!(
+            "拒绝 https→http 降级重定向：{} → {}",
+            current.host, next.host
+        ));
+    }
+    check_policy(&next, policy)
+        .map_err(|error| format!("重定向目标被拒：{error}（Location: {location}）"))?;
+    Ok(next)
+}
+
+/// Location 是否带 scheme 前缀（`https://…` 或 `javascript:…`）。
+/// 只看第一个 `/`、`?` 之前的冒号，避免把相对路径段里的冒号误判。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn has_scheme_prefix(location: &str) -> bool {
+    let head_end = location.find(['/', '?']).unwrap_or(location.len());
+    let head = &location[..head_end];
+    match head.split_once(':') {
+        Some((scheme, _)) => {
+            !scheme.is_empty()
+                && scheme
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+                && scheme
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic())
+        }
+        None => false,
+    }
+}
+
+/// 消解路径里的 `.` / `..` 段（`..` 越过根目录时停在根）。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn normalize_path(path: &str) -> String {
+    let trailing_slash = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    let mut normalized = format!("/{}", segments.join("/"));
+    if trailing_slash && !normalized.ends_with('/') {
+        normalized.push('/');
+    }
+    normalized
 }
 
 fn split_host_port(authority: &str) -> Result<(&str, u16), UrlReject> {
@@ -220,6 +417,22 @@ fn is_webp(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
 }
 
+/// 封面/预览共用的解码上限（image 0.25 的 `Limits` 是 non_exhaustive，只能改字段）。
+pub fn decode_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_WIDTH);
+    limits.max_image_height = Some(MAX_DECODE_HEIGHT);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits
+}
+
+/// 带像素/分配上限解码一份内存图片。
+fn decode_with_limits(bytes: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    reader.limits(decode_limits());
+    reader.decode().ok()
+}
+
 /// 解码 → 转正 → 缩放。Content-Type 优先，失败再用魔数兜底（CDN 常把类型写错）。
 pub fn decode_cover(bytes: &[u8], content_type: &str) -> Result<Arc<CoverImage>, String> {
     if bytes.is_empty() {
@@ -230,14 +443,14 @@ pub fn decode_cover(bytes: &[u8], content_type: &str) -> Result<Arc<CoverImage>,
     }
     let candidates = [preferred_format(content_type), sniff_format(bytes)];
     let Some((image, format)) = candidates.into_iter().flatten().find_map(|candidate| {
-        image::load_from_memory_with_format(bytes, candidate)
-            .ok()
-            .map(|decoded| (decoded, candidate))
+        decode_with_limits(bytes, candidate).map(|decoded| (decoded, candidate))
     }) else {
         return Err(if is_webp(bytes) {
             "webp 封面未启用解码（只开了 jpeg/png 特性）".to_string()
         } else {
-            "无法识别封面格式（只支持 jpeg/png）".to_string()
+            format!(
+                "无法解码封面（只支持 jpeg/png，尺寸上限 {MAX_DECODE_WIDTH}×{MAX_DECODE_HEIGHT}）"
+            )
         });
     };
 
@@ -547,7 +760,7 @@ impl ArtworkCache {
 
 /// 抓取 + 解码一次完整封面；失败返回中文原因（只进封面状态，不污染播放错误）。
 pub fn fetch_cover(url: &str) -> Result<Arc<CoverImage>, String> {
-    let parsed = validate_url(url).map_err(|reject| reject.message().to_string())?;
+    let parsed = validate_url_for(url, FetchPolicy::Cover)?;
     let (content_type, body) = fetch_bytes(&parsed)?;
     if !is_image_content_type(&content_type) {
         return Err(format!("Content-Type 不是图片：{content_type}"));
@@ -557,7 +770,7 @@ pub fn fetch_cover(url: &str) -> Result<Arc<CoverImage>, String> {
 
 #[cfg(windows)]
 fn fetch_bytes(url: &HttpUrl) -> Result<(String, Vec<u8>), String> {
-    winhttp::get(url, MAX_IMAGE_BYTES)
+    winhttp::get(url, MAX_IMAGE_BYTES, FetchPolicy::Cover)
 }
 
 #[cfg(not(windows))]
@@ -567,35 +780,47 @@ fn fetch_bytes(_url: &HttpUrl) -> Result<(String, Vec<u8>), String> {
 
 /// 抓一个 https 地址的原始字节（场景资源下载用，上限由调用方给）。
 ///
-/// 与封面共用一条 WinHTTP 通道：连接/接收超时一致，字节上限不同（场景允许 8 MiB）。
+/// 与封面共用一条 WinHTTP 通道，但走更严的场景分级：只许 https:443，
+/// 每一跳重定向都复验（见 `FetchPolicy::Scene`）。
 #[cfg(windows)]
 pub fn fetch_bytes_capped(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let parsed = validate_url(url).map_err(|reject| reject.message().to_string())?;
-    let (_, body) = winhttp::get(&parsed, max_bytes)?;
+    let parsed = validate_url_for(url, FetchPolicy::Scene)?;
+    let (_, body) = winhttp::get(&parsed, max_bytes, FetchPolicy::Scene)?;
     Ok(body)
 }
 
 #[cfg(not(windows))]
-pub fn fetch_bytes_capped(_url: &str, _max_bytes: usize) -> Result<Vec<u8>, String> {
+pub fn fetch_bytes_capped(url: &str, _max_bytes: usize) -> Result<Vec<u8>, String> {
+    // 非 Windows 也先过校验：策略错误与平台不支持要能分开报。
+    validate_url_for(url, FetchPolicy::Scene)?;
     Err("场景资源下载只支持 Windows（WinHTTP）".to_string())
 }
 
 #[cfg(windows)]
 mod winhttp {
     //! 只用 WinHTTP 的系统栈：不引 TLS crate，也不碰 ring/rustls 的 C 构建。
+    //!
+    //! 重定向**手动跟随**：策略设 NEVER，每一跳的 Location 都回到
+    //! `resolve_redirect` 复验（四拒 + 降级 + 通道分级）后才发下一跳，
+    //! WinHTTP 自己不会把请求带去任何没验过的地方。
     use std::ffi::c_void;
+    use std::time::Instant;
 
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
         WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS, WINHTTP_QUERY_CONTENT_LENGTH,
-        WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+        WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     };
 
-    use super::{HttpUrl, CONNECT_TIMEOUT_MS, RECEIVE_TIMEOUT_MS, USER_AGENT};
+    use super::{
+        ensure_redirect_allowed, resolve_redirect, FetchPolicy, HttpUrl, CONNECT_TIMEOUT_MS,
+        FETCH_TOTAL_TIMEOUT, RECEIVE_TIMEOUT_MS, USER_AGENT,
+    };
 
     /// WinHTTP 句柄在失败路径上也必须关；用 RAII 包一层。
     struct Handle(*mut c_void);
@@ -610,7 +835,18 @@ mod winhttp {
         }
     }
 
-    pub(super) fn get(url: &HttpUrl, max_bytes: usize) -> Result<(String, Vec<u8>), String> {
+    enum Outcome {
+        /// 2xx：Content-Type + 响应体。
+        Response(String, Vec<u8>),
+        /// 3xx：Location 头原文，交给上层复验后决定下一跳。
+        Redirect(String),
+    }
+
+    pub(super) fn get(
+        url: &HttpUrl,
+        max_bytes: usize,
+        policy: FetchPolicy,
+    ) -> Result<(String, Vec<u8>), String> {
         let agent = wide(USER_AGENT);
         let session = unsafe {
             WinHttpOpen(
@@ -623,16 +859,31 @@ mod winhttp {
         };
         let session = Handle(non_null(session, "WinHttpOpen")?);
 
-        unsafe {
-            WinHttpSetTimeouts(
-                session.0,
-                CONNECT_TIMEOUT_MS,
-                CONNECT_TIMEOUT_MS,
-                CONNECT_TIMEOUT_MS,
-                RECEIVE_TIMEOUT_MS,
-            )
+        // 总时限覆盖全部跳：慢滴/长重定向链都封顶在 FETCH_TOTAL_TIMEOUT。
+        let deadline = Instant::now() + FETCH_TOTAL_TIMEOUT;
+        let mut current = url.clone();
+        let mut hops_done = 0usize;
+        loop {
+            check_deadline(deadline)?;
+            match get_once(&session, &current, max_bytes, deadline)? {
+                Outcome::Response(content_type, body) => return Ok((content_type, body)),
+                Outcome::Redirect(location) => {
+                    ensure_redirect_allowed(hops_done)?;
+                    current = resolve_redirect(&current, &location, policy)?;
+                    hops_done += 1;
+                }
+            }
         }
-        .map_err(|error| format!("WinHttpSetTimeouts 失败：{error}"))?;
+    }
+
+    /// 发一跳请求：2xx 读完响应体，3xx 只取 Location 不读体。
+    fn get_once(
+        session: &Handle,
+        url: &HttpUrl,
+        max_bytes: usize,
+        deadline: Instant,
+    ) -> Result<Outcome, String> {
+        set_timeouts(session, deadline)?;
 
         let host = wide(&url.host);
         let connection =
@@ -659,8 +910,8 @@ mod winhttp {
         };
         let request = Handle(non_null(request, "WinHttpOpenRequest")?);
 
-        // 跟随重定向（部分系统默认策略是 DISALLOW，这里显式设成 ALWAYS）。
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS.to_le_bytes();
+        // 关掉自动跟随：重定向目标必须先过 resolve_redirect 复验。
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_le_bytes();
         unsafe {
             WinHttpSetOption(
                 Some(request.0 as *const c_void),
@@ -674,8 +925,15 @@ mod winhttp {
             .map_err(|error| format!("WinHttpSendRequest 失败：{error}"))?;
         unsafe { WinHttpReceiveResponse(request.0, std::ptr::null_mut()) }
             .map_err(|error| format!("WinHttpReceiveResponse 失败：{error}"))?;
+        check_deadline(deadline)?;
 
         let status = query_number(request.0, WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let location = query_text(request.0, WINHTTP_QUERY_LOCATION)
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| format!("HTTP {status} 重定向缺少 Location 头"))?;
+            return Ok(Outcome::Redirect(location));
+        }
         if !(200..300).contains(&status) {
             return Err(format!("HTTP 状态码 {status}"));
         }
@@ -688,6 +946,7 @@ mod winhttp {
 
         let mut body = Vec::new();
         loop {
+            check_deadline(deadline)?;
             let mut available = 0u32;
             unsafe { WinHttpQueryDataAvailable(request.0, &mut available) }
                 .map_err(|error| format!("WinHttpQueryDataAvailable 失败：{error}"))?;
@@ -707,7 +966,35 @@ mod winhttp {
                 return Err(format!("响应超过 {max_bytes} 字节上限"));
             }
         }
-        Ok((content_type, body))
+        Ok(Outcome::Response(content_type, body))
+    }
+
+    fn check_deadline(deadline: Instant) -> Result<(), String> {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "下载总超时（{} 秒上限，含重定向）",
+                FETCH_TOTAL_TIMEOUT.as_secs()
+            ));
+        }
+        Ok(())
+    }
+
+    /// 单步超时保留，但每跳按总时限剩余量收紧，避免最后一跳再拖满 6 s。
+    fn set_timeouts(session: &Handle, deadline: Instant) -> Result<(), String> {
+        let remaining_ms = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .clamp(1, i32::MAX as u128) as i32;
+        unsafe {
+            WinHttpSetTimeouts(
+                session.0,
+                CONNECT_TIMEOUT_MS.min(remaining_ms),
+                CONNECT_TIMEOUT_MS.min(remaining_ms),
+                CONNECT_TIMEOUT_MS.min(remaining_ms),
+                RECEIVE_TIMEOUT_MS.min(remaining_ms),
+            )
+        }
+        .map_err(|error| format!("WinHttpSetTimeouts 失败：{error}"))
     }
 
     fn non_null(handle: *mut c_void, label: &str) -> Result<*mut c_void, String> {
@@ -736,20 +1023,36 @@ mod winhttp {
     }
 
     fn query_text(request: *mut c_void, header: u32) -> Option<String> {
-        let mut buffer = [0u16; 128];
-        let mut length = (buffer.len() * 2) as u32;
+        // 先探长度再分配：Location 可能是几百字节的签名 URL，
+        // 固定小缓冲会截断甚至整头取不到。
+        let mut length = 0u32;
+        let _ = unsafe {
+            WinHttpQueryHeaders(
+                request,
+                header,
+                PCWSTR::null(),
+                None,
+                &mut length,
+                std::ptr::null_mut(),
+            )
+        };
+        if length == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; (length as usize).div_ceil(2) + 1];
+        let mut buffer_bytes = (buffer.len() * 2) as u32;
         unsafe {
             WinHttpQueryHeaders(
                 request,
                 header,
                 PCWSTR::null(),
                 Some(buffer.as_mut_ptr().cast()),
-                &mut length,
+                &mut buffer_bytes,
                 std::ptr::null_mut(),
             )
         }
         .ok()?;
-        let chars = (length as usize / 2).min(buffer.len());
+        let chars = (buffer_bytes as usize / 2).min(buffer.len());
         let text = String::from_utf16_lossy(&buffer[..chars]);
         Some(text.trim_end_matches('\0').to_string())
     }
@@ -845,8 +1148,8 @@ impl ArtworkLoader {
             return;
         }
         if bytes.is_none() {
-            if let Err(reject) = validate_url(key) {
-                self.state = ArtworkState::Failed(reject.message().to_string());
+            if let Err(message) = validate_url_for(key, FetchPolicy::Cover) {
+                self.state = ArtworkState::Failed(message);
                 return;
             }
         }
@@ -1038,10 +1341,7 @@ pub fn cover_with_badge(
 fn draw_player_badge(ui: &egui::Ui, cover: egui::Rect, player_key: &str) {
     let side = (cover.width() * 0.22).clamp(22.0, 40.0);
     let rect = egui::Rect::from_min_size(
-        egui::pos2(
-            cover.left() + 6.0,
-            cover.bottom() - side - 6.0,
-        ),
+        egui::pos2(cover.left() + 6.0, cover.bottom() - side - 6.0),
         egui::vec2(side, side),
     );
     let rounding = egui::Rounding::same(8.0);
@@ -1170,6 +1470,129 @@ mod tests {
         // 没有路径时补 "/"，fragment 不进入请求。
         let parsed = validate_url("https://example.com").unwrap();
         assert_eq!(parsed.path, "/");
+    }
+
+    // ---- 通道分级 ----
+
+    #[test]
+    fn cover_policy_allows_common_ports_only() {
+        for url in [
+            "http://img.example.com/a.jpg",
+            "https://img.example.com/a.jpg",
+            "http://img.example.com:8080/a.jpg",
+            "https://img.example.com:8443/a.jpg",
+        ] {
+            assert!(validate_url_for(url, FetchPolicy::Cover).is_ok(), "{url}");
+        }
+        let error =
+            validate_url_for("https://img.example.com:2375/a.jpg", FetchPolicy::Cover).unwrap_err();
+        assert!(error.contains("端口不允许"), "{error}");
+    }
+
+    #[test]
+    fn scene_policy_requires_https_443() {
+        assert!(validate_url_for("https://oss.example.com/scene.bin", FetchPolicy::Scene).is_ok());
+        assert!(
+            validate_url_for("https://oss.example.com:443/scene.bin", FetchPolicy::Scene).is_ok()
+        );
+        let error =
+            validate_url_for("http://oss.example.com/scene.bin", FetchPolicy::Scene).unwrap_err();
+        assert!(error.contains("必须是 https"), "{error}");
+        let error = validate_url_for("https://oss.example.com:8443/scene.bin", FetchPolicy::Scene)
+            .unwrap_err();
+        assert!(error.contains("端口不允许"), "{error}");
+    }
+
+    // ---- 重定向逐跳复验 ----
+
+    fn redirect_base() -> HttpUrl {
+        validate_url("https://cdn.example.com/a/b/cover.jpg?x=1").unwrap()
+    }
+
+    #[test]
+    fn redirect_resolves_relative_locations() {
+        let base = redirect_base();
+        let cases = [
+            ("other.jpg", "/a/b/other.jpg"),
+            ("./same.jpg", "/a/b/same.jpg"),
+            ("../up.jpg", "/a/up.jpg"),
+            ("../../root.jpg", "/root.jpg"),
+            ("sub/", "/a/b/sub/"),
+            ("/abs.jpg?y=2", "/abs.jpg?y=2"),
+            ("?page=2", "/a/b/cover.jpg?page=2"),
+            ("other.jpg?z=3#frag", "/a/b/other.jpg?z=3"),
+        ];
+        for (location, expected_path) in cases {
+            let next = resolve_redirect(&base, location, FetchPolicy::Cover).unwrap();
+            assert!(next.secure, "{location}");
+            assert_eq!(next.host, "cdn.example.com", "{location}");
+            assert_eq!(next.path, expected_path, "{location}");
+        }
+    }
+
+    #[test]
+    fn redirect_resolves_absolute_and_scheme_relative() {
+        let base = redirect_base();
+        let next =
+            resolve_redirect(&base, "https://other.example.com/x.jpg", FetchPolicy::Cover).unwrap();
+        assert_eq!(next.host, "other.example.com");
+        assert_eq!(next.path, "/x.jpg");
+
+        // scheme-relative 继承当前 scheme（https 不降级）。
+        let next =
+            resolve_redirect(&base, "//other.example.com/x.jpg", FetchPolicy::Cover).unwrap();
+        assert!(next.secure);
+        assert_eq!(next.host, "other.example.com");
+    }
+
+    #[test]
+    fn redirect_rejects_downgrade_and_bad_targets() {
+        let base = redirect_base();
+        let error = resolve_redirect(&base, "http://cdn.example.com/a.jpg", FetchPolicy::Cover)
+            .unwrap_err();
+        assert!(error.contains("降级"), "{error}");
+
+        for location in [
+            "https://127.0.0.1:2375/v1.24/containers/json",
+            "//localhost/admin",
+            "https://cdn.example.com:2375/a.jpg",
+            "javascript:alert(1)",
+            "file:///c:/a.jpg",
+            "",
+            "#only-fragment",
+        ] {
+            let error = resolve_redirect(&base, location, FetchPolicy::Cover).unwrap_err();
+            assert!(
+                error.contains("被拒") || error.contains("Location"),
+                "{location}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn redirect_scene_policy_applies_to_every_hop() {
+        let base = validate_url("https://oss.example.com/scene.bin").unwrap();
+        assert!(resolve_redirect(
+            &base,
+            "https://oss2.example.com/scene.bin",
+            FetchPolicy::Scene
+        )
+        .is_ok());
+        let error = resolve_redirect(
+            &base,
+            "https://oss2.example.com:8443/scene.bin",
+            FetchPolicy::Scene,
+        )
+        .unwrap_err();
+        assert!(error.contains("端口不允许"), "{error}");
+    }
+
+    #[test]
+    fn redirect_hop_limit_is_enforced() {
+        assert!(ensure_redirect_allowed(0).is_ok());
+        assert!(ensure_redirect_allowed(MAX_REDIRECTS - 1).is_ok());
+        let error = ensure_redirect_allowed(MAX_REDIRECTS).unwrap_err();
+        assert!(error.contains("超过上限"), "{error}");
     }
 
     // ---- LRU ----
@@ -1338,6 +1761,24 @@ mod tests {
         let bytes = vec![0u8; MAX_IMAGE_BYTES + 1];
         let error = decode_cover(&bytes, "image/jpeg").unwrap_err();
         assert!(error.contains("上限"), "{error}");
+    }
+
+    #[test]
+    fn decode_rejects_oversized_dimensions() {
+        // 压缩后很小、像素却超限的图必须在解码层被拒，而不是解完再缩。
+        for (width, height) in [(MAX_DECODE_WIDTH + 1, 1), (1, MAX_DECODE_HEIGHT + 1)] {
+            let source = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]));
+            let mut bytes = Vec::new();
+            image::DynamicImage::ImageRgba8(source)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            assert!(bytes.len() < MAX_IMAGE_BYTES, "用例应只触发像素上限");
+            let error = decode_cover(&bytes, "image/png").unwrap_err();
+            assert!(error.contains("上限"), "{width}x{height}: {error}");
+        }
     }
 
     #[test]

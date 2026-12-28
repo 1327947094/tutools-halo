@@ -24,9 +24,10 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
 ] }
+# hidapi 只在 Windows 上用（windows-native 后端）；非 Windows 走 MockHidBackend，
+# 无条件依赖会让 Linux 构建也去编 windows-native 后端而失败。
+hidapi = { version = "2.6.7", features = ["windows-native"] }
 
 [dependencies]
 halo-core = { workspace = true }
-hidapi = { version = "2.6.7", features = ["windows-native"] }
 log = { workspace = true }
-thiserror = { workspace = true }

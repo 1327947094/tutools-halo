@@ -12,8 +12,11 @@ use crate::base::{PlaybackStatus, PlayerAdapter, PlayerSnapshot};
 use crate::support;
 use crate::throttle::{monotonic_clock, ClockFn, PollThrottle};
 
-/// 进程名（原版 _PROCESS_KEY；别名 sodamusic.exe）。
-pub const PROCESS_NAMES: [&str; 2] = ["SodaMusic.exe", "sodamusic.exe"];
+/// 进程名（原版 _PROCESS_KEY）。
+///
+/// 只留一个写法：`win32::process_ids` 本就大小写不敏感，
+/// 再列一个全小写的 `sodamusic.exe` 只会让每轮 poll 白扫第二遍全量进程枚举。
+pub const PROCESS_NAMES: [&str; 1] = ["SodaMusic.exe"];
 /// 媒体状态轮询间隔（spec §11：汽水 0.75 s）。
 pub const POLL_INTERVAL_SECONDS: f64 = 0.75;
 /// 歌词缓存目录（相对 %APPDATA%）。
@@ -59,15 +62,21 @@ pub mod lmdb {
     }
 
     fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
-        Some(u16::from_le_bytes(data.get(offset..offset + 2)?.try_into().ok()?))
+        Some(u16::from_le_bytes(
+            data.get(offset..offset + 2)?.try_into().ok()?,
+        ))
     }
 
     fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
-        Some(u32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?))
+        Some(u32::from_le_bytes(
+            data.get(offset..offset + 4)?.try_into().ok()?,
+        ))
     }
 
     fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
-        Some(u64::from_le_bytes(data.get(offset..offset + 8)?.try_into().ok()?))
+        Some(u64::from_le_bytes(
+            data.get(offset..offset + 8)?.try_into().ok()?,
+        ))
     }
 
     fn page_is_valid(data: &[u8], index: u64, page_size: u32) -> bool {
@@ -190,7 +199,10 @@ pub mod msgpack {
         }
 
         fn take(&mut self, size: usize) -> Result<&'a [u8], DecodeError> {
-            let end = self.position.checked_add(size).ok_or(DecodeError::Truncated)?;
+            let end = self
+                .position
+                .checked_add(size)
+                .ok_or(DecodeError::Truncated)?;
             let slice = self
                 .data
                 .get(self.position..end)
@@ -673,7 +685,11 @@ impl SodaPlayer {
             snapshot.position_ms = extrapolate(
                 snapshot.position_ms,
                 now - self.observed_at,
-                if snapshot.rate > 0.0 { snapshot.rate } else { 1.0 },
+                if snapshot.rate > 0.0 {
+                    snapshot.rate
+                } else {
+                    1.0
+                },
                 true,
             );
         }
@@ -702,7 +718,12 @@ impl PlayerAdapter for SodaPlayer {
             return self.last.clone();
         }
         let snapshot = self.observe((self.clock)());
-        self.throttle.store(snapshot.clone());
+        // 汽水没开 / 没会话时退避，别每 0.75 s 全量枚举一次进程。
+        if snapshot.status == PlaybackStatus::Unavailable {
+            self.throttle.store_unavailable(snapshot.clone());
+        } else {
+            self.throttle.store(snapshot.clone());
+        }
         self.last = snapshot.clone();
         snapshot
     }
@@ -783,17 +804,17 @@ mod tests {
             lmdb::parse(&data),
             Err(lmdb::CacheError::UnsupportedPageSize)
         );
-        assert_eq!(
-            lmdb::parse(&[0u8; 8]),
-            Err(lmdb::CacheError::TooShort)
-        );
+        assert_eq!(lmdb::parse(&[0u8; 8]), Err(lmdb::CacheError::TooShort));
     }
 
     #[test]
     fn msgpack_decodes_nested_maps_and_arrays() {
         let bytes = b"\x82\xa1a\x01\xa1b\x93\x01\x02\x03";
         let value = msgpack::decode(bytes).expect("应能解码");
-        assert_eq!(msgpack::decode(b"\x82\xa1a\x01\xa1b\x93\x01\x02\x03"), Ok(value.clone()));
+        assert_eq!(
+            msgpack::decode(b"\x82\xa1a\x01\xa1b\x93\x01\x02\x03"),
+            Ok(value.clone())
+        );
         assert_eq!(
             value,
             msgpack::Value::Map(vec![
@@ -842,54 +863,55 @@ mod tests {
 
     #[test]
     fn lyric_record_requires_consistent_ids() {
-        let record = msgpack::Value::Map(vec![
-            (
-                "info".to_string(),
-                msgpack::Value::Map(vec![
-                    ("trackId".to_string(), msgpack::Value::Str("42".into())),
-                    (
-                        "mediaDetail".to_string(),
-                        msgpack::Value::Map(vec![
-                            (
-                                "playable".to_string(),
-                                msgpack::Value::Map(vec![
-                                    ("id".to_string(), msgpack::Value::Str("42".into())),
-                                    ("track".to_string(), msgpack::Value::Map(vec![(
+        let record = msgpack::Value::Map(vec![(
+            "info".to_string(),
+            msgpack::Value::Map(vec![
+                ("trackId".to_string(), msgpack::Value::Str("42".into())),
+                (
+                    "mediaDetail".to_string(),
+                    msgpack::Value::Map(vec![
+                        (
+                            "playable".to_string(),
+                            msgpack::Value::Map(vec![
+                                ("id".to_string(), msgpack::Value::Str("42".into())),
+                                (
+                                    "track".to_string(),
+                                    msgpack::Value::Map(vec![(
                                         "id".to_string(),
                                         msgpack::Value::Str("42".into()),
-                                    )])),
-                                ]),
-                            ),
-                            (
-                                "response".to_string(),
-                                msgpack::Value::Map(vec![
-                                    (
-                                        "track".to_string(),
-                                        msgpack::Value::Map(vec![
-                                            ("id".to_string(), msgpack::Value::Str("42".into())),
-                                            ("name".to_string(), msgpack::Value::Str("某歌".into())),
-                                            (
-                                                "artists".to_string(),
-                                                msgpack::Value::Array(vec![msgpack::Value::Str(
-                                                    "某人".into(),
-                                                )]),
-                                            ),
-                                        ]),
-                                    ),
-                                    (
-                                        "lyric".to_string(),
-                                        msgpack::Value::Map(vec![(
-                                            "content".to_string(),
-                                            msgpack::Value::Str("[0,1]你好".into()),
-                                        )]),
-                                    ),
-                                ]),
-                            ),
-                        ]),
-                    ),
-                ]),
-            ),
-        ]);
+                                    )]),
+                                ),
+                            ]),
+                        ),
+                        (
+                            "response".to_string(),
+                            msgpack::Value::Map(vec![
+                                (
+                                    "track".to_string(),
+                                    msgpack::Value::Map(vec![
+                                        ("id".to_string(), msgpack::Value::Str("42".into())),
+                                        ("name".to_string(), msgpack::Value::Str("某歌".into())),
+                                        (
+                                            "artists".to_string(),
+                                            msgpack::Value::Array(vec![msgpack::Value::Str(
+                                                "某人".into(),
+                                            )]),
+                                        ),
+                                    ]),
+                                ),
+                                (
+                                    "lyric".to_string(),
+                                    msgpack::Value::Map(vec![(
+                                        "content".to_string(),
+                                        msgpack::Value::Str("[0,1]你好".into()),
+                                    )]),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ]),
+        )]);
         let lyric = lyric_record(&record).expect("字段一致时应命中");
         assert_eq!(lyric.track_id, "42");
         assert_eq!(lyric.title, "某歌");

@@ -872,7 +872,6 @@ dependencies = [
  "parking_lot",
  "serde_json",
  "sha2",
- "thiserror 2.0.21",
  "ureq",
  "windows",
 ]
@@ -881,10 +880,8 @@ dependencies = [
 name = "halo-services"
 version = "0.1.0"
 dependencies = [
- "halo-core",
  "log",
  "parking_lot",
- "serde",
  "serde_json",
 ]
 
@@ -895,7 +892,6 @@ dependencies = [
  "halo-core",
  "hidapi",
  "log",
- "thiserror 2.0.21",
  "windows",
 ]
 

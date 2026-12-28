@@ -3,8 +3,8 @@
 //! 全部走 `FakeBackend` 驱动的 `IoHandle`，不依赖真机 —— 真机验收单独在
 //! `hardware_acceptance.rs` 的 `#[ignore]` 用例里跑。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use halo_core::error::HaloError;
 use halo_core::protocol::codec::build_frame;
@@ -48,7 +48,12 @@ impl Recorder {
         // 先切上下文再登记连接：与真实连接序列一致（第 5 步 activate，第 9~12 步 finish）。
         manager.activate_device("test:selection");
         manager
-            .finish_connect("test:selection".into(), "花再 Halo 2026 款 · 37350A".into(), product_id, io)
+            .finish_connect(
+                "test:selection".into(),
+                "花再 Halo 2026 款 · 37350A".into(),
+                product_id,
+                io,
+            )
             .expect("代次有效，连接必须登记成功");
         (manager, recorder)
     }
@@ -74,7 +79,9 @@ impl Recorder {
                     // 应答帧：2F BB EC + 命令码 + 长度 + payload + 校验和。
                     let mut raw = vec![0x2F, 0xBB, 0xEC, command, 0x00, payload.len() as u8];
                     raw.extend_from_slice(&payload);
-                    let sum: u8 = raw[1..].iter().fold(0u8, |acc, byte| acc.wrapping_add(*byte));
+                    let sum: u8 = raw[1..]
+                        .iter()
+                        .fold(0u8, |acc, byte| acc.wrapping_add(*byte));
                     raw.push(sum);
                     Ok(raw)
                 }
@@ -93,7 +100,9 @@ impl Recorder {
 fn a106_scene_is_rejected_without_sending_any_frame() {
     let (mut manager, recorder) = Recorder::manager(A106);
     // 型号守卫必须在前：A106 直接拒绝，且**不发任何帧**。
-    let err = manager.apply_scene_resource(A106, &[5, 1, 2, 3]).unwrap_err();
+    let err = manager
+        .apply_scene_resource(A106, &[5, 1, 2, 3])
+        .unwrap_err();
     assert_eq!(err, HaloError::UnsupportedModel);
     assert!(recorder.written().is_empty(), "被拒绝的场景不得发出任何帧");
 }
@@ -102,7 +111,9 @@ fn a106_scene_is_rejected_without_sending_any_frame() {
 fn scene_resource_from_another_model_is_rejected() {
     let (mut manager, recorder) = Recorder::manager(PRO);
     // 设备是 Pro，但资源属于 A106。
-    let err = manager.apply_scene_resource(A106, &[5, 1, 2, 3]).unwrap_err();
+    let err = manager
+        .apply_scene_resource(A106, &[5, 1, 2, 3])
+        .unwrap_err();
     assert_eq!(err, HaloError::SceneModelMismatch);
     assert!(recorder.written().is_empty(), "型号不符不得发帧");
 }
@@ -115,7 +126,9 @@ fn pro_scene_uses_wallpaper_protocol() {
     let commands = recorder.command_codes();
     assert!(!commands.is_empty());
     assert!(
-        commands.iter().all(|code| *code == Command::HzWallpaperSet.value()),
+        commands
+            .iter()
+            .all(|code| *code == Command::HzWallpaperSet.value()),
         "场景下发只能走 CM_ED03 壁纸命令，实际：{commands:?}"
     );
 }
@@ -127,9 +140,14 @@ fn pro_scene_uses_wallpaper_protocol() {
 #[test]
 fn custom_text_uses_native_source_not_lyric_lane() {
     let (mut manager, recorder) = Recorder::manager(PRO);
-    manager.send_custom_text("你好", TextLayout::Center, TextColor::Cyan).unwrap();
+    manager
+        .send_custom_text("你好", TextLayout::Center, TextColor::Cyan)
+        .unwrap();
     let commands = recorder.command_codes();
-    assert!(commands.contains(&Command::TextSet.value()), "必须发 CM_E8 文字设置");
+    assert!(
+        commands.contains(&Command::TextSet.value()),
+        "必须发 CM_E8 文字设置"
+    );
     assert!(
         !commands.contains(&Command::TextQuery.value()),
         "发送流程不应混进查询命令"
@@ -145,7 +163,8 @@ fn lyric_lane_layout_goes_through_lyric_path() {
     assert!(!recorder.written().is_empty());
     // 歌词 lane 的文本包里 source 字节必须是 0x0E。
     let has_lyric_source = recorder.written().iter().any(|frame| {
-        frame[3] == Command::TextSet.value() && frame[6] == halo_core::protocol::constants::LYRIC_TEXT_SOURCE
+        frame[3] == Command::TextSet.value()
+            && frame[6] == halo_core::protocol::constants::LYRIC_TEXT_SOURCE
     });
     assert!(has_lyric_source, "歌词必须走 source-0E");
 }
@@ -174,8 +193,12 @@ fn lyric_channel_rejects_native_layout() {
 #[test]
 fn text_commands_fail_fast_without_connection() {
     let mut manager = DeviceManager::new();
-    assert!(manager.send_custom_text("x", TextLayout::Left, TextColor::White).is_err());
-    assert!(manager.send_lyric_text("x", TextLayout::VerticalSwitch, TextColor::White).is_err());
+    assert!(manager
+        .send_custom_text("x", TextLayout::Left, TextColor::White)
+        .is_err());
+    assert!(manager
+        .send_lyric_text("x", TextLayout::VerticalSwitch, TextColor::White)
+        .is_err());
     assert!(manager.query_screen_state().is_err());
 }
 
@@ -187,11 +210,18 @@ fn text_commands_fail_fast_without_connection() {
 fn native_failure_arms_two_second_cooldown_without_switching_lane() {
     let (mut manager, recorder) = Recorder::manager(PRO);
     // 先让 write 成功一次，确认通道通路正常。
-    manager.send_custom_text("ok", TextLayout::Left, TextColor::White).unwrap();
+    manager
+        .send_custom_text("ok", TextLayout::Left, TextColor::White)
+        .unwrap();
 
     // 人为记一次失败：直接操作上下文里的冷却（等价写帧失败分支）。
     let now = std::time::Instant::now();
-    manager.contexts_mut().active_mut().unwrap().cooldowns.record_native_failure(now);
+    manager
+        .contexts_mut()
+        .active_mut()
+        .unwrap()
+        .cooldowns
+        .record_native_failure(now);
 
     let err = manager
         .send_custom_text("again", TextLayout::Left, TextColor::White)
@@ -199,7 +229,9 @@ fn native_failure_arms_two_second_cooldown_without_switching_lane() {
     assert_eq!(err, HaloError::NativeStaticCooling);
     // 冷却期间绝不能再发帧，也不能偷偷走歌词 lane。
     let before = recorder.written().len();
-    assert!(manager.send_custom_text("again", TextLayout::Left, TextColor::White).is_err());
+    assert!(manager
+        .send_custom_text("again", TextLayout::Left, TextColor::White)
+        .is_err());
     assert_eq!(recorder.written().len(), before, "冷却期不得发帧");
     assert!(
         !recorder.command_codes()[before..].contains(&Command::TextSet.value()),
@@ -211,7 +243,12 @@ fn native_failure_arms_two_second_cooldown_without_switching_lane() {
 fn lyric_lane_failure_arms_five_second_cooldown() {
     let (mut manager, _recorder) = Recorder::manager(PRO);
     let now = std::time::Instant::now();
-    manager.contexts_mut().active_mut().unwrap().cooldowns.record_lyric_lane_failure(now);
+    manager
+        .contexts_mut()
+        .active_mut()
+        .unwrap()
+        .cooldowns
+        .record_lyric_lane_failure(now);
 
     let err = manager
         .send_lyric_text("x", TextLayout::VerticalSwitch, TextColor::White)
@@ -229,7 +266,9 @@ fn cooldown_message_depends_on_layout_kind() {
         HaloError::NativeStaticCooling
     );
     assert_eq!(
-        cooldowns.check_native(TextLayout::ScrollRightToLeft, now).unwrap_err(),
+        cooldowns
+            .check_native(TextLayout::ScrollRightToLeft, now)
+            .unwrap_err(),
         HaloError::NativeScrollCooling
     );
 }
@@ -295,7 +334,9 @@ fn restore_screen_state_rejects_malformed_settings() {
     let (manager, recorder) = Recorder::manager(PRO);
     let mut bad = [0u8; 9];
     bad[0] = 2; // 首字节必须为 1
-    let state = halo_core::protocol::commands::ScreenState { settings: vec![bad] };
+    let state = halo_core::protocol::commands::ScreenState {
+        settings: vec![bad],
+    };
     assert!(manager.restore_screen_state(&state).is_err());
     assert!(recorder.written().is_empty(), "坏数据不得写到设备");
 
@@ -310,16 +351,34 @@ fn restore_screen_state_rejects_malformed_settings() {
 #[test]
 fn per_device_text_state_does_not_leak_across_selections() {
     let (mut manager, _recorder) = Recorder::manager(PRO);
-    manager.send_custom_text("pro", TextLayout::Left, TextColor::White).unwrap();
-    assert!(manager.contexts().get("test:selection").unwrap().custom_text_modified);
+    manager
+        .send_custom_text("pro", TextLayout::Left, TextColor::White)
+        .unwrap();
+    assert!(
+        manager
+            .contexts()
+            .get("test:selection")
+            .unwrap()
+            .custom_text_modified
+    );
 
     // 切到另一台设备，状态必须独立。
     manager.activate_device("other:selection");
     assert!(
-        !manager.contexts().get("other:selection").unwrap().custom_text_modified,
+        !manager
+            .contexts()
+            .get("other:selection")
+            .unwrap()
+            .custom_text_modified,
         "新设备的文字脏标记必须从零开始"
     );
-    assert!(manager.contexts().get("test:selection").unwrap().custom_text_modified);
+    assert!(
+        manager
+            .contexts()
+            .get("test:selection")
+            .unwrap()
+            .custom_text_modified
+    );
 }
 
 #[test]
@@ -338,7 +397,11 @@ fn reconnect_clears_cooldowns_unconditionally() {
             counter.fetch_add(1, Ordering::SeqCst);
             Ok(REPORT_SIZE)
         },
-        |_t: u32| Ok(build_frame(DeviceProtocol::Ec, Command::VolumeQuery, &[]).unwrap().to_vec()),
+        |_t: u32| {
+            Ok(build_frame(DeviceProtocol::Ec, Command::VolumeQuery, &[])
+                .unwrap()
+                .to_vec())
+        },
         Default::default(),
     );
     manager

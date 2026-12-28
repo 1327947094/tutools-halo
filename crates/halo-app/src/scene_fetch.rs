@@ -23,10 +23,45 @@ pub fn cached_path(cache: &Path, entry: &SceneEntry) -> PathBuf {
         .join(format!("{}.bin", entry.file_name))
 }
 
-/// 拿到一份可直接下发的场景文件：本地有就复用，没有就下载 + 校验 + 落盘。
+/// 缓存文件是否可直接复用：非空、不超上限、且 sha256 与索引一致。
+///
+/// digest 为空时一律不可复用：没有摘要就无法证明这份缓存完整、且对应
+/// 当前索引条目（可能是旧版本残留或半截文件），宁可重新下载。
+fn cached_is_valid(target: &Path, digest: &str) -> bool {
+    if digest.is_empty() {
+        return false;
+    }
+    let Ok(meta) = fs::metadata(target) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_SCENE_BYTES as u64 {
+        return false;
+    }
+    match fs::read(target) {
+        Ok(bytes) => tempohub::sha256_hex(&bytes).eq_ignore_ascii_case(digest),
+        Err(_) => false,
+    }
+}
+
+/// 拿到一份可直接下发的场景文件：本地缓存校验通过就复用，
+/// 否则下载 + 校验 + 落盘。
+///
+/// 下载走 `artwork::fetch_bytes_capped` 的场景分级：只许 https:443，
+/// 重定向逐跳复验、禁止降级，索引里的 resource_url 不可信也带不偏。
 pub fn ensure_resource(cache: &Path, entry: &SceneEntry) -> Result<PathBuf, String> {
+    ensure_resource_with(cache, entry, |url| {
+        artwork::fetch_bytes_capped(url, MAX_SCENE_BYTES)
+    })
+}
+
+/// `ensure_resource` 的可测内核：下载动作注入，测试不用碰网络。
+fn ensure_resource_with<F>(cache: &Path, entry: &SceneEntry, fetch: F) -> Result<PathBuf, String>
+where
+    F: FnOnce(&str) -> Result<Vec<u8>, String>,
+{
     let target = cached_path(cache, entry);
-    if target.is_file() {
+    let digest = entry.resource_sha256.as_deref().unwrap_or_default().trim();
+    if target.is_file() && cached_is_valid(&target, digest) {
         return Ok(target);
     }
 
@@ -35,10 +70,24 @@ pub fn ensure_resource(cache: &Path, entry: &SceneEntry) -> Result<PathBuf, Stri
         .as_deref()
         .map(str::trim)
         .filter(|url| !url.is_empty())
-        .ok_or_else(|| "这个场景没有可下载的资源（索引里没有 resource_url）".to_string())?;
-    let digest = entry.resource_sha256.as_deref().unwrap_or_default().trim();
+        .ok_or_else(|| {
+            if target.is_file() {
+                // 缓存校验不过、又没有下载地址可替换它：明确报错，
+                // 而不是把一份不可信的文件下发到设备。
+                "本地场景缓存校验失败，且索引里没有 resource_url 可重新下载".to_string()
+            } else {
+                "这个场景没有可下载的资源（索引里没有 resource_url）".to_string()
+            }
+        })?;
 
-    let bytes = artwork::fetch_bytes_capped(url, MAX_SCENE_BYTES)?;
+    // 走到这里说明缓存不存在或已损坏：先删掉坏缓存再下载，
+    // 否则 Windows 上 rename 覆盖已有文件会失败，坏缓存会永久卡住。
+    // （只在确认有下载地址后才删，避免删了又没法补。）
+    if target.is_file() {
+        fs::remove_file(&target).map_err(|error| format!("删除损坏的场景缓存失败：{error}"))?;
+    }
+
+    let bytes = fetch(url)?;
     if bytes.is_empty() {
         return Err("下载到的场景资源是空的（0 字节）".to_string());
     }
@@ -81,22 +130,85 @@ mod tests {
         assert!(path.ends_with("resources/abc.jpg.bin"));
     }
 
-    #[test]
-    fn existing_file_is_reused_without_network() {
-        let dir = std::env::temp_dir().join(format!("halo-scene-fetch-{}", std::process::id()));
+    fn temp_cache(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("halo-scene-fetch-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("resources")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn valid_cached_file_is_reused_without_network() {
+        let dir = temp_cache("valid");
         let target = dir.join("resources").join("abc.jpg.bin");
         fs::write(&target, b"scene").unwrap();
+        let sha = halo_core::tempohub::sha256_hex(b"scene");
 
-        let path = ensure_resource(&dir, &entry("abc.jpg", None, None)).unwrap();
+        // 摘要对得上才复用：没有下载地址也能直接用。
+        let path = ensure_resource(&dir, &entry("abc.jpg", None, Some(&sha))).unwrap();
         assert_eq!(path, target);
+        assert_eq!(fs::read(&target).unwrap(), b"scene");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_cached_file_is_redownloaded() {
+        let dir = temp_cache("corrupt");
+        let target = dir.join("resources").join("abc.jpg.bin");
+        fs::write(&target, b"corrupt-half-file").unwrap();
+        let good: &[u8] = b"scene-bytes";
+        let sha = halo_core::tempohub::sha256_hex(good);
+        let fetched = std::cell::Cell::new(false);
+
+        let path = ensure_resource_with(
+            &dir,
+            &entry("abc.jpg", Some("https://example.test/abc.bin"), Some(&sha)),
+            |_url| {
+                fetched.set(true);
+                Ok(good.to_vec())
+            },
+        )
+        .unwrap();
+        assert!(fetched.get(), "缓存损坏时应重新下载，而不是复用");
+        assert_eq!(path, target);
+        assert_eq!(fs::read(&target).unwrap(), good);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cached_file_without_digest_is_not_reused() {
+        let dir = temp_cache("no-digest");
+        let target = dir.join("resources").join("abc.jpg.bin");
+        fs::write(&target, b"stale").unwrap();
+
+        // 没有摘要无法证明缓存可信：有下载地址就重新下载覆盖。
+        let path = ensure_resource_with(
+            &dir,
+            &entry("abc.jpg", Some("https://example.test/abc.bin"), None),
+            |_url| Ok(b"fresh".to_vec()),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"fresh");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_cached_file_without_url_reports_why() {
+        let dir = temp_cache("corrupt-no-url");
+        let target = dir.join("resources").join("abc.jpg.bin");
+        fs::write(&target, b"corrupt").unwrap();
+        let sha = halo_core::tempohub::sha256_hex(b"scene");
+
+        let error = ensure_resource(&dir, &entry("abc.jpg", None, Some(&sha))).unwrap_err();
+        assert!(error.contains("缓存校验失败"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn missing_file_without_url_reports_why() {
-        let dir = std::env::temp_dir().join(format!("halo-scene-fetch-none-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("halo-scene-fetch-none-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let error = ensure_resource(&dir, &entry("abc.jpg", None, None)).unwrap_err();
         assert!(error.contains("没有可下载的资源"), "{error}");

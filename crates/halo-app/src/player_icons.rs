@@ -153,18 +153,16 @@ pub fn paint_icon_at(ui: &egui::Ui, key: &str, rect: egui::Rect) -> bool {
 
 /// 歌词页空态用的播放器标记：图标（或默认样式）+ 名称。
 pub fn player_mark(ui: &mut egui::Ui, key: &str, size: f32) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(size, size + 26.0),
-        egui::Sense::hover(),
-    );
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size, size + 26.0), egui::Sense::hover());
     let icon_rect = egui::Rect::from_min_size(rect.min, egui::vec2(size, size));
     let rounding = egui::Rounding::same(theme::CONTROL_RADIUS);
-    ui.painter().rect_filled(icon_rect, rounding, colors::RAISED);
-    ui.painter().rect_stroke(icon_rect, rounding, theme::hairline());
-    let inset = egui::Rect::from_center_size(
-        icon_rect.center(),
-        egui::vec2(size * 0.62, size * 0.62),
-    );
+    ui.painter()
+        .rect_filled(icon_rect, rounding, colors::RAISED);
+    ui.painter()
+        .rect_stroke(icon_rect, rounding, theme::hairline());
+    let inset =
+        egui::Rect::from_center_size(icon_rect.center(), egui::vec2(size * 0.62, size * 0.62));
     if !paint_icon_at(ui, key, inset) {
         paint_note(ui.painter(), icon_rect.center(), size * 0.46, colors::MUTED);
     }

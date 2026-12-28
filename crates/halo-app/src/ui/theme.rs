@@ -184,9 +184,10 @@ fn build_fonts(custom: Option<(&str, Vec<u8>)>) -> egui::FontDefinitions {
 
     let regular_name = match regular {
         Some(bytes) => {
-            fonts
-                .font_data
-                .insert("halo-regular".to_string(), egui::FontData::from_owned(bytes));
+            fonts.font_data.insert(
+                "halo-regular".to_string(),
+                egui::FontData::from_owned(bytes),
+            );
             fonts
                 .families
                 .entry(egui::FontFamily::Proportional)
@@ -268,11 +269,7 @@ pub fn paint_background(ctx: &egui::Context) {
     let screen = ctx.screen_rect();
     let painter = ctx.layer_painter(egui::LayerId::background());
     let rect = screen.shrink(0.5);
-    painter.rect_filled(
-        rect,
-        egui::Rounding::same(WINDOW_RADIUS),
-        colors::INK,
-    );
+    painter.rect_filled(rect, egui::Rounding::same(WINDOW_RADIUS), colors::INK);
     painter.rect_stroke(
         rect,
         egui::Rounding::same(WINDOW_RADIUS),
@@ -286,9 +283,7 @@ pub fn paint_background(ctx: &egui::Context) {
 /// 圆角遮罩：用窗口底色填掉圆角外的四角（透明窗口下得到真正的圆角）。
 pub fn corner_masks(rect: egui::Rect, radius: f32, fill: egui::Color32) -> Vec<egui::Shape> {
     const SEGMENTS: usize = 6;
-    let r = radius
-        .min(rect.width() * 0.5)
-        .min(rect.height() * 0.5);
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
     let corners = [
         (rect.left_top(), 1.0f32, 1.0f32),
         (rect.right_top(), -1.0, 1.0),
@@ -339,7 +334,14 @@ mod tests {
 
     #[test]
     fn spacing_scale_is_4px_based() {
-        for value in [space::XS, space::S, space::M, space::L, space::XL, space::XXL] {
+        for value in [
+            space::XS,
+            space::S,
+            space::M,
+            space::L,
+            space::XL,
+            space::XXL,
+        ] {
             assert_eq!(value % 4.0, 0.0);
         }
     }

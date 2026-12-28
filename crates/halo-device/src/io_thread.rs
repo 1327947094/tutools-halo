@@ -35,10 +35,39 @@ struct Request {
     reply: Sender<HaloResult<Vec<u8>>>,
     /// 单次读的超时（毫秒），对应原版的 `read(timeout)` 参数。
     read_timeout_ms: u32,
-    /// 整体 deadline（毫秒）：从写之前开始算。
+    /// 出队后读循环最多再跑多久（毫秒）；0 表示只写不读。
     total_ms: u64,
+    /// 绝对过期时刻：**入队时**按调用方的等待时限算好。
+    ///
+    /// 调用方从入队起等 `total_ms`（write_only 等传入的 `Deadline`、drain 等
+    /// `quiet_ms + 500`），等不到就报超时放弃。若 IO 线程出队时已过此点，说明
+    /// 调用方早已报错离开，此时再执行等于把一条「已超时」的命令补发到设备上，
+    /// 违反超时不重发的契约精神 —— 必须直接回超时、绝不写帧。
+    expires_at: Instant,
     /// 这一帧是不是我们要的应答。`None` 表示接受任意非空帧（不需要区分命令码的场景）。
     accept: Option<FramePredicate>,
+}
+
+/// 「没等到应答」的错误文案。空 report（drain）没有命令码可报，不能取 report[3]。
+fn no_reply_error(report: &[u8]) -> HaloError {
+    match report.get(3) {
+        Some(command) => HaloError::transport(format!("设备未返回 0x{command:02X} 状态")),
+        None => HaloError::transport("等待设备应答超时"),
+    }
+}
+
+/// IO 线程回的错误 → 调用方看到的 `TransportError`。
+///
+/// 超时类文案必须映射成 `Timeout`：IO 的过期时刻与调用方的等待时限现在对齐，
+/// 两边会在同一时刻醒来，谁先到不确定 —— 若 IO 的「未返回」被映射成 `Io`，
+/// 同一次超时就会时而报 Timeout、时而报 Io。
+fn transport_error_from(err: HaloError) -> TransportError {
+    let message = err.to_string();
+    if message.contains("超时") || message.contains("未返回") {
+        TransportError::Timeout
+    } else {
+        TransportError::Io(message)
+    }
 }
 
 impl Request {
@@ -102,10 +131,28 @@ impl IoHandle {
                             .send(Err(HaloError::Transport("设备未连接".into())));
                         break;
                     }
+                    // 出队时已过期：调用方早已超时报错，绝不能再把这条命令写到设备上
+                    // （超时不重发）。drain 是例外 —— 它只是 best-effort 排空回显，
+                    // 过期说明排空窗口已在队列里耗尽、调用方也已放弃等待，晚执行只会
+                    // 拖慢后面的真实请求，故直接跳过并回成功（drain_for 本就忽略结果）。
+                    if Instant::now() >= request.expires_at {
+                        let outcome = if request.report.is_empty() {
+                            Ok(Vec::new())
+                        } else {
+                            Err(no_reply_error(&request.report))
+                        };
+                        let _ = request.reply.send(outcome);
+                        continue;
+                    }
                     sent_worker.fetch_add(1, Ordering::Relaxed);
 
-                    // 整段 deadline 从写之前开始算，与原版 `deadline = monotonic() + max(0.1, timeout)` 一致。
-                    let started = Instant::now();
+                    // 读循环的截止点取「出队 + total_ms」与绝对过期时刻的较小值：
+                    // 普通请求两者本就对齐（过期时刻 = 入队 + total_ms），排队时间
+                    // 直接从读预算里扣；drain 的过期时刻含 500 ms 宽限，读时长仍以
+                    // quiet_ms 为上限，不会因为排队而把排空窗口拉长。
+                    let read_deadline = request
+                        .expires_at
+                        .min(Instant::now() + Duration::from_millis(request.total_ms));
                     let outcome = (|| -> HaloResult<Vec<u8>> {
                         // 空 report = 纯排空，不写任何东西（见 drain_for）。
                         if !request.report.is_empty() {
@@ -117,22 +164,14 @@ impl IoHandle {
                         }
                         // 循环读：不属于本请求的帧直接丢弃并继续读（原版 _query 的做法）。
                         loop {
-                            let elapsed = started.elapsed().as_millis() as u64;
-                            if elapsed >= request.total_ms {
-                                // 空 report 是 drain_for 的纯排空请求，没有命令码可报 ——
-                                // 这里不能盲目取 report[3]，否则排空超时会把 IO 线程打崩。
-                                return Err(match request.report.get(3) {
-                                    Some(command) => HaloError::transport(format!(
-                                        "设备未返回 0x{command:02X} 状态"
-                                    )),
-                                    None => HaloError::transport("等待设备应答超时"),
-                                });
+                            let remaining = read_deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() {
+                                return Err(no_reply_error(&request.report));
                             }
-                            let remaining_ms = request.total_ms - elapsed;
+                            let remaining_ms = remaining.as_millis() as u64;
                             // 单次读超时取「单包超时」与「剩余时间」的较小值，且至少 1 ms。
-                            let slice = (request.read_timeout_ms as u64)
-                                .min(remaining_ms)
-                                .max(1) as u32;
+                            let slice =
+                                (request.read_timeout_ms as u64).min(remaining_ms).max(1) as u32;
                             let raw = read(slice)?;
                             if raw.is_empty() {
                                 continue;
@@ -163,7 +202,9 @@ impl IoHandle {
     ///
     /// 写命令（音量 / 音效 / 灯光）设备也会回显应答，原版采用「写了不读、下次 query 过滤掉」
     /// 的策略，这里保持一致，避免 io 线程里出现「不配对」的悬空读。
-    pub fn write_only(&self, report: &[u8], _deadline: Deadline) -> Result<(), TransportError> {
+    /// `deadline.total_ms` 是从入队起算的等待时限：排队超过它就报超时，且 IO 线程
+    /// 出队时发现已过期会直接放弃写入，不会事后补发。`total_ms == 0` 视为入队即过期。
+    pub fn write_only(&self, report: &[u8], deadline: Deadline) -> Result<(), TransportError> {
         let Some(tx) = self.tx.as_ref() else {
             return Err(TransportError::NotConnected);
         };
@@ -171,18 +212,21 @@ impl IoHandle {
             return Err(TransportError::NotConnected);
         }
         let (reply_tx, reply_rx) = bounded(1);
+        let enqueued_at = Instant::now();
         tx.send(Request {
             report: report.to_vec(),
             reply: reply_tx,
             read_timeout_ms: 0,
             total_ms: 0,
+            expires_at: enqueued_at + Duration::from_millis(deadline.total_ms),
             accept: Some(Box::new(|_raw: &[u8]| false)),
         })
         .map_err(|_| TransportError::NotConnected)?;
-        match reply_rx.recv_timeout(Duration::from_millis(2000)) {
+        match reply_rx.recv_timeout(Duration::from_millis(deadline.total_ms.max(1))) {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(err)) => Err(TransportError::Io(err.to_string())),
-            Err(_) => Err(TransportError::Timeout),
+            Ok(Err(err)) => Err(transport_error_from(err)),
+            Err(RecvTimeoutError::Timeout) => Err(TransportError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => Err(TransportError::NotConnected),
         }
     }
 
@@ -198,12 +242,16 @@ impl IoHandle {
             return;
         };
         let (reply_tx, reply_rx) = bounded(1);
+        // 过期时刻与下面的等待时限对齐（quiet + 500 ms 宽限）：宽限内出队仍正常
+        // 排空 quiet_ms；超过宽限才出队说明调用方早已放弃，IO 线程直接跳过。
+        let enqueued_at = Instant::now();
         if tx
             .send(Request {
                 report: Vec::new(),
                 reply: reply_tx,
                 read_timeout_ms: 50,
                 total_ms: quiet_ms.max(1),
+                expires_at: enqueued_at + Duration::from_millis(quiet_ms + 500),
                 accept: None,
             })
             .is_err()
@@ -253,29 +301,26 @@ impl IoHandle {
             return Err(TransportError::NotConnected);
         }
         let (reply_tx, reply_rx) = bounded(1);
-        let started = Instant::now();
+        // 过期时刻从入队起算，与下面调用方的等待时限是同一个截止点：排队耗掉的
+        // 时间从 IO 的读预算里扣，出队时已过期则根本不写帧（见 Request::expires_at）。
+        let enqueued_at = Instant::now();
         tx.send(Request {
             report: report.to_vec(),
             reply: reply_tx,
             read_timeout_ms: deadline.per_packet_ms as u32,
             total_ms: deadline.total_ms,
+            expires_at: enqueued_at + Duration::from_millis(deadline.total_ms),
             accept,
         })
         .map_err(|_| TransportError::NotConnected)?;
 
         let remaining = deadline
             .total_ms
-            .saturating_sub(started.elapsed().as_millis() as u64)
+            .saturating_sub(enqueued_at.elapsed().as_millis() as u64)
             .max(1);
         match reply_rx.recv_timeout(Duration::from_millis(remaining)) {
             Ok(Ok(bytes)) => Ok(bytes),
-            Ok(Err(err)) => {
-                if err.to_string().contains("超时") {
-                    Err(TransportError::Timeout)
-                } else {
-                    Err(TransportError::Io(err.to_string()))
-                }
-            }
+            Ok(Err(err)) => Err(transport_error_from(err)),
             Err(RecvTimeoutError::Timeout) => Err(TransportError::Timeout),
             Err(RecvTimeoutError::Disconnected) => Err(TransportError::NotConnected),
         }
@@ -470,6 +515,128 @@ mod tests {
         let err = handle.request(&[0u8; 8], Deadline::default()).unwrap_err();
         assert!(matches!(err, TransportError::Io(_)));
         assert_ne!(err, TransportError::Timeout);
+    }
+
+    type WriteLog = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// 第一次读阻塞 300 ms 的后端：用来把后续请求堵在队列里超过其 deadline。
+    fn slow_first_read_io() -> (IoHandle, WriteLog, Arc<AtomicU64>) {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let writes_worker = Arc::clone(&writes);
+        let reads = Arc::new(AtomicU64::new(0));
+        let reads_worker = Arc::clone(&reads);
+        let handle = IoHandle::spawn(
+            move |report: &[u8]| {
+                writes_worker.lock().push(report.to_vec());
+                Ok(report.len())
+            },
+            move |_timeout: u32| {
+                if reads_worker.fetch_add(1, Ordering::Relaxed) == 0 {
+                    thread::sleep(Duration::from_millis(300));
+                }
+                Ok(vec![0x2F, 0xBB, 0xEC])
+            },
+            Arc::new(AtomicBool::new(false)),
+        );
+        (handle, writes, reads)
+    }
+
+    /// 直接往队列塞一条长请求占住 IO 线程（调用方不等它，reply 直接丢弃）。
+    fn enqueue_blocker(handle: &IoHandle) {
+        let (reply_tx, _reply_rx) = bounded(1);
+        handle
+            .tx
+            .as_ref()
+            .expect("IO 线程应处于打开状态")
+            .send(Request {
+                report: vec![0xB1; 8],
+                reply: reply_tx,
+                read_timeout_ms: 1000,
+                total_ms: 5000,
+                expires_at: Instant::now() + Duration::from_secs(5),
+                accept: None,
+            })
+            .expect("入队阻塞请求失败");
+    }
+
+    #[test]
+    fn queued_request_that_expires_is_never_executed() {
+        let (handle, writes, _reads) = slow_first_read_io();
+        enqueue_blocker(&handle);
+        // 这条请求在队列里等 50 ms 就超时报错；IO 线程 300 ms 后出队时它已过期，
+        // 绝不能再把帧写到设备上（超时不重发）。
+        let err = handle
+            .request(
+                &[0xE1; 8],
+                Deadline {
+                    total_ms: 50,
+                    per_packet_ms: 50,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, TransportError::Timeout);
+        // 屏障请求：FIFO 保证它返回时，过期请求已被处理（跳过）。
+        handle.request(&[0xB2; 8], Deadline::default()).unwrap();
+        assert_eq!(
+            *writes.lock(),
+            vec![vec![0xB1; 8], vec![0xB2; 8]],
+            "过期请求不得补发"
+        );
+        assert_eq!(handle.sent_count(), 2, "过期请求不计入已发送");
+    }
+
+    #[test]
+    fn write_only_uses_caller_deadline_and_expired_write_is_dropped() {
+        let (handle, writes, _reads) = slow_first_read_io();
+        enqueue_blocker(&handle);
+        let started = Instant::now();
+        let err = handle
+            .write_only(
+                &[0xE2; 8],
+                Deadline {
+                    total_ms: 50,
+                    per_packet_ms: 50,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, TransportError::Timeout);
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "write_only 应按传入 deadline 等待，而不是固定 2 s"
+        );
+        handle.request(&[0xB2; 8], Deadline::default()).unwrap();
+        assert_eq!(
+            *writes.lock(),
+            vec![vec![0xB1; 8], vec![0xB2; 8]],
+            "已超时的写命令不得事后补发"
+        );
+    }
+
+    #[test]
+    fn expired_drain_is_skipped_as_success() {
+        let (handle, _writes, reads) = slow_first_read_io();
+        let (reply_tx, reply_rx) = bounded(1);
+        handle
+            .tx
+            .as_ref()
+            .expect("IO 线程应处于打开状态")
+            .send(Request {
+                report: Vec::new(),
+                reply: reply_tx,
+                read_timeout_ms: 50,
+                total_ms: 120,
+                expires_at: Instant::now() - Duration::from_millis(1),
+                accept: None,
+            })
+            .expect("入队过期 drain 失败");
+        // drain 过期是跳过并回成功，不是错误；且一次读都不该发生。
+        let reply = reply_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("过期 drain 应立刻回复")
+            .expect("过期 drain 应回成功");
+        assert!(reply.is_empty());
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+        assert_eq!(handle.sent_count(), 0);
     }
 
     #[test]

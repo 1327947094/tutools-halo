@@ -61,7 +61,9 @@ pub fn parse_frame(report: &[u8]) -> HaloResult<ParsedFrame> {
     let length = ((report[4] as usize) << 8) | report[5] as usize;
     let checksum_offset = 6 + length;
     if checksum_offset >= report.len() {
-        return Err(HaloError::protocol("declared payload length exceeds report"));
+        return Err(HaloError::protocol(
+            "declared payload length exceeds report",
+        ));
     }
     let expected = frame_checksum(&report[..checksum_offset])?;
     let actual = report[checksum_offset];

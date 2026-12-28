@@ -20,11 +20,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW,
     LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetWindowLongPtrW, ShowWindow, SW_SHOW, SW_SHOWNOACTIVATE,
-    TrackPopupMenu, TranslateMessage, GWLP_USERDATA, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON,
-    LR_LOADFROMFILE, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN,
-    TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    SetWindowLongPtrW, ShowWindow, TrackPopupMenu, TranslateMessage, GWLP_USERDATA, HICON, HMENU,
+    IDI_APPLICATION, IMAGE_ICON, LR_LOADFROMFILE, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MSG, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 const WINDOW_CLASS: &str = "TutoolsHaloTrayWindow";
@@ -116,7 +116,15 @@ impl Tray {
         let icon_path = icon_path.map(PathBuf::from);
         let thread = std::thread::Builder::new()
             .name("halo-tray".to_string())
-            .spawn(move || run_tray(icon_path, &ready_tx, &events_tx, &thread_state, &thread_wake))
+            .spawn(move || {
+                run_tray(
+                    icon_path,
+                    &ready_tx,
+                    &events_tx,
+                    &thread_state,
+                    &thread_wake,
+                )
+            })
             .ok()?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(hwnd)) => Some(Self {
@@ -328,7 +336,9 @@ fn load_icon(path: Option<&Path>) -> (HICON, bool) {
     if let Some(path) = path {
         if path.is_file() {
             let wide = HSTRING::from(path.to_string_lossy().to_string());
-            if let Ok(handle) = unsafe { LoadImageW(None, &wide, IMAGE_ICON, 0, 0, LR_LOADFROMFILE) } {
+            if let Ok(handle) =
+                unsafe { LoadImageW(None, &wide, IMAGE_ICON, 0, 0, LR_LOADFROMFILE) }
+            {
                 return (HICON(handle.0), true);
             }
         }
@@ -419,7 +429,11 @@ fn show_menu(hwnd: HWND, ctx: &TrayCtx) {
         Err(_) => ("未知".to_string(), false),
     };
     let status = HSTRING::from(format!("设备：{device_label}"));
-    let toggle = HSTRING::from(if connected { "断开连接" } else { "连接设备" });
+    let toggle = HSTRING::from(if connected {
+        "断开连接"
+    } else {
+        "连接设备"
+    });
     let _ = append(menu, MF_STRING, MENU_SHOW, &HSTRING::from("显示主窗口"));
     let _ = append(menu, MF_STRING | MF_GRAYED, 0, &status);
     let _ = append(menu, MF_STRING, MENU_TOGGLE, &toggle);
@@ -443,7 +457,12 @@ fn show_menu(hwnd: HWND, ctx: &TrayCtx) {
     let _ = unsafe { PostMessageW(hwnd, 0, WPARAM(0), LPARAM(0)) };
 }
 
-fn append(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &HSTRING) -> windows::core::Result<()> {
+fn append(
+    menu: HMENU,
+    flags: MENU_ITEM_FLAGS,
+    id: usize,
+    text: &HSTRING,
+) -> windows::core::Result<()> {
     unsafe { AppendMenuW(menu, flags, id, text) }
 }
 

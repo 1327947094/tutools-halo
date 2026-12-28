@@ -83,6 +83,9 @@ impl HaloController {
     ) -> Self {
         let device = DeviceClient::spawn();
         device.set_sync_enabled(settings.lyrics.sync_enabled);
+        // 重连间隔先传进工作线程再 autoconnect：命令通道保序，
+        // 第一次 Connect 失败排重试时用的就是设置里的间隔。
+        device.set_reconnect_interval(settings.device.reconnect_seconds);
         let player = PlayerClient::spawn(
             player_config(&settings),
             device.lyric_slot(),
@@ -212,7 +215,10 @@ impl HaloController {
         self.settings.lyrics.source = key.to_string();
         self.player.select(key);
         self.save_settings();
-        self.set_status(format!("歌词来源：{}", crate::player_worker::player_label(key)));
+        self.set_status(format!(
+            "歌词来源：{}",
+            crate::player_worker::player_label(key)
+        ));
     }
 
     pub fn player_play_pause(&mut self) {
@@ -311,7 +317,8 @@ impl HaloController {
             }
         };
 
-        self.player.set_manual_lrc(Some(path.clone()), Some(document));
+        self.player
+            .set_manual_lrc(Some(path.clone()), Some(document));
         self.manual_lrc_path = Some(path.clone());
         self.manual_lrc_error = None;
         let parent = path
@@ -404,11 +411,19 @@ impl HaloController {
         // 记住选择，下次启动直接连它（原版 selection_id 持久化接线）。
         self.settings.device.selection_id = selection_id.to_string();
         self.save_settings();
-        self.device.send(DeviceCommand::Connect(selection_id.to_string()));
+        self.device
+            .send(DeviceCommand::Connect(selection_id.to_string()));
     }
 
     pub fn refresh_device(&mut self) {
         self.device.send(DeviceCommand::RefreshState);
+    }
+
+    /// 设置页改重连间隔时调用：写设置并热更新工作线程，不用重启。
+    /// 落盘仍由设置页的 commit 路径负责（松手才写盘）。
+    pub fn set_reconnect_interval(&mut self, seconds: f64) {
+        self.settings.device.reconnect_seconds = seconds;
+        self.device.set_reconnect_interval(seconds);
     }
 
     pub fn set_volume(&mut self, level: u8) {
@@ -448,7 +463,8 @@ impl HaloController {
     }
 
     pub fn set_pixel_color(&mut self, red: u8, green: u8, blue: u8) {
-        self.device.send(DeviceCommand::SetPixelColor(red, green, blue));
+        self.device
+            .send(DeviceCommand::SetPixelColor(red, green, blue));
     }
 
     pub fn send_custom_text(&mut self, text: &str, layout: TextLayout, color: TextColor) {
@@ -547,7 +563,8 @@ impl HaloController {
         self.device.send(DeviceCommand::LeaveLyricMode);
         self.device.send(DeviceCommand::Disconnect);
         // 播放器线程只停表，不写 HID；Drop 里还会再兜底发一次 Shutdown。
-        self.player.send(crate::player_worker::PlayerCommand::Shutdown);
+        self.player
+            .send(crate::player_worker::PlayerCommand::Shutdown);
         self.log_line("[info] 退出：已断开设备（只断开，不发切换命令）");
     }
 
@@ -681,7 +698,10 @@ fn push_manual_directory(directories: &mut Vec<String>, directory: &Path) -> boo
 
     let candidate = directory.display().to_string();
     let key = normalized(&candidate);
-    if directories.iter().any(|existing| normalized(existing) == key) {
+    if directories
+        .iter()
+        .any(|existing| normalized(existing) == key)
+    {
         return false;
     }
     directories.push(candidate);

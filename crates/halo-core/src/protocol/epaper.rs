@@ -109,7 +109,9 @@ pub fn parse_pixel_image_status(payload: &[u8]) -> HaloResult<PixelImageStatus> 
             | PixelImageState::DeviceCursorError
     ) {
         if payload.len() < 4 {
-            return Err(HaloError::protocol("pixel image status value is incomplete"));
+            return Err(HaloError::protocol(
+                "pixel image status value is incomplete",
+            ));
         }
         Some(u16::from_be_bytes([payload[2], payload[3]]))
     } else {

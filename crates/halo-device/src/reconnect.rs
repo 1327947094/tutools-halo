@@ -119,7 +119,10 @@ mod tests {
         assert_eq!(effective_interval(0.1), Duration::from_millis(500));
         // NaN / 无穷也必须落到安全值，不能 panic。
         assert_eq!(effective_interval(f64::NAN), Duration::from_millis(500));
-        assert_eq!(effective_interval(f64::INFINITY), Duration::from_millis(500));
+        assert_eq!(
+            effective_interval(f64::INFINITY),
+            Duration::from_millis(500)
+        );
     }
 
     #[test]

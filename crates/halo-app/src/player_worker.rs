@@ -17,6 +17,7 @@ use halo_core::playback::PlaybackStatus;
 use halo_core::protocol::constants::{TextColor, TextLayout};
 use halo_device::lyric_slot::{dispatch, LyricSlot};
 use halo_players::{create_player, PlayerAdapter, PlayerSnapshot};
+use parking_lot::Mutex;
 
 use crate::artwork::{ArtworkLoader, ArtworkState};
 use crate::device_worker::DeviceCommand;
@@ -127,10 +128,23 @@ pub enum PlayerCommand {
     Shutdown,
 }
 
+/// 最新一份快照的共享槽（latest-wins）。
+///
+/// 不能用无界 channel：隐藏到托盘后 GUI 的 update 停跑、没人 drain，
+/// 而工作线程每 100 ms 发一份，队列会以约 36k 条/小时无界增长。
+/// GUI 本来就只取最新一份，共享槽语义不变且内存恒定；命令的即时
+/// 回执也一样——它覆盖进槽里，GUI 下一帧取到的就是最新结果。
+type LatestView = Arc<Mutex<Option<PlayerView>>>;
+
+/// 把一份快照发布进共享槽，覆盖上一份还没被取走的。
+fn publish_view(slot: &LatestView, view: PlayerView) {
+    *slot.lock() = Some(view);
+}
+
 /// GUI 侧句柄。
 pub struct PlayerClient {
     tx: Sender<PlayerCommand>,
-    rx: Receiver<PlayerView>,
+    latest: LatestView,
     view: PlayerView,
     view_at: Instant,
     join: Option<JoinHandle<()>>,
@@ -144,14 +158,15 @@ impl PlayerClient {
         device: Sender<DeviceCommand>,
     ) -> Self {
         let (cmd_tx, cmd_rx) = unbounded::<PlayerCommand>();
-        let (view_tx, view_rx) = unbounded::<PlayerView>();
+        let latest: LatestView = Arc::new(Mutex::new(None));
+        let worker_latest = Arc::clone(&latest);
         let join = thread::Builder::new()
             .name("halo-player-worker".into())
-            .spawn(move || worker_loop(config, cmd_rx, view_tx, slot, device))
+            .spawn(move || worker_loop(config, cmd_rx, worker_latest, slot, device))
             .ok();
         Self {
             tx: cmd_tx,
-            rx: view_rx,
+            latest,
             view: PlayerView::default(),
             view_at: Instant::now(),
             join,
@@ -162,15 +177,19 @@ impl PlayerClient {
         let _ = self.tx.send(command);
     }
 
-    /// 取回最新快照；返回 true 表示有更新（需要重画）。
+    /// 取走共享槽里的最新快照；返回 true 表示有更新（需要重画）。
+    ///
+    /// 注意工作线程每 100 ms 无条件发布一份，所以只要帧间隔 ≥100 ms，
+    /// 这里几乎总是 true——它不能用来决定重绘节拍（见 ui::repaint_interval）。
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
-        while let Ok(view) = self.rx.try_recv() {
-            self.view = view;
-            self.view_at = Instant::now();
-            changed = true;
+        match self.latest.lock().take() {
+            Some(view) => {
+                self.view = view;
+                self.view_at = Instant::now();
+                true
+            }
+            None => false,
         }
-        changed
     }
 
     pub fn view(&self) -> &PlayerView {
@@ -239,7 +258,7 @@ impl Drop for PlayerClient {
 fn worker_loop(
     config: PlayerConfig,
     rx: Receiver<PlayerCommand>,
-    view_tx: Sender<PlayerView>,
+    latest: LatestView,
     slot: Arc<LyricSlot>,
     device: Sender<DeviceCommand>,
 ) {
@@ -249,15 +268,12 @@ fn worker_loop(
             Ok(PlayerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(command) => {
                 worker.apply(command);
-                // 命令生效后立刻采一次，UI 的下一次重画就能看到结果。
-                if view_tx.send(worker.tick()).is_err() {
-                    break;
-                }
+                // 命令生效后立刻采一次并覆盖进共享槽，UI 的下一次重画
+                // 就能看到结果；GUI 隐藏期间没人取也不会积压。
+                publish_view(&latest, worker.tick());
             }
             Err(RecvTimeoutError::Timeout) => {
-                if view_tx.send(worker.tick()).is_err() {
-                    break;
-                }
+                publish_view(&latest, worker.tick());
             }
         }
     }
@@ -280,11 +296,7 @@ struct PlayerWorker {
 }
 
 impl PlayerWorker {
-    fn new(
-        config: PlayerConfig,
-        slot: Arc<LyricSlot>,
-        device: Sender<DeviceCommand>,
-    ) -> Self {
+    fn new(config: PlayerConfig, slot: Arc<LyricSlot>, device: Sender<DeviceCommand>) -> Self {
         let adapter = create_player(&config.key, config.lxmusic_port);
         let pipeline = build_pipeline(&config);
         Self {
@@ -394,7 +406,7 @@ impl PlayerWorker {
         } else {
             // 暂停期间绝不提交歌词：否则流水线每 100 ms 又提交一行，
             // 设备刚恢复的时钟立刻被顶掉。
-            let has_lyric = self.slot.last_sent().is_some() || self.slot.desired().is_some();
+            let has_lyric = self.slot.last_sent().is_some() || self.slot.has_desired();
             let since = *self.pause_since.get_or_insert_with(Instant::now);
             if !self.pause_restore_done {
                 // 有歌词时留 2 s 缓冲（手滑按暂停不闪屏）；本来就没歌词
@@ -421,7 +433,13 @@ impl PlayerWorker {
                 self.document = Arc::new(document.clone());
             }
         }
-        let next_text = if output.line_key.as_ref().map(|key| key.line_index).unwrap_or(-1) >= 0 {
+        let next_text = if output
+            .line_key
+            .as_ref()
+            .map(|key| key.line_index)
+            .unwrap_or(-1)
+            >= 0
+        {
             self.document
                 .line_at(output.timeline.line_index + 1)
                 .map(|line| line.text.clone())
@@ -493,8 +511,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn latest_view_slot_keeps_only_the_newest_snapshot() {
+        // 隐藏到托盘期间没人取：连发多份也只留最新一份，取走后为空。
+        let slot: LatestView = Arc::new(Mutex::new(None));
+        for title in ["旧", "中", "新"] {
+            publish_view(
+                &slot,
+                PlayerView {
+                    title: title.to_string(),
+                    ..PlayerView::default()
+                },
+            );
+        }
+        let taken = slot.lock().take().expect("槽里应有最新一份");
+        assert_eq!(taken.title, "新");
+        assert!(slot.lock().take().is_none(), "取走后不应再有积压");
+    }
+
+    #[test]
     fn pause_restore_waits_only_when_a_line_is_on_screen() {
-        assert!(pause_restore_due(false, Duration::ZERO), "启动即暂停应立刻交还时钟");
+        assert!(
+            pause_restore_due(false, Duration::ZERO),
+            "启动即暂停应立刻交还时钟"
+        );
         assert!(!pause_restore_due(true, Duration::from_millis(1_500)));
         assert!(pause_restore_due(true, PAUSE_RESTORE_DELAY));
     }

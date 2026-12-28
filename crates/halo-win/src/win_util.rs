@@ -1,5 +1,9 @@
 //! Win32 小工具：宽字符串、句柄、错误码翻译。
+//!
+//! 纯函数（`to_wide` / `from_wide` / `interface_number_from_path`）跨平台保留，
+//! 供非 Windows 构建与单测使用；涉及 `windows` crate 类型的项只在 Windows 上导出。
 
+#[cfg(windows)]
 use windows::core::PCWSTR;
 
 /// 把 Rust 字符串转成 NUL 结尾的 UTF-16，供 `CreateFileW` 等 `PCWSTR` 参数使用。
@@ -19,15 +23,18 @@ pub fn from_wide(buffer: &[u16]) -> String {
 }
 
 /// `CreateFileW` 失败时返回的无效句柄。
+#[cfg(windows)]
 pub const INVALID_HANDLE_VALUE: windows::Win32::Foundation::HANDLE =
     windows::Win32::Foundation::HANDLE(-1isize as *mut core::ffi::c_void);
 
 /// 判断句柄是否为 `INVALID_HANDLE_VALUE`（== -1）。
+#[cfg(windows)]
 pub fn is_invalid_handle(handle: windows::Win32::Foundation::HANDLE) -> bool {
     handle.0 == INVALID_HANDLE_VALUE.0 || handle.0.is_null()
 }
 
 /// 把 `WIN32_ERROR` 渲染成 `错误码 N`，日志里够用且不引入额外依赖。
+#[cfg(windows)]
 pub fn describe_error(code: windows::Win32::Foundation::WIN32_ERROR) -> String {
     format!("错误码 {}", code.0)
 }
@@ -47,6 +54,7 @@ pub fn interface_number_from_path(path: &str) -> i32 {
 }
 
 /// 用 `PCWSTR` 包住宽字符串。
+#[cfg(windows)]
 pub fn pcwstr(wide: &[u16]) -> PCWSTR {
     PCWSTR::from_raw(wide.as_ptr())
 }
@@ -54,13 +62,20 @@ pub fn pcwstr(wide: &[u16]) -> PCWSTR {
 /// 当前进程的句柄数（`GetProcessHandleCount`）。
 ///
 /// 用来做「拔插 N 次不泄漏句柄」的验收：每轮 open/close 后采样，终值不能显著高于初值。
+/// 非 Windows 没有对应概念，返回 `None`，签名保持跨平台一致。
 pub fn process_handle_count() -> Option<u32> {
-    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
-    let mut count: u32 = 0;
-    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
-    ok.ok().map(|_| count)
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+        let mut count: u32 = 0;
+        let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+        ok.ok().map(|_| count)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
-
 
 #[cfg(test)]
 mod tests {

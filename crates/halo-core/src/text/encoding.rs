@@ -128,8 +128,11 @@ mod tests {
     /// 「女鞋」的 GBK 字节（同时也是合法 UTF-8，见 decode_utf8_or_gb18030 的说明）。
     const GBK_NVXIE: [u8; 4] = [0xC5, 0xAE, 0xD0, 0xAC];
     /// 「中文歌词」的 GBK 字节（不是合法 UTF-8，能走到 GB18030 分支）。
+    /// 只被 Windows 上的 GB18030 用例使用，非 Windows 下门控掉免得报未用警告。
+    #[cfg(windows)]
     const GBK_ZHONGWEN_GECI: [u8; 8] = [0xD6, 0xD0, 0xCE, 0xC4, 0xB8, 0xE8, 0xB4, 0xCA];
-    /// U+20000（𠀀）的 GB18030 四字节编码。
+    /// U+20000（𠀀）的 GB18030 四字节编码（同上，仅 Windows 用例使用）。
+    #[cfg(windows)]
     const GB18030_FOUR_BYTE: [u8; 4] = [0x95, 0x32, 0x82, 0x36];
 
     #[test]
@@ -174,7 +177,10 @@ mod tests {
     #[test]
     fn decodes_gb18030_four_byte_character() {
         // U+20000 超出 BMP，只有 GB18030 四字节区能表示。
-        assert_eq!(decode_gb18030(&GB18030_FOUR_BYTE).as_deref(), Some("\u{20000}"));
+        assert_eq!(
+            decode_gb18030(&GB18030_FOUR_BYTE).as_deref(),
+            Some("\u{20000}")
+        );
     }
 
     #[cfg(windows)]

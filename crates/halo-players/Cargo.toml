@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 halo-core = { workspace = true }
 log = { workspace = true }
-thiserror = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
 sha2 = { workspace = true }
@@ -18,8 +17,10 @@ sha2 = { workspace = true }
 # 该 crate 已在 Cargo.lock 中（eframe → image 的传递依赖），无需新下载。
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
-# 洛雪音乐走本地 HTTP Open API（127.0.0.1，无 TLS 需求），因此关掉默认 feature：
-# 默认会拉 rustls + gzip，本轮纯 loopback 场景用不到，少一层依赖与编译时间。
+# ureq 两处用途：洛雪音乐的本地 HTTP Open API（127.0.0.1，无 TLS 需求），
+# 以及网易云歌词接口（https://music.163.com/api/song/lyric，见 netease::lyric_api）。
+# 后者走 HTTPS，rustls 是必需的、不能删；gzip 用于解压该接口的响应。
+# 关掉默认 feature 是为了不拉用不到的其它后端，只保留这两项。
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(windows)'.dependencies]

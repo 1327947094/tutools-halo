@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use halo_core::config::{
     normalize_font_scale, normalize_font_weight, AppSettings, EnvAccess, SettingsStore,
-    DEFAULT_FONT_SCALE_PERCENT, SETTINGS_VERSION,
+    DEFAULT_FONT_SCALE_PERCENT, MAX_SETTINGS_BYTES, SETTINGS_VERSION,
 };
-use halo_core::scene_restore::{parse_saved_scene, SceneRestoreStore, SavedScene};
+use halo_core::scene_restore::{parse_saved_scene, SavedScene, SceneRestoreStore};
 use serde_json::json;
 
 /// 测试用临时目录：放在 Cargo 给的 `target/tmp`，而不是系统 `%TEMP%`。
@@ -73,7 +73,10 @@ fn settings_roundtrip_and_unknown_keys_dropped() {
 #[test]
 fn default_font_scale_matches_original() {
     let settings = AppSettings::default();
-    assert_eq!(settings.window.font_scale_percent, DEFAULT_FONT_SCALE_PERCENT);
+    assert_eq!(
+        settings.window.font_scale_percent,
+        DEFAULT_FONT_SCALE_PERCENT
+    );
     assert!(!settings.window.terminate_conflict_players);
 }
 
@@ -113,6 +116,47 @@ fn broken_settings_are_backed_up_and_defaults_returned() {
 }
 
 #[test]
+fn oversized_settings_are_backed_up_and_defaults_returned() {
+    let dir = scratch_dir("halo-cfg-oversized");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // 内容本身是合法 JSON，但体积超过上限，仍按损坏处理。
+    let padding = " ".repeat(MAX_SETTINGS_BYTES);
+    std::fs::write(dir.join("settings.json"), format!("{{}}{padding}")).unwrap();
+    let store = SettingsStore::new(&dir);
+    let settings = store.load();
+    assert_eq!(settings.version, SETTINGS_VERSION);
+    assert!(dir.join("settings.broken.json").exists());
+    assert!(!dir.join("settings.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn numeric_settings_are_clamped_to_sane_ranges() {
+    let value = json!({
+        "device": { "vid": -1, "pid": 999_999, "reconnect_seconds": "NaN" },
+        "lyrics": { "offset_ms": 999_999, "lxmusic_port": 0 },
+        "window": { "width": -5, "height": 999_999, "x": 999_999, "y": -999_999 }
+    });
+    let settings = AppSettings::from_value(&value);
+    assert_eq!(settings.device.vid, 0);
+    assert_eq!(settings.device.pid, 0xFFFF);
+    assert_eq!(settings.device.reconnect_seconds, 2.0, "NaN 应保留默认值");
+    assert_eq!(settings.lyrics.offset_ms, 10_000);
+    assert_eq!(settings.lyrics.lxmusic_port, 1);
+    assert_eq!(settings.window.width, 320);
+    assert_eq!(settings.window.height, 16_384);
+    assert_eq!(settings.window.x, Some(32_768));
+    assert_eq!(settings.window.y, Some(-32_768));
+
+    let value = json!({ "device": { "reconnect_seconds": 3600 } });
+    assert_eq!(
+        AppSettings::from_value(&value).device.reconnect_seconds,
+        60.0
+    );
+}
+
+#[test]
 fn atomic_save_replaces_file() {
     let dir = scratch_dir("halo-save");
     let _ = std::fs::remove_dir_all(&dir);
@@ -139,7 +183,10 @@ fn scene_json(selection: Option<&str>, extra_key: bool) -> serde_json::Value {
     map.insert("firmware".into(), json!("6.0.3"));
     map.insert("resource_sha256".into(), json!("deadbeef"));
     map.insert("updated_at".into(), json!("2026-01-01T00:00:00Z"));
-    map.insert("version".into(), json!(if selection.is_some() { 2 } else { 1 }));
+    map.insert(
+        "version".into(),
+        json!(if selection.is_some() { 2 } else { 1 }),
+    );
     if extra_key {
         map.insert("surprise".into(), json!(true));
     }

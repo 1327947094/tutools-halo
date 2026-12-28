@@ -44,12 +44,7 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     });
 }
 
-fn timeline_card(
-    ui: &mut egui::Ui,
-    controller: &HaloController,
-    view: &PlayerView,
-    height: f32,
-) {
+fn timeline_card(ui: &mut egui::Ui, controller: &HaloController, view: &PlayerView, height: f32) {
     let mut body = widgets::panel_fixed(ui, height);
     widgets::card_header(&mut body, "时间轴预览", None);
     body.add_space(theme::space::M);
@@ -102,7 +97,11 @@ fn timeline_card(
                     egui::Align2::LEFT_CENTER,
                     format_time(line.start_ms),
                     theme::number(11.0),
-                    if active { colors::ACCENT } else { colors::MUTED },
+                    if active {
+                        colors::ACCENT
+                    } else {
+                        colors::MUTED
+                    },
                 );
                 let clipped = painter.with_clip_rect(egui::Rect::from_min_max(
                     egui::pos2(rect.left() + 64.0, rect.top()),
@@ -172,7 +171,9 @@ fn options_card(
         TextLayout::parse(&controller.settings().device.text_layout).unwrap_or(TextLayout::Center);
     let sync_enabled = controller.settings().lyrics.sync_enabled;
     let offset_ms = controller.settings().lyrics.offset_ms;
-    let manual = controller.manual_lrc_path().map(std::path::Path::to_path_buf);
+    let manual = controller
+        .manual_lrc_path()
+        .map(std::path::Path::to_path_buf);
     let manual_error = controller.manual_lrc_error().map(str::to_owned);
     let manual_label = crate::lrc_picker::manual_status(manual.as_deref());
 
@@ -181,7 +182,11 @@ fn options_card(
     body.add_space(theme::space::M);
 
     egui::ComboBox::from_id_salt("lyrics-source")
-        .selected_text(egui::RichText::new(source_label).size(13.0).color(colors::SOFT))
+        .selected_text(
+            egui::RichText::new(source_label)
+                .size(13.0)
+                .color(colors::SOFT),
+        )
         .width(body.available_width())
         .show_ui(&mut body, |ui| {
             for option in PLAYER_OPTIONS {
@@ -302,8 +307,10 @@ fn delay_row(ui: &mut egui::Ui, controller: &mut HaloController, offset_ms: i64)
             controller.set_lyric_offset((offset_ms - 100).clamp(-10_000, 10_000));
         }
         let middle = (ui.available_width() - side - gap).max(0.0);
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(middle, theme::CONTROL_HEIGHT), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(middle, theme::CONTROL_HEIGHT),
+            egui::Sense::hover(),
+        );
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -366,7 +373,6 @@ impl Effect {
         }
     }
 }
-
 
 fn format_time(milliseconds: i64) -> String {
     let seconds = milliseconds.max(0) / 1000;
