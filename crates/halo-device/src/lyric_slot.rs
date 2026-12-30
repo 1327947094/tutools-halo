@@ -79,7 +79,7 @@ impl LyricSlot {
                 return None;
             }
         }
-        let command = inner.desired.clone()?;
+        let command = inner.desired.as_ref()?;
         let same_line = inner.last_sent.as_ref() == Some(&command.key);
         // 布局/颜色被别处改过时必须重发一次「布局 + 文本」，否则只发文本。
         let layout_dirty = inner.pending_layout_refresh
@@ -91,7 +91,7 @@ impl LyricSlot {
             return None;
         }
         Some(PendingLyric {
-            command,
+            command: command.clone(),
             generation: inner.generation,
         })
     }
@@ -116,15 +116,12 @@ impl LyricSlot {
         }
         inner.pending_layout_refresh = true;
         inner.active_layout = None;
-        inner.retry_at_ms = Some(now_ms + FAILURE_RETRY_DELAY_MS);
+        inner.retry_at_ms = Some(now_ms.saturating_add(FAILURE_RETRY_DELAY_MS));
     }
 
     /// 换歌 / 关闭同步：清空待发行与去重记忆。
     pub fn clear(&self) {
-        let mut inner = self.inner.lock();
-        inner.desired = None;
-        inner.last_sent = None;
-        inner.retry_at_ms = None;
+        self.invalidate();
     }
 
     /// 作废在途：generation 自增，之前交出去的 `PendingLyric` 全部失效。
@@ -132,21 +129,28 @@ impl LyricSlot {
         let mut inner = self.inner.lock();
         inner.generation = inner.generation.wrapping_add(1);
         inner.desired = None;
+        inner.last_sent = None;
         inner.retry_at_ms = None;
     }
 
     /// 布局或颜色被改过：下一行必须重发一次布局。
     pub fn mark_layout_dirty(&self) {
-        self.inner.lock().pending_layout_refresh = true;
+        let mut inner = self.inner.lock();
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.pending_layout_refresh = true;
+    }
+
+    pub fn has_desired(&self) -> bool {
+        self.inner.lock().desired.is_some()
+    }
+
+    pub fn has_pending_or_sent(&self) -> bool {
+        let inner = self.inner.lock();
+        inner.desired.is_some() || inner.last_sent.is_some()
     }
 
     pub fn desired(&self) -> Option<LyricCommand> {
         self.inner.lock().desired.clone()
-    }
-
-    /// 槽里是否有待发行，只判空不克隆整份 `LyricCommand`（含歌词文本）。
-    pub fn has_desired(&self) -> bool {
-        self.inner.lock().desired.is_some()
     }
 
     pub fn last_sent(&self) -> Option<LineKey> {
@@ -201,6 +205,32 @@ mod tests {
             duration_ms: None,
             color: TextColor::White,
         }
+    }
+
+    #[test]
+    fn clear_rejects_late_success_and_failure() {
+        let slot = LyricSlot::new();
+        slot.submit(command("甲", TextLayout::Center));
+        let old = slot.take_due(0, true).unwrap();
+        slot.clear();
+        slot.submit(old.command.clone());
+        slot.confirm(&old);
+        slot.fail(&old, 1);
+        assert!(slot.take_due(2, true).is_some());
+        assert_eq!(slot.last_sent(), None);
+        assert_eq!(slot.retry_at_ms(), None);
+    }
+
+    #[test]
+    fn refresh_survives_confirmation_from_previous_connection() {
+        let slot = LyricSlot::new();
+        slot.submit(command("甲", TextLayout::Center));
+        let old = slot.take_due(0, true).unwrap();
+        slot.mark_layout_dirty();
+        slot.confirm(&old);
+        let fresh = slot.take_due(1, true).unwrap();
+        slot.confirm(&fresh);
+        assert!(slot.take_due(2, true).is_none());
     }
 
     #[test]

@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use halo_core::config::AppSettings;
 use halo_players::registry::PLAYER_OPTIONS;
 
 use crate::controller::HaloController;
@@ -38,16 +37,24 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
         ui.ctx().set_theme(egui::Theme::Dark);
     }
 
-    page_title(ui, "设置与诊断", "启动 · 外观 · 歌词与设备 · 诊断");
-
-    startup_panel(ui, controller);
-    ui.add_space(theme::PAGE_SPACING);
-    appearance_panel(ui, controller);
-    ui.add_space(theme::PAGE_SPACING);
-    lyrics_panel(ui, controller);
-    ui.add_space(theme::PAGE_SPACING);
-    diagnostics_panel(ui, controller);
-
+    page_title(ui, "设置与诊断", "");
+    let id = ui.id().with("settings-section");
+    let mut section = ui.data(|data| data.get_temp::<usize>(id)).unwrap_or(0);
+    ui.horizontal_wrapped(|ui| {
+        for (index, title) in ["启动", "外观", "歌词与设备", "诊断"].iter().enumerate() {
+            if widgets::choice_button(ui, title, section == index) {
+                section = index;
+            }
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, section));
+    ui.add_space(theme::space::M);
+    match section {
+        1 => appearance_panel(ui, controller),
+        2 => lyrics_panel(ui, controller),
+        3 => diagnostics_panel(ui, controller),
+        _ => startup_panel(ui, controller),
+    }
     ui.add_space(theme::space::M);
     let status = controller.status().to_string();
     widgets::muted(ui, &format!("状态：{status}"));
@@ -129,12 +136,8 @@ fn row(
 }
 
 /// 保存设置，并把成功说明写进状态栏。
-///
-/// save_settings 失败时已经把错误写进状态栏（controller.rs 里以「保存设置失败」开头），
-/// 这时不能用成功文案把它盖掉。
 fn commit(controller: &mut HaloController, ok: impl Into<String>) {
-    controller.save_settings();
-    if !controller.status().starts_with("保存设置失败") {
+    if controller.save_settings() {
         controller.set_status(ok);
     }
 }
@@ -244,6 +247,34 @@ fn startup_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
                     };
                     commit(controller, note);
                 }
+            },
+        );
+
+        let connected = controller.device().connected;
+        let hint = if !connected {
+            "请先连接音响"
+        } else if controller.screen_busy() {
+            "正在处理屏幕操作…"
+        } else if controller.screen_status.starts_with("测试") {
+            &controller.screen_status
+        } else {
+            "关灯时屏幕变黑，开灯后恢复时钟和歌词同步"
+        }
+        .to_owned();
+        row(
+            ui,
+            "灯光与屏幕测试",
+            Line::Muted(&hint),
+            172.0,
+            |ui| {
+                ui.add_enabled_ui(connected && !controller.screen_busy(), |ui| {
+                    if widgets::button(ui, "开灯") {
+                        controller.test_system_display(true);
+                    }
+                    if widgets::button(ui, "关灯") {
+                        controller.test_system_display(false);
+                    }
+                });
             },
         );
 
@@ -359,6 +390,7 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
                     let keys = ["player", "custom", "off"];
                     let labels = ["播放器封面", "自定义图片", "关闭"];
                     controller.settings_mut().appearance.artwork_mode = keys[selected].to_string();
+                    controller.apply_artwork();
                     commit(controller, format!("封面来源：{}", labels[selected]));
                 }
             },
@@ -392,6 +424,7 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             if save {
                 let trimmed = buffer.trim().to_string();
                 controller.settings_mut().appearance.custom_artwork_file = trimmed.clone();
+                controller.apply_artwork();
                 let note = if trimmed.is_empty() {
                     "已清空封面图片路径".to_string()
                 } else if std::path::Path::new(&trimmed).is_file() {
@@ -445,22 +478,18 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             .on_hover_text(&family_label);
         });
 
-        // 字体缩放：字段保留但本轮不应用 —— 三档截图验收的是 100% 下的逻辑尺寸，
-        // 真放大字号会让同一窗口宽度下的行高/换行全部变样。
-        let font_scale = controller.settings().window.font_scale_percent;
+        let mut scale = controller.settings().window.font_scale_percent;
         row(
             ui,
             "字体缩放",
-            Line::Muted("本轮不应用（会改变三档验收的逻辑尺寸）"),
-            160.0,
+            Line::Muted("调整界面字号，默认 110%"),
+            240.0,
             |ui| {
-                ui.label(number_with_unit(
-                    font_scale,
-                    " %",
-                    13.0,
-                    colors::SOFT,
-                    colors::MUTED,
-                ));
+                ui.label(format!("{scale}%"));
+                if widgets::slider(ui, &mut scale, 80..=125, 155.0) {
+                    controller.settings_mut().window.font_scale_percent = scale;
+                    commit(controller, "字体缩放已更新");
+                }
             },
         );
 
@@ -521,7 +550,7 @@ fn appearance_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         row(
             ui,
             "场景目录",
-            Line::Muted("只允许本地导入，不联网"),
+            Line::Muted("本地导入，写入缺失资源时可能联网"),
             500.0,
             |ui| {
                 if widgets::button(ui, "保存") {
@@ -597,7 +626,7 @@ fn lyrics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             .iter()
             .find(|option| option.key == source_key)
             .map(|option| option.label)
-            .unwrap_or("内置演示");
+            .unwrap_or("Windows 媒体会话");
         row(
             ui,
             "歌词来源",
@@ -738,7 +767,7 @@ fn font_family_label(custom_font_file: &str) -> String {
         .map(|stem| stem.to_string_lossy().into_owned())
         .filter(|stem| !stem.is_empty())
         .unwrap_or_else(|| trimmed.to_string());
-    format!("{stem}（族名解析待 F04）")
+    format!("{stem}（文件名）")
 }
 
 /// 「复制诊断摘要」的多行文本：版本、数据目录、设备状态、固件、最近一条错误、日志路径。
@@ -853,7 +882,7 @@ fn cached_uninstaller(ui: &egui::Ui, exe_dir: &Path, data_dir: &Path) -> Option<
 /// 用系统文件管理器打开目录；目录不存在时先建出来（首次运行还没有 logs/）。
 #[cfg(windows)]
 #[allow(clippy::zombie_processes)] // explorer.exe 独立于本进程，不需要等它退出。
-fn open_directory(path: &Path) -> Result<(), String> {
+pub(super) fn open_directory(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|err| format!("创建目录失败：{err}"))?;
     std::process::Command::new("explorer")
         .arg(path.as_os_str())
@@ -863,7 +892,7 @@ fn open_directory(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn open_directory(_path: &Path) -> Result<(), String> {
+pub(super) fn open_directory(_path: &Path) -> Result<(), String> {
     Err("当前平台没有打开文件管理器的实现".to_string())
 }
 
@@ -890,6 +919,10 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
         ui.add_space(theme::space::S);
 
         // 数据目录：settings.json 的父目录（--data-dir 可覆盖）。
+        if let Some(error) = &controller.tray_error {
+            widgets::inline_error(ui, &format!("托盘不可用 · {error}"));
+            widgets::muted(ui, "已保留主窗口，点击关闭将退出应用。");
+        }
         let config_path = controller.store().path().to_path_buf();
         let data_dir = config_path
             .parent()
@@ -933,7 +966,10 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             Line::Muted(&device_detail),
             240.0,
             |ui| {
-                if widgets::small_button(ui, "刷新状态") {
+                if ui
+                    .add_enabled_ui(connected, |ui| widgets::small_button(ui, "刷新状态"))
+                    .inner
+                {
                     controller.refresh_device();
                     controller.set_status("已请求刷新设备状态");
                 }
@@ -1070,24 +1106,17 @@ fn diagnostics_panel(ui: &mut egui::Ui, controller: &mut HaloController) {
             ui.ctx().request_repaint();
         }
         if restore {
-            *controller.settings_mut() = AppSettings::default();
-            // default 同时写回 window.close_to_tray=true 与 minimize_on_start=false，
-            // 窗口层下次启动按新值走，不需要再单独复原这两个开关。
-            // 默认是「不随机启动」：注册表 Run 键要一起清掉，否则设置与实际行为不一致。
-            if let Err(err) = apply_startup(false) {
-                controller.set_status(format!("已恢复默认设置，但清理开机自启失败：{err}"));
-            }
-            // 默认歌词目录立刻生效；播放器来源随下次启动切回「内置演示」。
-            controller.apply_lyric_directories();
+            controller.apply_defaults();
+            let note = match apply_startup(false) {
+                Ok(()) => "已恢复默认设置，窗口尺寸下次启动生效".to_string(),
+                Err(err) => format!("已恢复默认设置，但清理开机自启失败：{err}"),
+            };
             // 字体复位成系统字体（theme::install 会重新装默认字体与样式）。
             theme::install(ui.ctx());
             for key in [ARTWORK_PATH_ID, FONT_PATH_ID, SCENE_DIR_ID, LYRIC_ADD_ID] {
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(key), String::new()));
             }
-            commit(
-                controller,
-                "已恢复默认设置：字体已复位，窗口尺寸与窗口行为下次启动生效",
-            );
+            commit(controller, note);
             confirming = false;
             ui.ctx().request_repaint();
         }
@@ -1139,7 +1168,7 @@ mod tests {
         assert_eq!(font_family_label("  "), "系统字体");
         assert_eq!(
             font_family_label("C:/Windows/Fonts/MyFont-Bold.otf"),
-            "MyFont-Bold（族名解析待 F04）"
+            "MyFont-Bold（文件名）"
         );
     }
 

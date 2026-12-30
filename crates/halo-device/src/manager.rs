@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use halo_core::audio::{parse_firmware_version, parse_sound_mode, parse_volume, AudioState};
 use halo_core::error::{HaloError, HaloResult};
+use halo_core::protocol::clock::{clock_format, features_query, ClockFormat, ClockSample};
 use halo_core::protocol::commands::{
     build_firmware_query_report, build_lighting_query_report, build_lighting_report,
     build_lighting_reset_report, build_lighting_switch_report, build_pixel_color_report,
@@ -342,6 +343,28 @@ impl DeviceManager {
         let raw = io.request_matching(&report, expected.value(), Deadline::default())?;
         let frame = parse_response_frame(&raw)?;
         Ok(frame.payload)
+    }
+
+    pub fn query_clock_format(&self) -> HaloResult<Option<ClockFormat>> {
+        let features = self.query(features_query(), Command::FeaturesQuery)?;
+        Ok(clock_format(&features))
+    }
+
+    /// 仅在固件明确返回 2 时重新采样一次。超时、拒绝及未知应答均不补发。
+    pub fn sync_clock(&self, now: impl Fn() -> ClockSample) -> HaloResult<Option<ClockFormat>> {
+        let Some(format) = self.query_clock_format()? else {
+            return Ok(None);
+        };
+        let mut retried = false;
+        loop {
+            let ack = self.query(now().report(format), Command::ClockSet)?;
+            match ack.first() {
+                Some(1) => return Ok(Some(format)),
+                Some(2) if !retried => retried = true,
+                Some(0) => return Err(HaloError::transport("音响拒绝校时")),
+                _ => return Err(HaloError::protocol("音响未确认校时")),
+            }
+        }
     }
 
     /// 读音量（0..=16）。

@@ -42,12 +42,55 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
         timeline_card(&mut columns[0], controller, &view, height);
         options_card(&mut columns[1], controller, &view, height);
     });
+    if !view.current_text.is_empty() {
+        ui.add_space(theme::space::S);
+        widgets::section_label(ui, "像素屏预览");
+        let layout = TextLayout::parse(&controller.settings().device.text_layout)
+            .unwrap_or(TextLayout::Center);
+        super::screen::matrix_preview(
+            ui,
+            &view.current_text,
+            controller.draft().text_color,
+            layout,
+        );
+    }
 }
 
 fn timeline_card(ui: &mut egui::Ui, controller: &HaloController, view: &PlayerView, height: f32) {
     let mut body = widgets::panel_fixed(ui, height);
-    widgets::card_header(&mut body, "时间轴预览", None);
-    body.add_space(theme::space::M);
+    if controller.settings().lyrics.source == "veyrasub" {
+        widgets::card_header(&mut body, "VeyraSub 音乐", None);
+        body.add_space(theme::space::M);
+        if view.player_label != "VeyraSub 音乐" {
+            return;
+        }
+        if let Some(error) = &view.error {
+            widgets::hint(&mut body, error);
+            return;
+        }
+        if !view.title.is_empty() {
+            widgets::section_label(&mut body, &view.title);
+            widgets::hint(&mut body, &view.artist);
+            body.add_space(theme::space::M);
+        }
+        if view.document.lines.is_empty() {
+            if !view.current_text.is_empty() {
+                body.label(
+                    egui::RichText::new(&view.current_text)
+                        .size(18.0)
+                        .color(colors::TEXT),
+                );
+            } else if view.playing {
+                widgets::hint(&mut body, "暂无歌词");
+            } else {
+                widgets::hint(&mut body, "已连接，等待音乐…");
+            }
+            return;
+        }
+    } else {
+        widgets::card_header(&mut body, "时间轴预览", None);
+        body.add_space(theme::space::M);
+    }
 
     // 原版的歌词列表自带一块更暗的底，卡片里再嵌一层。
     let list_rect = body.available_rect_before_wrap();
@@ -166,7 +209,7 @@ fn options_card(
         .iter()
         .find(|option| option.key == source_key)
         .map(|option| option.label)
-        .unwrap_or("内置演示");
+        .unwrap_or("Windows 媒体会话");
     let current =
         TextLayout::parse(&controller.settings().device.text_layout).unwrap_or(TextLayout::Center);
     let sync_enabled = controller.settings().lyrics.sync_enabled;
@@ -198,26 +241,59 @@ fn options_card(
         });
 
     body.add_space(theme::space::S);
-    if widgets::wide_primary_button(&mut body, "选择本地 LRC") {
-        // 模态对话框阻塞本帧；取消 / 失败都只是 None，没有任何副作用。
-        if let Some(path) = crate::lrc_picker::open_lrc_dialog() {
-            let _ = controller.load_manual_lrc(path);
+    let live = source_key == "veyrasub";
+    if live {
+        let id = body
+            .id()
+            .with(("veyrasub-url", &controller.settings().lyrics.veyrasub_url));
+        let mut url = body
+            .data(|d| d.get_temp::<String>(id))
+            .unwrap_or_else(|| controller.settings().lyrics.veyrasub_url.clone());
+        let response = body.add(
+            egui::TextEdit::singleline(&mut url)
+                .desired_width(f32::INFINITY)
+                .hint_text("粘贴 VeyraSub 字幕分享地址"),
+        );
+        if response.changed() {
+            body.data_mut(|d| d.insert_temp(id, url.clone()));
         }
-    }
-    body.add_space(theme::space::XS);
-    body.add_enabled_ui(manual.is_some(), |ui| {
-        if widgets::wide_button(ui, "恢复自动匹配") {
-            controller.clear_manual_lrc();
+        let valid = halo_players::veyrasub::valid_url(url.trim());
+        body.add_enabled_ui(valid, |ui| {
+            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if widgets::wide_primary_button(ui, "应用地址") || (valid && enter) {
+                controller.set_subtitle_url(url.trim());
+            }
+        });
+        if !valid && !url.is_empty() {
+            widgets::inline_error(&mut body, "请复制完整的 127.0.0.1 字幕接口地址");
+        } else {
+            widgets::hint(
+                &mut body,
+                "在 VeyraSub「字幕分享」勾选音乐，开启分享并复制地址",
+            );
         }
-    });
-    body.add_space(theme::space::XS);
-    let status = body.label(
-        egui::RichText::new(&manual_label)
-            .font(theme::body(12.0))
-            .color(colors::SOFT),
-    );
-    if let Some(path) = &manual {
-        status.on_hover_text(path.display().to_string());
+    } else {
+        if widgets::wide_primary_button(&mut body, "选择本地 LRC") {
+            // 模态对话框阻塞本帧；取消 / 失败都只是 None，没有任何副作用。
+            if let Some(path) = crate::lrc_picker::open_lrc_dialog() {
+                let _ = controller.load_manual_lrc(path);
+            }
+        }
+        body.add_space(theme::space::XS);
+        body.add_enabled_ui(manual.is_some(), |ui| {
+            if widgets::wide_button(ui, "恢复自动匹配") {
+                controller.clear_manual_lrc();
+            }
+        });
+        body.add_space(theme::space::XS);
+        let status = body.label(
+            egui::RichText::new(&manual_label)
+                .font(theme::body(12.0))
+                .color(colors::SOFT),
+        );
+        if let Some(path) = &manual {
+            status.on_hover_text(path.display().to_string());
+        }
     }
 
     body.add_space(theme::space::L);
@@ -258,9 +334,11 @@ fn options_card(
     }
 
     body.add_space(theme::space::L);
-    widgets::section_label(&mut body, "歌词延迟");
-    body.add_space(theme::space::XS);
-    delay_row(&mut body, controller, offset_ms);
+    if !live {
+        widgets::section_label(&mut body, "歌词延迟");
+        body.add_space(theme::space::XS);
+        delay_row(&mut body, controller, offset_ms);
+    }
 
     body.add_space(theme::space::L);
     let mut sync = sync_enabled;
@@ -268,6 +346,9 @@ fn options_card(
         controller.set_sync_enabled(sync);
     }
 
+    if live {
+        return;
+    }
     if let Some(message) = manual_error {
         body.add_space(theme::space::S);
         widgets::inline_error(&mut body, &message);
@@ -300,13 +381,13 @@ fn choice_row(ui: &mut egui::Ui, labels: &[&str], selected: Option<usize>) -> Op
 
 /// 延迟步进：−100 / 当前值 / +100，中间的值居中显示。
 fn delay_row(ui: &mut egui::Ui, controller: &mut HaloController, offset_ms: i64) {
-    let side = 64.0;
+    let side = 55.0;
     let gap = ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         if widgets::button_sized(ui, "−100", side) {
             controller.set_lyric_offset((offset_ms - 100).clamp(-10_000, 10_000));
         }
-        let middle = (ui.available_width() - side - gap).max(0.0);
+        let middle = (ui.available_width() - side - 56.0 - gap * 2.0).max(0.0);
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(middle, theme::CONTROL_HEIGHT),
             egui::Sense::hover(),
@@ -320,6 +401,9 @@ fn delay_row(ui: &mut egui::Ui, controller: &mut HaloController, offset_ms: i64)
         );
         if widgets::button_sized(ui, "+100", side) {
             controller.set_lyric_offset((offset_ms + 100).clamp(-10_000, 10_000));
+        }
+        if widgets::button_sized(ui, "归零", 56.0) && offset_ms != 0 {
+            controller.set_lyric_offset(0);
         }
     });
 }

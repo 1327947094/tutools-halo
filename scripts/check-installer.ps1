@@ -7,7 +7,7 @@
 .DESCRIPTION
   Verifies required [Setup] directives, the asset entries in [Files], that every
   Source path exists, and that no online update / telemetry strings leaked into
-  the script. The release exe (target/release/halo.exe) is only a warning unless
+  the script. The release exe (release/halo.exe) is only a warning unless
   -RequireExe is passed, because the workspace does not always have a release build.
 
   Prints "installer check ok" and exits 0 when everything passes, otherwise
@@ -78,7 +78,7 @@ foreach ($pair in @(
 
 # 2. [Files] must ship the exe and the three runtime assets
 $expectedSources = @(
-    'target\release\halo.exe',
+    'D:\workspace\halo-target\release\halo.exe',
     'crates\halo-app\assets\scene-preview-index-a160.json',
     'crates\halo-app\assets\distribution.json',
     'crates\halo-app\assets\icons\icon.ico'
@@ -101,12 +101,12 @@ if ($sourceMatches.Count -eq 0) {
 }
 foreach ($match in $sourceMatches) {
     $relative = $match.Groups[1].Value
-    $full = Join-Path $issDir $relative
+    $full = if ([IO.Path]::IsPathRooted($relative)) { $relative } else { Join-Path $issDir $relative }
     if (Test-Path -LiteralPath $full -PathType Leaf) {
         Write-Host "source ok: $relative"
         continue
     }
-    if ($relative -eq '..\target\release\halo.exe' -and -not $RequireExe) {
+    if ($relative -eq 'D:\workspace\halo-target\release\halo.exe' -and -not $RequireExe) {
         $warnings.Add("release exe not built yet: $relative (pass -RequireExe to make this fatal)")
         Write-Host "source skip: $relative (not built)"
         continue

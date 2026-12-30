@@ -26,37 +26,31 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
         .unwrap_or(controller.draft().lighting_effect);
     let capabilities = lighting_capabilities(effect);
 
+    let ready = connected
+        && state
+            .as_ref()
+            .is_some_and(|s| controller.draft_mut().load_effect(s, s.current_effect));
     effects_card(ui, controller, connected, effect);
+    if connected && !ready {
+        widgets::muted(ui, "未读到完整灯效参数，请在概览刷新设备。");
+    }
 
     ui.add_space(theme::PAGE_SPACING);
     widgets::columns(ui, &[7.0, 5.0], theme::PAGE_SPACING, |columns| {
         brightness_card(
             &mut columns[0],
             controller,
-            connected,
+            ready,
             capabilities.contains(&"brightness"),
             capabilities.contains(&"speed"),
         );
         color_card(
             &mut columns[1],
             controller,
-            connected,
+            ready,
             capabilities.contains(&"color"),
         );
     });
-
-    if let Some(state) = state {
-        ui.add_space(theme::space::S);
-        widgets::muted(
-            ui,
-            &format!(
-                "array={} 当前效果={} 组数={}",
-                state.array_index,
-                state.current_effect,
-                state.effects.len()
-            ),
-        );
-    }
 }
 
 fn effects_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: bool, effect: u8) {
@@ -67,29 +61,83 @@ fn effects_card(ui: &mut egui::Ui, controller: &mut HaloController, connected: b
         } else {
             ("设备离线", Chip::Offline)
         };
-        widgets::card_header(ui, "灯效", Some(chip));
+        widgets::card_header(ui, "灯效示意", Some(chip));
         ui.add_space(theme::space::M);
 
-        ui.add_enabled_ui(connected, |ui| {
+        {
             for row in 0..2u8 {
-                widgets::grid_row(ui, 3, gap, 84.0, |ui, column| {
+                widgets::grid_row(ui, 3, gap, 66.0, |ui, column| {
                     let candidate = row * 3 + column as u8 + 1;
-                    if widgets::selectable_tile_sized(
-                        ui,
-                        effect_label(candidate),
-                        effect_hint(candidate),
-                        candidate == effect,
-                        84.0,
-                    ) {
-                        controller.draft_mut().lighting_effect = candidate;
-                        send_draft(controller);
+                    let mut draft = crate::controller::UiDraft::default();
+                    let valid = connected
+                        && controller
+                            .device()
+                            .lighting
+                            .as_ref()
+                            .is_some_and(|s| draft.load_effect(s, candidate));
+                    let origin = ui.cursor().min;
+                    let width = ui.available_width();
+                    let click = ui.add_enabled_ui(valid, |ui| {
+                        widgets::selectable_tile_sized(
+                            ui,
+                            effect_label(candidate),
+                            effect_hint(candidate),
+                            valid && candidate == effect,
+                            66.0,
+                        )
+                    });
+                    if click.inner {
+                        controller.set_lighting(
+                            candidate,
+                            draft.lighting_red,
+                            draft.lighting_green,
+                            draft.lighting_blue,
+                            draft.brightness_index,
+                            draft.lighting_speed,
+                        );
+                    }
+                    if connected && !valid {
+                        click
+                            .response
+                            .on_disabled_hover_text("未读取此灯效的参数，请先刷新设备");
+                    }
+                    let t = ui.input(|i| i.time) as f32;
+                    for i in 0..16 {
+                        let x = i as f32 / 15.0;
+                        let intensity = match candidate {
+                            1 => (x * std::f32::consts::TAU - t * 3.0).cos(),
+                            2 => (t * 2.2).sin(),
+                            3 => (x * 12.0 - t * 4.0).sin(),
+                            5 => (x * 37.0 + t * 6.0).sin(),
+                            _ => 1.0,
+                        };
+                        let color = if candidate == 4 {
+                            egui::Color32::from(egui::ecolor::Hsva::new(
+                                (x + t * 0.1).fract(),
+                                0.8,
+                                1.0,
+                                1.0,
+                            ))
+                        } else {
+                            egui::Color32::from_rgb(
+                                draft.lighting_red,
+                                draft.lighting_green,
+                                draft.lighting_blue,
+                            )
+                        };
+                        let center = origin + egui::vec2(15.0 + x * (width - 30.0), 55.0);
+                        ui.painter().circle_filled(
+                            center,
+                            2.4,
+                            color.gamma_multiply(0.6 + 0.4 * intensity),
+                        );
                     }
                 });
                 if row == 0 {
                     ui.add_space(gap);
                 }
             }
-        });
+        }
     });
 }
 
@@ -173,6 +221,24 @@ fn color_card(
 
         if supports_color {
             ui.add_enabled_ui(connected, |ui| {
+                let draft = controller.draft();
+                let mut rgb = [
+                    draft.lighting_red,
+                    draft.lighting_green,
+                    draft.lighting_blue,
+                ];
+                ui.horizontal(|ui| {
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        let draft = controller.draft_mut();
+                        [
+                            draft.lighting_red,
+                            draft.lighting_green,
+                            draft.lighting_blue,
+                        ] = rgb;
+                        send_draft(controller);
+                    }
+                    widgets::muted(ui, "自定义颜色");
+                });
                 for pair in [0usize, 2] {
                     widgets::grid_row(ui, 2, theme::space::S, 44.0, |ui, offset| {
                         let (name, rgb) = PRESET_COLORS[pair + offset];
@@ -200,27 +266,19 @@ fn color_card(
 
         ui.add_space(theme::space::M);
         widgets::separator(ui);
-        ui.horizontal(|ui| {
-            let mut enabled = controller.draft().lighting_enabled;
-            if widgets::switch(ui, &mut enabled) {
-                controller.draft_mut().lighting_enabled = enabled;
-                controller.set_lighting_enabled(enabled);
-            }
-            ui.label(
-                egui::RichText::new(if enabled {
-                    "灯光开启"
-                } else {
-                    "灯光关闭"
-                })
-                .font(theme::body(13.0))
-                .color(colors::SOFT),
-            );
+        ui.add_enabled_ui(controller.device().connected, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, "开灯") {
+                    controller.set_lighting_enabled(true);
+                }
+                if widgets::button(ui, "关灯") {
+                    controller.set_lighting_enabled(false);
+                }
+                if connected && widgets::button(ui, "恢复默认") {
+                    controller.reset_lighting(controller.draft().lighting_effect);
+                }
+            });
         });
-
-        ui.add_space(theme::space::S);
-        if widgets::button(ui, "恢复默认") {
-            controller.reset_lighting(controller.draft().lighting_effect);
-        }
     });
 }
 

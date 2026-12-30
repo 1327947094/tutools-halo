@@ -18,7 +18,11 @@ pub struct PlayerOption {
 }
 
 /// 下拉顺序即原版 controller.py 的顺序，末尾追加 GSMTC。
-pub const PLAYER_OPTIONS: [PlayerOption; 8] = [
+pub const PLAYER_OPTIONS: [PlayerOption; 9] = [
+    PlayerOption {
+        key: "veyrasub",
+        label: "VeyraSub 音乐",
+    },
     PlayerOption {
         key: "demo",
         label: "内置演示",
@@ -54,7 +58,7 @@ pub const PLAYER_OPTIONS: [PlayerOption; 8] = [
 ];
 
 /// 默认播放器，与原版 `settings.lyrics.source` 的默认值一致。
-pub const DEFAULT_PLAYER_KEY: &str = "demo";
+pub const DEFAULT_PLAYER_KEY: &str = "windows";
 
 /// 记住的 key 不在表里时回落默认值（设置文件被手改过也不会崩）。
 pub fn resolve_key(key: &str) -> &'static str {
@@ -69,15 +73,20 @@ pub fn resolve_key(key: &str) -> &'static str {
 ///
 /// `lxmusic_port` 来自 `settings.lyrics.lxmusic_port`（原版同名字段，默认 23330）。
 pub fn create_player(key: &str, lxmusic_port: u16) -> Box<dyn PlayerAdapter> {
+    create_with_url(key, lxmusic_port, "")
+}
+
+pub fn create_with_url(key: &str, lxmusic_port: u16, url: &str) -> Box<dyn PlayerAdapter> {
     match resolve_key(key) {
+        "veyrasub" => Box::new(crate::veyrasub::Receiver::new(url)),
         "qqmusic" => Box::new(crate::qqmusic::QqMusicPlayer::new()),
         "netease" => Box::new(crate::netease::NeteasePlayer::new()),
         "kugou" => Box::new(crate::kugou::KugouPlayer::new()),
         "lxmusic" => Box::new(crate::lxmusic::LxMusicPlayer::new(lxmusic_port)),
         "soda" => Box::new(crate::soda::SodaPlayer::new()),
         "kuwo" => Box::new(crate::kuwo::KuwoPlayer::new()),
-        "windows" => crate::platform_player(),
-        _ => Box::new(crate::demo::DemoPlayer::default()),
+        "demo" => Box::new(crate::demo::DemoPlayer::default()),
+        _ => crate::platform_player(),
     }
 }
 
@@ -91,13 +100,13 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), PLAYER_OPTIONS.len());
-        assert_eq!(PLAYER_OPTIONS[0].key, DEFAULT_PLAYER_KEY);
+        assert!(keys.contains(&DEFAULT_PLAYER_KEY));
     }
 
     #[test]
     fn unknown_key_falls_back_to_default() {
         assert_eq!(resolve_key("cloudmusic"), DEFAULT_PLAYER_KEY);
-        assert_eq!(resolve_key(""), DEFAULT_PLAYER_KEY);
+        assert_eq!(resolve_key(""), "windows");
     }
 
     #[test]

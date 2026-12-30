@@ -44,7 +44,11 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
     let mut level = ui
         .memory(|memory| memory.data.get_temp::<usize>(level_id))
         .unwrap_or(0);
-    let mut follow = true;
+    let follow_id = ui.id().with("log-follow");
+    let mut follow = ui
+        .data(|data| data.get_temp::<bool>(follow_id))
+        .unwrap_or(true);
+    let result_id = ui.id().with("log-result");
 
     let ring = controller.ring().clone();
     let lines = ring.snapshot();
@@ -89,6 +93,7 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
         });
         ui.add_space(theme::space::S);
 
+        ui.data_mut(|data| data.insert_temp(follow_id, follow));
         let filtered: Vec<&String> = lines
             .iter()
             .filter(|line| match level {
@@ -99,11 +104,22 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
             .filter(|line| query.is_empty() || line.contains(&query))
             .collect();
 
-        ui.label(
-            egui::RichText::new(format!("{} / {} 行", filtered.len(), lines.len()))
-                .font(theme::number(11.0))
-                .color(colors::MUTED),
-        );
+        ui.horizontal_wrapped(|ui| {
+            widgets::muted(ui, &format!("{} / {} 行", filtered.len(), lines.len()));
+            if let Some(dir) = controller.data_dir().map(|path| path.join("logs")) {
+                let result = if widgets::small_button(ui, "导出筛选结果") {
+                    export_log(&dir, &filtered)
+                } else if widgets::small_button(ui, "打开日志目录") {
+                    super::settings::open_directory(&dir).map(|_| "已打开日志目录".to_string())
+                } else {
+                    return;
+                };
+                ui.data_mut(|data| data.insert_temp(result_id, result.unwrap_or_else(|err| err)));
+            }
+        });
+        if let Some(note) = ui.data(|data| data.get_temp::<String>(result_id)) {
+            widgets::muted(ui, &note);
+        }
         ui.add_space(theme::space::XS);
 
         let available = ui.available_height().max(320.0);
@@ -133,6 +149,26 @@ pub fn show(ui: &mut egui::Ui, controller: &mut HaloController) {
                 }
             });
     });
+}
+
+fn export_log(dir: &std::path::Path, lines: &[&String]) -> Result<String, String> {
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let name = format!("halo-{stamp}.txt");
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut out = std::io::BufWriter::new(std::fs::File::create_new(dir.join(&name))?);
+        for line in lines {
+            writeln!(out, "{line}")?;
+        }
+        out.flush()
+    };
+    write()
+        .map(|_| format!("已导出到日志目录 · {name}"))
+        .map_err(|err| format!("导出失败 · {err}"))
 }
 
 #[cfg(test)]

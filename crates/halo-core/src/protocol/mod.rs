@@ -4,6 +4,7 @@
 //! [0x2E, 0xAA, protocol, command, len_hi, len_lo, payload..., checksum] 补齐到 64 字节，
 //! checksum = sum(frame[1..]) & 0xFF（跳过起始 0x2E）。
 
+pub mod clock;
 pub mod codec;
 pub mod commands;
 pub mod constants;

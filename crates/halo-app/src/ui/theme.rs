@@ -82,17 +82,17 @@ pub const DISPLAY_FAMILY: &str = "halo-display";
 
 /// 展示字体（页面标题、曲名）。
 pub fn display(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name(DISPLAY_FAMILY.into()))
+    egui::FontId::new(scaled(size), egui::FontFamily::Name(DISPLAY_FAMILY.into()))
 }
 
 /// 正文字体。
 pub fn body(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Proportional)
+    egui::FontId::new(scaled(size), egui::FontFamily::Proportional)
 }
 
 /// 等宽数字（时间、音量、固件版本），避免数值跳动。
 pub fn number(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Monospace)
+    egui::FontId::new(scaled(size), egui::FontFamily::Monospace)
 }
 
 /// 1px 分隔线。
@@ -364,4 +364,16 @@ mod tests {
         }
         0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
     }
+}
+
+thread_local! {
+    static FONT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub fn set_font_scale(percent: i64) {
+    FONT_SCALE.set(percent.clamp(80, 125) as f32 / 100.0);
+}
+
+fn scaled(size: f32) -> f32 {
+    size * FONT_SCALE.get()
 }

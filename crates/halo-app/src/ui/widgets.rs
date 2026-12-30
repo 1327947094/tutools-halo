@@ -102,7 +102,7 @@ pub fn choice_button_sized(ui: &mut egui::Ui, label: &str, selected: bool, width
         label,
         font,
         if !enabled {
-            colors::MUTED
+            colors::TEXT
         } else if selected {
             colors::ACCENT
         } else if hover > 0.5 {
@@ -188,7 +188,7 @@ pub fn selectable_tile_sized(
             egui::Align2::LEFT_CENTER,
             description,
             theme::body(11.5),
-            colors::MUTED,
+            if enabled { colors::MUTED } else { colors::SOFT },
         );
     }
     focus_ring(ui, rect, theme::CONTROL_RADIUS, response.has_focus());

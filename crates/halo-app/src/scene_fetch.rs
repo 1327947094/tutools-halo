@@ -14,7 +14,7 @@ use halo_core::tempohub;
 use crate::artwork;
 
 /// 单个场景资源的大小上限（原版 `MAX_SCENE_RESOURCE_BYTES`）。
-pub const MAX_SCENE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SCENE_BYTES: usize = crate::controller::SCENE_MAX_PAYLOAD_BYTES;
 
 /// 缓存里的落地路径（不保证存在）。
 pub fn cached_path(cache: &Path, entry: &SceneEntry) -> PathBuf {
@@ -43,26 +43,44 @@ fn cached_is_valid(target: &Path, digest: &str) -> bool {
     }
 }
 
-/// 拿到一份可直接下发的场景文件：本地缓存校验通过就复用，
-/// 否则下载 + 校验 + 落盘。
-///
-/// 下载走 `artwork::fetch_bytes_capped` 的场景分级：只许 https:443，
-/// 重定向逐跳复验、禁止降级，索引里的 resource_url 不可信也带不偏。
-pub fn ensure_resource(cache: &Path, entry: &SceneEntry) -> Result<PathBuf, String> {
+fn verify_resource(entry: &SceneEntry, bytes: &[u8]) -> Result<(), String> {
+    crate::controller::validate_scene_payload(entry.scene, bytes)?;
+    let digest = entry.resource_sha256.as_deref().unwrap_or_default().trim();
+    if !digest.is_empty() && !tempohub::sha256_hex(bytes).eq_ignore_ascii_case(digest) {
+        return Err(format!(
+            "场景资源校验失败，请重新导入 · {}",
+            entry.file_name
+        ));
+    }
+    Ok(())
+}
+
+pub fn read_resource(path: &Path, entry: &SceneEntry) -> Result<Vec<u8>, String> {
+    let bytes = crate::controller::read_scene_payload(path, entry.scene)?;
+    verify_resource(entry, &bytes)?;
+    Ok(bytes)
+}
+
+/// 拿到一份可直接下发的场景文件：本地有就复用，没有就下载 + 校验 + 落盘。
+pub fn ensure_resource(cache: &Path, entry: &SceneEntry) -> Result<(PathBuf, Vec<u8>), String> {
     ensure_resource_with(cache, entry, |url| {
         artwork::fetch_bytes_capped(url, MAX_SCENE_BYTES)
     })
 }
 
-/// `ensure_resource` 的可测内核：下载动作注入，测试不用碰网络。
-fn ensure_resource_with<F>(cache: &Path, entry: &SceneEntry, fetch: F) -> Result<PathBuf, String>
+fn ensure_resource_with<F>(
+    cache: &Path,
+    entry: &SceneEntry,
+    fetch: F,
+) -> Result<(PathBuf, Vec<u8>), String>
 where
     F: FnOnce(&str) -> Result<Vec<u8>, String>,
 {
     let target = cached_path(cache, entry);
     let digest = entry.resource_sha256.as_deref().unwrap_or_default().trim();
     if target.is_file() && cached_is_valid(&target, digest) {
-        return Ok(target);
+        let bytes = read_resource(&target, entry)?;
+        return Ok((target, bytes));
     }
 
     let url = entry
@@ -79,21 +97,15 @@ where
                 "这个场景没有可下载的资源（索引里没有 resource_url）".to_string()
             }
         })?;
-
-    // 走到这里说明缓存不存在或已损坏：先删掉坏缓存再下载，
-    // 否则 Windows 上 rename 覆盖已有文件会失败，坏缓存会永久卡住。
-    // （只在确认有下载地址后才删，避免删了又没法补。）
+    // 先删除坏缓存：Windows 上 rename 不能覆盖已有文件，坏缓存会永久卡住。
     if target.is_file() {
         fs::remove_file(&target).map_err(|error| format!("删除损坏的场景缓存失败：{error}"))?;
     }
-
     let bytes = fetch(url)?;
     if bytes.is_empty() {
         return Err("下载到的场景资源是空的（0 字节）".to_string());
     }
-    if !digest.is_empty() && !tempohub::sha256_hex(&bytes).eq_ignore_ascii_case(digest) {
-        return Err("下载到的场景资源校验失败（sha256 不符）".to_string());
-    }
+    verify_resource(entry, &bytes)?;
 
     let parent = target
         .parent()
@@ -103,7 +115,7 @@ where
     let partial = target.with_extension("bin.part");
     fs::write(&partial, &bytes).map_err(|error| format!("写缓存失败：{error}"))?;
     fs::rename(&partial, &target).map_err(|error| format!("落盘失败：{error}"))?;
-    Ok(target)
+    Ok((target, bytes))
 }
 
 #[cfg(test)]
@@ -143,12 +155,10 @@ mod tests {
         let dir = temp_cache("valid");
         let target = dir.join("resources").join("abc.jpg.bin");
         fs::write(&target, b"scene").unwrap();
-        let sha = halo_core::tempohub::sha256_hex(b"scene");
-
-        // 摘要对得上才复用：没有下载地址也能直接用。
-        let path = ensure_resource(&dir, &entry("abc.jpg", None, Some(&sha))).unwrap();
+        let sha = tempohub::sha256_hex(b"scene");
+        let (path, bytes) = ensure_resource(&dir, &entry("abc.jpg", None, Some(&sha))).unwrap();
         assert_eq!(path, target);
-        assert_eq!(fs::read(&target).unwrap(), b"scene");
+        assert_eq!(bytes, b"scene");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -158,10 +168,10 @@ mod tests {
         let target = dir.join("resources").join("abc.jpg.bin");
         fs::write(&target, b"corrupt-half-file").unwrap();
         let good: &[u8] = b"scene-bytes";
-        let sha = halo_core::tempohub::sha256_hex(good);
+        let sha = tempohub::sha256_hex(good);
         let fetched = std::cell::Cell::new(false);
 
-        let path = ensure_resource_with(
+        let (path, bytes) = ensure_resource_with(
             &dir,
             &entry("abc.jpg", Some("https://example.test/abc.bin"), Some(&sha)),
             |_url| {
@@ -172,6 +182,7 @@ mod tests {
         .unwrap();
         assert!(fetched.get(), "缓存损坏时应重新下载，而不是复用");
         assert_eq!(path, target);
+        assert_eq!(bytes, good);
         assert_eq!(fs::read(&target).unwrap(), good);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -183,12 +194,14 @@ mod tests {
         fs::write(&target, b"stale").unwrap();
 
         // 没有摘要无法证明缓存可信：有下载地址就重新下载覆盖。
-        let path = ensure_resource_with(
+        let (path, bytes) = ensure_resource_with(
             &dir,
             &entry("abc.jpg", Some("https://example.test/abc.bin"), None),
             |_url| Ok(b"fresh".to_vec()),
         )
         .unwrap();
+        assert_eq!(path, target);
+        assert_eq!(bytes, b"fresh");
         assert_eq!(fs::read(&path).unwrap(), b"fresh");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -198,7 +211,7 @@ mod tests {
         let dir = temp_cache("corrupt-no-url");
         let target = dir.join("resources").join("abc.jpg.bin");
         fs::write(&target, b"corrupt").unwrap();
-        let sha = halo_core::tempohub::sha256_hex(b"scene");
+        let sha = tempohub::sha256_hex(b"scene");
 
         let error = ensure_resource(&dir, &entry("abc.jpg", None, Some(&sha))).unwrap_err();
         assert!(error.contains("缓存校验失败"), "{error}");

@@ -241,7 +241,7 @@ mod imp {
                 let _ = sender.send(Request::Shutdown);
             }
             if let Some(join) = self.join.take() {
-                let _ = join.join();
+                halo_core::shutdown::finish_worker(join, Duration::from_millis(150));
             }
         }
     }

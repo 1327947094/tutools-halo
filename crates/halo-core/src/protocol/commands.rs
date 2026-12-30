@@ -238,10 +238,14 @@ fn validate_scene_selection(preset: UiPreset, scene: u8) -> HaloResult<UiPreset>
     Ok(preset)
 }
 
+/// 时钟预设的默认屏幕颜色，设备未提供有效颜色时也用于亮屏。
+pub const DEFAULT_SCREEN_RGB: [u8; 3] = [240, 180, 200];
+
 /// 官方场景选择器（CM_EF 组 1-category-scene-255）。
 pub fn build_preset_report(preset: UiPreset, scene: u8) -> HaloResult<[u8; REPORT_SIZE]> {
     let category = validate_scene_selection(preset, scene)?;
-    let payload = [1, 240, 180, 200, 0, 1, category as u8, scene, 255];
+    let [red, green, blue] = DEFAULT_SCREEN_RGB;
+    let payload = [1, red, green, blue, 0, 1, category as u8, scene, 255];
     build_frame(protocol_ec(), Command::ScreenSet, &payload)
 }
 

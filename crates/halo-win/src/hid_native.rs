@@ -11,9 +11,11 @@ use std::ffi::c_void;
 use halo_core::error::{HaloError, HaloResult};
 use windows::core::GUID;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW,
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
-    SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
-    SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+    SetupDiGetDeviceInterfaceDetailW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CR_SUCCESS,
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid, HidD_GetPreparsedData,
@@ -21,7 +23,7 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
     PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOLEAN, HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
+    CloseHandle, GetLastError, BOOLEAN, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
 };
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
@@ -172,6 +174,47 @@ fn read_caps(handle: HANDLE) -> Option<(u16, u16, u16, u16, u16)> {
     ))
 }
 
+/// 只列出当前 HID 接口，不打开设备。查询失败（含热插拔时列表变长）留到下次检查。
+fn present_interfaces() -> Option<Vec<u16>> {
+    let class = unsafe { HidD_GetHidGuid() };
+    let flags = CM_GET_DEVICE_INTERFACE_LIST_PRESENT;
+    let all = windows::core::PCWSTR::null();
+    let mut len = 0;
+    if unsafe { CM_Get_Device_Interface_List_SizeW(&mut len, &class, all, flags) } != CR_SUCCESS {
+        return None;
+    }
+    let mut paths = vec![0u16; len as usize];
+    if unsafe { CM_Get_Device_Interface_ListW(&class, all, &mut paths, flags) } != CR_SUCCESS {
+        return None;
+    }
+    Some(paths)
+}
+
+pub fn interface_present(path: &str) -> Option<bool> {
+    let units = path.encode_utf16().count();
+    Some(present_interfaces()?.split(|&unit| unit == 0).any(|entry| {
+        entry.len() == units && String::from_utf16_lossy(entry).eq_ignore_ascii_case(path)
+    }))
+}
+
+/// 重连时跳过明确属于其他厂商的接口。保留重复身份，让调用方拒绝歧义。
+pub fn reconnect_candidates() -> Option<Vec<DeviceInfo>> {
+    let paths = present_interfaces()?;
+    let vendor = format!("vid_{:04x}", halo_core::protocol::constants::EDIFIER_VID);
+    let devices = paths
+        .split(|&unit| unit == 0)
+        .take_while(|entry| !entry.is_empty())
+        .map(String::from_utf16_lossy)
+        .filter(|path| {
+            let path = path.to_ascii_lowercase();
+            !path.contains("hid#vid_") || path.contains(&vendor)
+        })
+        .filter_map(|path| inspect_path(&path))
+        .filter(DeviceInfo::is_control_device)
+        .collect();
+    Some(devices)
+}
+
 /// 枚举系统上**全部** HID 设备（含非 EDIFIER）。`--diagnose` 与扫描共用这一条。
 pub fn enumerate_all_hid_devices() -> Vec<DeviceInfo> {
     let mut devices = Vec::new();
@@ -308,6 +351,12 @@ impl NativeWindowsBackend {
     }
 }
 
+impl Drop for NativeWindowsBackend {
+    fn drop(&mut self) {
+        self.close_handle();
+    }
+}
+
 impl HidBackend for NativeWindowsBackend {
     fn enumerate(&self) -> HaloResult<Vec<DeviceInfo>> {
         Ok(enumerate_all_hid_devices())
@@ -373,8 +422,7 @@ impl HidBackend for NativeWindowsBackend {
                 OverlappedOutcome::Failed => "HID WriteFile failed",
             })
         })?;
-        if written == 0 {
-            // 对齐原版：写 0 字节视为失败（hidapi did not write the report）。
+        if written == 0 || written != report.len() {
             return Err(HaloError::transport("HID WriteFile failed"));
         }
         Ok(written)
@@ -419,9 +467,9 @@ impl HidBackend for NativeWindowsBackend {
 /// 写操作的重叠等待上限（原版 564 行常量 1200）。
 const WRITE_TIMEOUT_MS: u32 = 1200;
 
-/// `WaitForSingleObject` 的上限：0 表示无限等待，钳到 1 以上避免线程永久挂住。
+/// 避免 0 立即返回或 u32::MAX (INFINITE) 永久等待。
 fn wait_ms(timeout_ms: u32) -> u32 {
-    timeout_ms.max(1)
+    timeout_ms.clamp(1, u32::MAX - 1)
 }
 
 /// windows-rs 把 Win32 错误码经 `HRESULT::from_win32` 编码后再交出来
@@ -486,7 +534,11 @@ fn finish_overlapped(
             let mut transferred: u32 = 0;
             let _ = GetOverlappedResult(handle, overlapped, &mut transferred, true);
         }
-        return Err(OverlappedOutcome::Timeout);
+        return Err(if wait == WAIT_TIMEOUT {
+            OverlappedOutcome::Timeout
+        } else {
+            OverlappedOutcome::Failed
+        });
     }
     let mut done: u32 = 0;
     match unsafe { GetOverlappedResult(handle, overlapped, &mut done, false) } {

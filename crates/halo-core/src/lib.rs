@@ -14,6 +14,7 @@ pub mod playback;
 pub mod protocol;
 pub mod scene_index;
 pub mod scene_restore;
+pub mod shutdown;
 pub mod tempohub;
 pub mod text;
 

@@ -33,7 +33,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "autostart"; Description: "Start {#AppName} with Windows (minimized, --autostart)"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "D:\workspace\halo-target\release\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\crates\halo-app\assets\scene-preview-index-a160.json"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\crates\halo-app\assets\distribution.json"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\crates\halo-app\assets\icons\icon.ico"; DestDir: "{app}\assets\icons"; Flags: ignoreversion

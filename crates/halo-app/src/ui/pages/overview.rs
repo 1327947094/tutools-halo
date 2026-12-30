@@ -167,18 +167,7 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
                 ui.add_space(theme::space::M);
                 lyric_sync_row(ui, &view);
                 ui.add_space(theme::space::XS);
-                widgets::muted(
-                    ui,
-                    &format!(
-                        "{} · {}",
-                        status_label(view.status),
-                        if connected {
-                            "设备在线"
-                        } else {
-                            "设备离线"
-                        }
-                    ),
-                );
+                widgets::muted(ui, status_label(view.status));
             } else {
                 widgets::empty_state(ui, "未检测到播放器", "到「歌词」页切换来源，或先播放一首歌");
             }
@@ -200,7 +189,12 @@ fn player_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
             );
         });
     });
-    if let Some(target) = widgets::media_progress(&mut body, position, view.duration_ms) {
+    if let Some(target) = body
+        .add_enabled_ui(player_key != "kuwo", |ui| {
+            widgets::media_progress(ui, position, view.duration_ms)
+        })
+        .inner
+    {
         controller.player_seek(target);
     }
 
@@ -238,7 +232,7 @@ fn lyric_sync_row(ui: &mut egui::Ui, view: &PlayerView) {
     let line_count = view.document.lines.len();
     ui.horizontal(|ui| {
         let (text, color) = if line_count > 0 {
-            (format!("LRC 实时同步 · {line_count} 行"), colors::SIGNAL)
+            (format!("已加载 {line_count} 行歌词"), colors::SIGNAL)
         } else {
             ("暂无内嵌歌词".to_string(), colors::MUTED)
         };
@@ -256,9 +250,7 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
     let selected = controller.device().selected.clone();
     let error = controller.device().last_error.clone();
     let playing = controller.player().playing;
-    let vid = controller.settings().device.vid;
-    let pid = controller.settings().device.pid;
-
+    let clock = controller.device().clock_status.clone();
     let mut body = widgets::panel_fixed(ui, height);
     let compact = height < 420.0;
     body.spacing_mut().item_spacing.y = if compact { 0.0 } else { 6.0 };
@@ -309,11 +301,18 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
         });
 
     body.add_space(8.0);
-    body.label(
-        egui::RichText::new(format!("VID {vid:04X} · PID {pid:04X}"))
-            .font(theme::number(11.0))
-            .color(colors::MUTED),
-    );
+    if connected {
+        widgets::muted(
+            &mut body,
+            if clock.is_empty() {
+                "等待音响校时"
+            } else {
+                &clock
+            },
+        );
+    } else {
+        widgets::muted(&mut body, "通过 USB 连接音响后扫描");
+    }
     body.add_space(6.0);
     let status_text = if connected {
         if detail.starts_with("已连接") {
@@ -339,23 +338,36 @@ fn device_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
         .truncate(),
     );
 
-    body.add_space(if compact {
-        24.0
-    } else {
-        theme::space::M + 20.0
-    });
+    body.add_space(if compact { 9.0 } else { theme::space::M });
+    let scan_only =
+        !connected && !controller.device().retrying && devices.is_empty() && selected.is_none();
     body.horizontal(|ui| {
         if connected {
             if widgets::danger_button(ui, "断开设备") {
                 controller.toggle_connection();
             }
-        } else if widgets::primary_button(ui, "连接设备") {
+        } else if controller.device().retrying {
+            if widgets::danger_button(ui, "停止重连") {
+                controller.toggle_connection();
+            }
+        } else if widgets::primary_button(
+            ui,
+            if scan_only {
+                "扫描音响"
+            } else {
+                "连接设备"
+            },
+        ) {
             controller.toggle_connection();
         }
-        if widgets::button(ui, "扫描") {
+        if connected {
+            if widgets::button(ui, "校时") {
+                controller.sync_clock();
+            }
+        } else if !scan_only && widgets::button(ui, "扫描") {
             controller.scan_devices();
         }
-        if widgets::button(ui, "刷新") {
+        if connected && widgets::button(ui, "刷新") {
             controller.refresh_device();
         }
     });
@@ -384,7 +396,11 @@ fn lyrics_panel(ui: &mut egui::Ui, controller: &mut HaloController, height: f32)
     let sent = controller.device().lyric_text.clone();
 
     let mut body = widgets::panel_fixed(ui, height);
-    let chip = if sent.is_some() {
+    let chip = if !controller.settings().lyrics.sync_enabled {
+        ("同步已关闭", Chip::Offline)
+    } else if !controller.device().connected {
+        ("等待连接", Chip::Offline)
+    } else if !view.current_text.is_empty() && sent.as_deref() == Some(view.current_text.as_str()) {
         ("已下发", Chip::Online)
     } else {
         ("未下发", Chip::Offline)

@@ -63,7 +63,9 @@ fn no_reply_error(report: &[u8]) -> HaloError {
 /// 同一次超时就会时而报 Timeout、时而报 Io。
 fn transport_error_from(err: HaloError) -> TransportError {
     let message = err.to_string();
-    if message.contains("超时") || message.contains("未返回") {
+    if message.contains("未连接") {
+        TransportError::NotConnected
+    } else if message.contains("超时") || message.contains("未返回") {
         TransportError::Timeout
     } else {
         TransportError::Io(message)
@@ -164,6 +166,9 @@ impl IoHandle {
                         }
                         // 循环读：不属于本请求的帧直接丢弃并继续读（原版 _query 的做法）。
                         loop {
+                            if stop_worker.load(Ordering::SeqCst) {
+                                return Err(HaloError::Transport("设备未连接".into()));
+                            }
                             let remaining = read_deadline.saturating_duration_since(Instant::now());
                             if remaining.is_zero() {
                                 return Err(no_reply_error(&request.report));
@@ -362,7 +367,7 @@ impl Drop for IoHandle {
 /// 锁序见计划 §3.2：`lifecycle → display → request → state`。
 #[derive(Debug, Default)]
 pub struct RequestGate {
-    busy: Mutex<bool>,
+    busy: Mutex<()>,
 }
 
 impl RequestGate {
@@ -372,19 +377,12 @@ impl RequestGate {
 
     /// 拿锁执行一段请求序列。已有请求在跑时返回 `None`（调用方决定是排队还是报错）。
     pub fn try_with<T>(&self, body: impl FnOnce() -> T) -> Option<T> {
-        let mut busy = self.busy.lock();
-        if *busy {
-            return None;
-        }
-        *busy = true;
-        drop(busy);
-        let result = body();
-        *self.busy.lock() = false;
-        Some(result)
+        let _guard = self.busy.try_lock()?;
+        Some(body())
     }
 
     pub fn is_busy(&self) -> bool {
-        *self.busy.lock()
+        self.busy.is_locked()
     }
 }
 
@@ -482,6 +480,36 @@ mod tests {
         ));
         thread::sleep(Duration::from_millis(300));
         assert_eq!(handle.sent_count(), 1, "超时后绝不能补发");
+    }
+
+    #[test]
+    fn stop_prevents_another_read() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let handle = IoHandle::spawn(
+            |report| Ok(report.len()),
+            move |_| {
+                if signal.swap(true, Ordering::SeqCst) {
+                    return Ok(vec![1]);
+                }
+                Ok(Vec::new())
+            },
+            stop,
+        );
+        assert_eq!(
+            handle.request(&[1], Deadline::default()).unwrap_err(),
+            TransportError::NotConnected
+        );
+    }
+
+    #[test]
+    fn request_gate_recovers_after_unwind() {
+        let gate = RequestGate::new();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            gate.try_with(|| panic!("interrupted request"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(gate.try_with(|| 42), Some(42));
     }
 
     #[test]

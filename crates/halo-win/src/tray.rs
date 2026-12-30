@@ -4,7 +4,7 @@
 //! 由 UI 线程用 update_state 刷新，避免托盘线程读业务状态。
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -20,11 +20,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW,
     LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetWindowLongPtrW, ShowWindow, TrackPopupMenu, TranslateMessage, GWLP_USERDATA, HICON, HMENU,
-    IDI_APPLICATION, IMAGE_ICON, LR_LOADFROMFILE, MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, SW_SHOW, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    SetWindowLongPtrW, ShowWindowAsync, TrackPopupMenu, TranslateMessage, ENDSESSION_CLOSEAPP,
+    ENDSESSION_LOGOFF, GWLP_USERDATA, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_LOADFROMFILE,
+    MENU_ITEM_FLAGS, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_SHOW, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+    WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_QUERYENDSESSION, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 const WINDOW_CLASS: &str = "TutoolsHaloTrayWindow";
@@ -42,6 +43,7 @@ pub type TrayWake = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 /// 托盘菜单事件；UI 线程每帧 drain。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
+    SystemShutdown,
     /// 显示并聚焦主窗口。
     ShowWindow,
     /// 连接 / 断开设备。
@@ -65,7 +67,7 @@ pub fn show_main_window(activate: bool) -> bool {
             return false;
         }
         let command = if activate { SW_SHOW } else { SW_SHOWNOACTIVATE };
-        let _ = ShowWindow(hwnd, command);
+        let _ = ShowWindowAsync(hwnd, command);
         if activate {
             let _ = SetForegroundWindow(hwnd);
         }
@@ -78,6 +80,7 @@ pub fn show_main_window(activate: bool) -> bool {
 pub struct TrayState {
     pub device_label: String,
     pub connected: bool,
+    pub retrying: bool,
 }
 
 impl Default for TrayState {
@@ -85,6 +88,7 @@ impl Default for TrayState {
         Self {
             device_label: "未连接".to_string(),
             connected: false,
+            retrying: false,
         }
     }
 }
@@ -107,8 +111,13 @@ pub struct Tray {
 impl Tray {
     /// 启动托盘线程；窗口或图标创建失败时返回 None（调用方回落为无托盘运行）。
     pub fn spawn(icon_path: Option<&Path>) -> Option<Self> {
+        Self::try_spawn(icon_path).ok()
+    }
+
+    pub fn try_spawn(icon_path: Option<&Path>) -> Result<Self, String> {
         let (events_tx, events_rx) = channel();
-        let (ready_tx, ready_rx) = channel();
+        // 只有调用方接收了窗口句柄，托盘线程才进入消息循环。
+        let (ready_tx, ready_rx) = sync_channel(0);
         let state = Arc::new(Mutex::new(TrayState::default()));
         let wake: Arc<Mutex<Option<TrayWake>>> = Arc::new(Mutex::new(None));
         let thread_state = state.clone();
@@ -125,19 +134,19 @@ impl Tray {
                     &thread_wake,
                 )
             })
-            .ok()?;
+            .map_err(|err| format!("托盘线程启动失败 · {err}"))?;
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(Ok(hwnd)) => Some(Self {
+            Ok(Ok(hwnd)) => Ok(Self {
                 hwnd,
                 state,
                 events: events_rx,
                 wake,
                 thread: Some(thread),
             }),
-            _ => {
-                let _ = thread.join();
-                None
-            }
+            // 超时后丢弃接收端，避免 join 等待一个无人关闭的窗口。
+            Ok(Err(err)) => Err(err),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err("等待托盘启动超时".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("托盘线程提前退出".into()),
         }
     }
 
@@ -157,10 +166,13 @@ impl Tray {
     }
 
     /// 刷新菜单里的设备状态文案。
-    pub fn update_state(&self, device_label: &str, connected: bool) {
+    pub fn update_state(&self, device_label: &str, connected: bool, retrying: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.device_label = device_label.to_string();
+            if state.device_label != device_label {
+                device_label.clone_into(&mut state.device_label);
+            }
             state.connected = connected;
+            state.retrying = retrying;
         }
     }
 
@@ -181,24 +193,45 @@ impl Drop for Tray {
             );
         }
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            halo_core::shutdown::finish_worker(thread, Duration::from_millis(150));
         }
     }
 }
 
 /// 托盘自检：创建图标 -> 等待 300ms -> 删除图标，返回是否全程成功。
 pub fn self_test() -> bool {
-    let hinstance = match unsafe { GetModuleHandleW(None) } {
-        Ok(module) => HINSTANCE(module.0),
-        Err(_) => return false,
+    check_tray_icon().is_ok()
+}
+
+// Shell_NotifyIconW 仅保证布尔返回值。清除旧错误，附带的错误码只作诊断线索。
+fn add_icon(data: &NOTIFYICONDATAW) -> Result<(), String> {
+    use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS};
+    let code = unsafe {
+        SetLastError(ERROR_SUCCESS);
+        if Shell_NotifyIconW(NIM_ADD, data).as_bool() {
+            return Ok(());
+        }
+        GetLastError().0
     };
-    let Some(hwnd) = create_hidden_window(hinstance) else {
-        return false;
-    };
+    let mut message = String::from("Shell_NotifyIconW(NIM_ADD) 失败");
+    if code != 0 {
+        message.push_str(&format!(
+            " · {}",
+            std::io::Error::from_raw_os_error(code as i32)
+        ));
+    } else {
+        message.push_str(" · 系统未提供错误码");
+    }
+    Err(message)
+}
+
+pub fn check_tray_icon() -> Result<(), String> {
+    let module = unsafe { GetModuleHandleW(None) }.map_err(|_| "GetModuleHandleW 失败")?;
+    let hwnd = create_hidden_window(HINSTANCE(module.0)).ok_or("创建托盘隐藏窗口失败")?;
     let icon = load_icon(None);
     let data = icon_data(hwnd, icon.0, "Tutools-Halo 自检");
-    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() };
-    if added {
+    let added = add_icon(&data);
+    let removed = if added.is_ok() {
         let version = NOTIFYICONDATAW {
             uCallbackMessage: TRAY_CALLBACK,
             Anonymous: windows::Win32::UI::Shell::NOTIFYICONDATAW_0 {
@@ -210,24 +243,24 @@ pub fn self_test() -> bool {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &version);
         }
         std::thread::sleep(Duration::from_millis(300));
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
-        }
-    }
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &data).as_bool() }
+    } else {
+        false
+    };
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
-    if icon.1 {
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(icon.0);
-        }
+    added?;
+    if !removed {
+        Err("Shell_NotifyIconW(NIM_DELETE) 失败".into())
+    } else {
+        Ok(())
     }
-    added
 }
 
 fn run_tray(
     icon_path: Option<PathBuf>,
-    ready: &Sender<Result<isize, String>>,
+    ready: &SyncSender<Result<isize, String>>,
     events: &Sender<TrayEvent>,
     state: &Arc<Mutex<TrayState>>,
     wake: &Arc<Mutex<Option<TrayWake>>>,
@@ -245,8 +278,8 @@ fn run_tray(
     };
     let icon = load_icon(icon_path.as_deref());
     let data = icon_data(hwnd, icon.0, "Tutools-Halo");
-    if !unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() } {
-        let _ = ready.send(Err("Shell_NotifyIconW(NIM_ADD) 失败".to_string()));
+    if let Err(err) = add_icon(&data) {
+        let _ = ready.send(Err(err));
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -269,30 +302,21 @@ fn run_tray(
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx_ptr as isize);
     }
-    let _ = ready.send(Ok(hwnd.0 as isize));
-
-    let mut msg = MSG::default();
-    loop {
-        let result = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) };
-        let code = result.0;
-        if code == 0 || code == -1 {
-            break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    if ready.send(Ok(hwnd.0 as isize)).is_ok() {
+        let mut msg = MSG::default();
+        while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) }.0 > 0 {
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
     }
 
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let _ = DestroyWindow(hwnd);
         drop(Box::from_raw(ctx_ptr));
-    }
-    if icon.1 {
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(icon.0);
-        }
     }
 }
 
@@ -332,20 +356,33 @@ fn create_hidden_window(hinstance: HINSTANCE) -> Option<HWND> {
     }
 }
 
-fn load_icon(path: Option<&Path>) -> (HICON, bool) {
+struct TrayIcon(HICON, bool);
+
+impl Drop for TrayIcon {
+    fn drop(&mut self) {
+        // 只有从文件加载的图标归调用方所有。
+        if self.1 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(self.0);
+            }
+        }
+    }
+}
+
+fn load_icon(path: Option<&Path>) -> TrayIcon {
     if let Some(path) = path {
         if path.is_file() {
             let wide = HSTRING::from(path.to_string_lossy().to_string());
             if let Ok(handle) =
                 unsafe { LoadImageW(None, &wide, IMAGE_ICON, 0, 0, LR_LOADFROMFILE) }
             {
-                return (HICON(handle.0), true);
+                return TrayIcon(HICON(handle.0), true);
             }
         }
     }
     match unsafe { LoadIconW(None, IDI_APPLICATION) } {
-        Ok(icon) => (icon, false),
-        Err(_) => (HICON::default(), false),
+        Ok(icon) => TrayIcon(icon, false),
+        Err(_) => TrayIcon(HICON::default(), false),
     }
 }
 
@@ -364,6 +401,10 @@ fn icon_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
     data
 }
 
+fn confirmed_shutdown(ending: bool, flags: u32) -> bool {
+    ending && flags & (ENDSESSION_LOGOFF | ENDSESSION_CLOSEAPP) == 0
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -377,11 +418,20 @@ unsafe extern "system" fn wnd_proc(
         Some(&*ctx_ptr)
     };
     match msg {
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
+        WM_QUERYENDSESSION => LRESULT(1),
+        WM_ENDSESSION => {
+            if confirmed_shutdown(wparam.0 != 0, lparam.0 as u32) {
+                if let Some(ctx) = ctx {
+                    notify(ctx, TrayEvent::SystemShutdown);
+                }
+            }
             LRESULT(0)
         }
-        WM_DESTROY => {
+        WM_CLOSE if ctx.is_some() => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        WM_DESTROY if ctx.is_some() => {
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -424,13 +474,15 @@ fn show_menu(hwnd: HWND, ctx: &TrayCtx) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return;
     };
-    let (device_label, connected) = match ctx.state.lock() {
-        Ok(state) => (state.device_label.clone(), state.connected),
-        Err(_) => ("未知".to_string(), false),
+    let (device_label, connected, retrying) = match ctx.state.lock() {
+        Ok(state) => (state.device_label.clone(), state.connected, state.retrying),
+        Err(_) => ("未知".to_string(), false, false),
     };
     let status = HSTRING::from(format!("设备：{device_label}"));
     let toggle = HSTRING::from(if connected {
         "断开连接"
+    } else if retrying {
+        "停止重连"
     } else {
         "连接设备"
     });
@@ -471,6 +523,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_confirmed_system_shutdown_turns_off_the_display() {
+        assert!(confirmed_shutdown(true, 0));
+        assert!(!confirmed_shutdown(false, 0));
+        assert!(!confirmed_shutdown(true, ENDSESSION_LOGOFF));
+        assert!(!confirmed_shutdown(true, ENDSESSION_CLOSEAPP));
+    }
+
+    #[test]
     fn tray_events_are_comparable() {
         assert_ne!(TrayEvent::ShowWindow, TrayEvent::Quit);
         assert_eq!(TrayEvent::ToggleConnection, TrayEvent::ToggleConnection);
@@ -489,11 +549,44 @@ mod tests {
     }
 
     #[test]
+    fn quit_does_not_wait_indefinitely_for_a_busy_tray_callback() {
+        if std::env::var_os("HALO_SKIP_TRAY_TEST").is_some() {
+            return;
+        }
+        let tray = Tray::try_spawn(None).unwrap();
+        let (release, wait) = channel();
+        let wait = Mutex::new(wait);
+        let (entered, ready) = channel();
+        tray.set_wake(move |event| {
+            entered.send(event).unwrap();
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(3));
+        });
+        unsafe {
+            PostMessageW(
+                HWND(tray.hwnd() as *mut core::ffi::c_void),
+                WM_COMMAND,
+                WPARAM(MENU_QUIT),
+                LPARAM(0),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            ready.recv_timeout(Duration::from_secs(2)).unwrap(),
+            TrayEvent::Quit
+        );
+        assert_eq!(tray.try_recv(), Some(TrayEvent::Quit));
+        let started = std::time::Instant::now();
+        drop(tray);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+    }
+
+    #[test]
     fn tray_icon_round_trip_works_on_this_desktop() {
         if std::env::var_os("HALO_SKIP_TRAY_TEST").is_some() {
             eprintln!("跳过：HALO_SKIP_TRAY_TEST 已设置（无桌面会话）");
             return;
         }
-        assert!(self_test(), "托盘自检必须能 NIM_ADD/NIM_DELETE 成功");
+        check_tray_icon().expect("托盘自检失败");
     }
 }

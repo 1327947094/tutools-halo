@@ -28,7 +28,6 @@ pub struct UiDraft {
     pub lighting_red: u8,
     pub lighting_green: u8,
     pub lighting_blue: u8,
-    pub lighting_enabled: bool,
 }
 
 impl Default for UiDraft {
@@ -43,9 +42,54 @@ impl Default for UiDraft {
             lighting_red: 0x26,
             lighting_green: 0xE7,
             lighting_blue: 0xE1,
-            lighting_enabled: true,
         }
     }
+}
+
+impl UiDraft {
+    pub fn load_effect(
+        &mut self,
+        state: &halo_core::protocol::commands::LightingState,
+        effect: u8,
+    ) -> bool {
+        use halo_core::protocol::constants::{
+            lighting_brightness_index, lighting_capabilities, LIGHTING_ARRAY_PRO,
+            LIGHTING_SPEED_MAX,
+        };
+        if state.array_index != LIGHTING_ARRAY_PRO || !(1..=6).contains(&effect) {
+            return false;
+        }
+        let Some(group) = state.effects.iter().find(|g| g.effect == effect) else {
+            return false;
+        };
+        let Some(index) = lighting_brightness_index(state.array_index, group.brightness) else {
+            return false;
+        };
+        let speed = if (1..=LIGHTING_SPEED_MAX).contains(&group.speed) {
+            group.speed
+        } else if lighting_capabilities(effect).contains(&"speed") {
+            return false;
+        } else {
+            1
+        };
+        self.lighting_effect = effect;
+        self.brightness_index = index;
+        self.lighting_speed = speed;
+        self.lighting_red = group.red;
+        self.lighting_green = group.green;
+        self.lighting_blue = group.blue;
+        true
+    }
+}
+
+pub enum ScreenTask {
+    CacheUpdated(String),
+    Prepared {
+        epoch: u64,
+        category: u8,
+        scene: u8,
+        payload: Vec<u8>,
+    },
 }
 
 /// GUI 侧控制器。
@@ -58,6 +102,11 @@ pub struct HaloController {
     device: DeviceClient,
     player: PlayerClient,
     draft: UiDraft,
+    screen_task: Option<std::thread::JoinHandle<Result<ScreenTask, String>>>,
+    screen_pending: bool,
+    pub screen_status: String,
+    pub tray_error: Option<String>,
+    pub rescan_scenes: bool,
     /// 落盘日志：和 main 启动时写同一个 `logs/halo.log`（append 同时进 UI 环）。
     log_file: RollingFile,
     /// F08：手选 LRC 的路径。只服务界面显示 —— 原版也不持久化它，重启后回到
@@ -80,12 +129,13 @@ impl HaloController {
         store: SettingsStore,
         ring: Arc<LogRing>,
         page: Option<Page>,
+        autostart: bool,
     ) -> Self {
-        let device = DeviceClient::spawn();
+        let device = DeviceClient::spawn_desktop();
+        device.send(DeviceCommand::SetReconnectInterval(
+            settings.device.reconnect_seconds,
+        ));
         device.set_sync_enabled(settings.lyrics.sync_enabled);
-        // 重连间隔先传进工作线程再 autoconnect：命令通道保序，
-        // 第一次 Connect 失败排重试时用的就是设置里的间隔。
-        device.set_reconnect_interval(settings.device.reconnect_seconds);
         let player = PlayerClient::spawn(
             player_config(&settings),
             device.lyric_slot(),
@@ -101,6 +151,11 @@ impl HaloController {
             device,
             player,
             draft: UiDraft::default(),
+            screen_task: None,
+            screen_pending: false,
+            screen_status: String::new(),
+            tray_error: None,
+            rescan_scenes: false,
             log_file,
             manual_lrc_path: None,
             manual_lrc_error: None,
@@ -108,12 +163,28 @@ impl HaloController {
             last_error_seen: None,
             shutdown_done: false,
         };
-        controller.autoconnect();
+        controller.autoconnect(autostart);
         controller
     }
 
+    /// Wait briefly for HID writes before Windows ends the session.
+    #[cfg(windows)]
+    pub fn system_shutdown_handler(&self) -> impl Fn() + Send + Sync + 'static {
+        let device = self.device.sender();
+        move || {
+            let (done, ack) = crossbeam_channel::bounded(1);
+            if device.send(DeviceCommand::SystemShutdown(done)).is_ok()
+                && ack
+                    .recv_timeout(std::time::Duration::from_millis(1500))
+                    .is_err()
+            {
+                log::warn!("关机前未收到设备线程确认");
+            }
+        }
+    }
+
     /// 启动时按设置自动连接上次那台音响（原版 device.auto_connect 语义）。
-    fn autoconnect(&mut self) {
+    fn autoconnect(&mut self, autostart: bool) {
         if !self.settings.device.auto_connect {
             return;
         }
@@ -124,7 +195,11 @@ impl HaloController {
         }
         // 记下请求的是哪个 id：万一回退也失败，日志里能一眼看出是它过期了。
         self.log_line(&format!("[info] 自动连接：selection_id={remembered}"));
-        self.device.send(DeviceCommand::Connect(remembered));
+        self.device.send(if autostart {
+            DeviceCommand::ConnectOnBoot(remembered)
+        } else {
+            DeviceCommand::Connect(remembered)
+        });
     }
 
     pub fn settings(&self) -> &AppSettings {
@@ -191,11 +266,19 @@ impl HaloController {
 
     /// 每帧调用一次：取回设备线程的事件。返回 true 表示快照变了、需要重画。
     pub fn poll_device(&mut self) -> bool {
-        let changed = self.device.poll();
-        // 连接成功后的收尾挂在每帧路径上：快照每帧都在变，但收尾只在
-        // 「连接身份变化」时做一次 —— 不会每帧写设置、写日志。
+        self.poll_screen_task();
+        let previous = self.device.snapshot().screen_result.as_ref().map(|r| r.0);
+        if !self.device.poll() {
+            return false;
+        }
+        if let Some((id, message)) = &self.device.snapshot().screen_result {
+            if previous != Some(*id) {
+                self.screen_status.clone_from(message);
+                self.screen_pending = false;
+            }
+        }
         self.settle_connection();
-        changed
+        true
     }
 
     /// 每帧调用一次：取回播放器线程的快照。
@@ -213,12 +296,19 @@ impl HaloController {
             return;
         }
         self.settings.lyrics.source = key.to_string();
-        self.player.select(key);
+        self.player.select(key, &self.settings.lyrics.veyrasub_url);
+        if self.save_settings() {
+            self.set_status(format!(
+                "歌词来源：{}",
+                crate::player_worker::player_label(key)
+            ));
+        }
+    }
+
+    pub fn set_subtitle_url(&mut self, url: &str) {
+        self.settings.lyrics.veyrasub_url = url.to_owned();
+        self.player.select(&self.settings.lyrics.source, url);
         self.save_settings();
-        self.set_status(format!(
-            "歌词来源：{}",
-            crate::player_worker::player_label(key)
-        ));
     }
 
     pub fn player_play_pause(&mut self) {
@@ -242,6 +332,7 @@ impl HaloController {
         let clamped = offset_ms.clamp(-10_000, 10_000);
         self.settings.lyrics.offset_ms = clamped;
         self.player.set_offset(clamped);
+        self.save_settings();
     }
 
     /// 「同步控制」勾选框。
@@ -255,6 +346,7 @@ impl HaloController {
     pub fn set_text_layout(&mut self, layout: TextLayout) {
         self.settings.device.text_layout = layout.as_str().to_string();
         self.player.set_layout(layout);
+        self.save_settings();
     }
 
     /// 文字颜色。设备固件不认文字颜色（2026-11-17 真机实测，原版也从未把
@@ -263,6 +355,32 @@ impl HaloController {
     pub fn set_text_color(&mut self, color: TextColor) {
         self.settings.device.text_color = color_name(color).to_string();
         self.player.set_color(color);
+    }
+
+    pub fn apply_artwork(&self) {
+        let appearance = &self.settings.appearance;
+        self.player
+            .send(crate::player_worker::PlayerCommand::SetArtwork(
+                appearance.artwork_mode.clone(),
+                appearance.custom_artwork_file.clone(),
+            ));
+    }
+
+    pub fn apply_defaults(&mut self) {
+        self.settings = AppSettings::default();
+        self.clear_manual_lrc();
+        self.apply_lyric_directories();
+        self.apply_artwork();
+        self.apply_reconnect_interval();
+        self.player.select(
+            &self.settings.lyrics.source,
+            &self.settings.lyrics.veyrasub_url,
+        );
+        self.player.set_offset(self.settings.lyrics.offset_ms);
+        self.player.set_layout(settings_layout(&self.settings));
+        self.player.set_color(settings_color(&self.settings));
+        self.device
+            .set_sync_enabled(self.settings.lyrics.sync_enabled);
     }
 
     /// 歌词目录变了：让播放器线程换一份匹配器。
@@ -333,10 +451,11 @@ impl HaloController {
             }
         }
         self.apply_lyric_directories();
-        self.save_settings();
-        let name = crate::lrc_picker::manual_status(Some(path.as_path()));
         self.log_line(&format!("[info] 手选歌词：{}", path.display()));
-        self.set_status(format!("已选择歌词文件：{name}"));
+        if self.save_settings() {
+            let name = crate::lrc_picker::manual_status(Some(path.as_path()));
+            self.set_status(format!("已选择歌词文件：{name}"));
+        }
         Ok(())
     }
 
@@ -360,30 +479,98 @@ impl HaloController {
     /// 判断全在纯函数 `scene_apply_blocker` 里，界面只把 Err 画成一行 muted。
     pub fn scene_apply_eligibility(&self, has_file: bool, scene: Option<u8>) -> Result<(), String> {
         let snapshot = self.device.snapshot();
+        if self.settings.lyrics.sync_enabled {
+            return Err("请先关闭歌词同步".into());
+        }
         scene_apply_blocker(snapshot.connected, snapshot.product_id, has_file, scene)
     }
 
-    /// 下发一份场景：守卫（连接 / 型号 / 保留号）→ 读文件 → 长度校验 → 投给设备线程。
-    ///
-    /// 这里只决定「能不能发、发什么」；真正写 HID 的是设备线程，它再调
-    /// `DeviceManager::apply_scene_resource`（型号守卫 + 逐帧 CM_ED03，见
-    /// crates/halo-device/tests/m3_screen_and_text.rs）。
-    pub fn apply_scene(&mut self, category: u8, scene: u8, path: &Path) -> Result<(), String> {
-        let snapshot = self.device.snapshot();
-        // has_file 传 true：文件在不在由下面的 fs::read 用整句中文回答，不靠调用方猜。
-        scene_apply_blocker(snapshot.connected, snapshot.product_id, true, Some(scene))?;
-        let payload = read_scene_payload(path, scene)?;
-        let bytes = payload.len();
-        self.log_line(&format!(
-            "[info] 场景下发：分类 {category} · 场景 {scene} · {bytes} 字节 · {}",
-            path.display()
+    pub fn screen_busy(&self) -> bool {
+        self.screen_task.is_some() || self.screen_pending
+    }
+
+    pub fn start_screen_task(
+        &mut self,
+        note: &str,
+        work: impl FnOnce() -> Result<ScreenTask, String> + Send + 'static,
+    ) {
+        if self.screen_busy() {
+            return;
+        }
+        match std::thread::Builder::new()
+            .name("halo-scenes".into())
+            .spawn(work)
+        {
+            Ok(handle) => {
+                self.screen_task = Some(handle);
+                self.screen_status = note.into();
+            }
+            Err(err) => self.screen_status = format!("无法启动场景任务 · {err}"),
+        }
+    }
+
+    fn poll_screen_task(&mut self) {
+        if !self
+            .screen_task
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            return;
+        }
+        let Some(task) = self.screen_task.take() else {
+            return;
+        };
+        match task
+            .join()
+            .unwrap_or_else(|_| Err("场景任务异常中止".into()))
+        {
+            Ok(ScreenTask::CacheUpdated(message)) => {
+                self.rescan_scenes = true;
+                self.screen_status = message;
+            }
+            Ok(ScreenTask::Prepared {
+                epoch,
+                category,
+                scene,
+                payload,
+            }) => {
+                self.rescan_scenes = true;
+                if self.settings.lyrics.sync_enabled
+                    || self.device().connection_epoch != epoch
+                    || !self.device().connected
+                {
+                    self.screen_status = "设备连接或同步状态已变化，请重新确认".into();
+                    return;
+                }
+                self.send_screen(DeviceCommand::ApplyScene {
+                    epoch,
+                    category,
+                    scene,
+                    payload,
+                });
+            }
+            Err(err) => self.screen_status = err,
+        }
+    }
+
+    pub fn test_system_display(&mut self, on: bool) {
+        self.send_screen(DeviceCommand::TestSystemDisplay(
+            on,
+            self.device().connection_epoch,
         ));
-        self.device.send(DeviceCommand::ApplyScene {
-            category,
-            scene,
-            payload,
-        });
-        Ok(())
+    }
+
+    fn send_screen(&mut self, command: DeviceCommand) {
+        if self.screen_busy() {
+            return;
+        }
+        self.screen_pending = self.device.sender().send(command).is_ok();
+        self.screen_status = if self.screen_pending {
+            "正在写入音响…"
+        } else {
+            "设备线程不可用"
+        }
+        .into();
     }
 
     // -----------------------------------------------------------------
@@ -395,7 +582,7 @@ impl HaloController {
     }
 
     pub fn toggle_connection(&mut self) {
-        if self.device.snapshot().connected {
+        if self.device.snapshot().connected || self.device.snapshot().retrying {
             self.device.send(DeviceCommand::Disconnect);
         } else if let Some(selection_id) = self.device.snapshot().selected.clone() {
             self.device.send(DeviceCommand::Connect(selection_id));
@@ -415,6 +602,11 @@ impl HaloController {
             .send(DeviceCommand::Connect(selection_id.to_string()));
     }
 
+    pub fn sync_clock(&self) {
+        self.device
+            .send(DeviceCommand::SyncClock(self.device().connection_epoch));
+    }
+
     pub fn refresh_device(&mut self) {
         self.device.send(DeviceCommand::RefreshState);
     }
@@ -423,15 +615,27 @@ impl HaloController {
     /// 落盘仍由设置页的 commit 路径负责（松手才写盘）。
     pub fn set_reconnect_interval(&mut self, seconds: f64) {
         self.settings.device.reconnect_seconds = seconds;
-        self.device.set_reconnect_interval(seconds);
+        self.apply_reconnect_interval();
+    }
+
+    pub fn apply_reconnect_interval(&self) {
+        self.device.send(DeviceCommand::SetReconnectInterval(
+            self.settings.device.reconnect_seconds,
+        ));
     }
 
     pub fn set_volume(&mut self, level: u8) {
-        self.device.send(DeviceCommand::SetVolume(level));
+        self.device.send(DeviceCommand::SetVolume(
+            level,
+            self.device().connection_epoch,
+        ));
     }
 
     pub fn set_sound_mode(&mut self, mode: SoundMode) {
-        self.device.send(DeviceCommand::SetSoundMode(mode));
+        self.device.send(DeviceCommand::SetSoundMode(
+            mode,
+            self.device().connection_epoch,
+        ));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -445,6 +649,7 @@ impl HaloController {
         speed: u8,
     ) {
         self.device.send(DeviceCommand::SetLighting {
+            epoch: self.device().connection_epoch,
             effect,
             red,
             green,
@@ -455,20 +660,31 @@ impl HaloController {
     }
 
     pub fn set_lighting_enabled(&mut self, enabled: bool) {
-        self.device.send(DeviceCommand::SetLightingEnabled(enabled));
+        self.device.send(DeviceCommand::SetLightingEnabled(
+            enabled,
+            self.device().connection_epoch,
+        ));
     }
 
     pub fn reset_lighting(&mut self, effect: u8) {
-        self.device.send(DeviceCommand::ResetLighting(effect));
+        self.device.send(DeviceCommand::ResetLighting(
+            effect,
+            self.device().connection_epoch,
+        ));
     }
 
     pub fn set_pixel_color(&mut self, red: u8, green: u8, blue: u8) {
-        self.device
-            .send(DeviceCommand::SetPixelColor(red, green, blue));
+        self.send_screen(DeviceCommand::SetPixelColor(
+            red,
+            green,
+            blue,
+            self.device().connection_epoch,
+        ));
     }
 
     pub fn send_custom_text(&mut self, text: &str, layout: TextLayout, color: TextColor) {
-        self.device.send(DeviceCommand::SendCustomText {
+        self.send_screen(DeviceCommand::SendCustomText {
+            epoch: self.device().connection_epoch,
             text: text.to_string(),
             layout,
             color,
@@ -486,7 +702,11 @@ impl HaloController {
 
     #[allow(dead_code)] // F11/F12 接入场景下发后调用（当前 UI 重写把旧调用点删了）
     pub fn select_preset(&mut self, preset: UiPreset, scene: u8) {
-        self.device.send(DeviceCommand::SelectPreset(preset, scene));
+        self.send_screen(DeviceCommand::SelectPreset(
+            preset,
+            scene,
+            self.device().connection_epoch,
+        ));
     }
 
     /// 连接成功后的收尾：把设备线程实际选中的 id 回写进设置，并记一条落盘日志。
@@ -532,7 +752,9 @@ impl HaloController {
             return;
         }
         self.settings.device.selection_id = selected.clone();
-        self.save_settings();
+        if !self.save_settings() {
+            return;
+        }
         self.log_line(&format!(
             "[info] {detail}；selection_id 已回写（{previous} -> {selected}）"
         ));
@@ -551,7 +773,7 @@ impl HaloController {
     ///
     /// 契约：退出路径不得用 toggle 切换设备状态。这里发的
     /// `DeviceCommand::Disconnect` 在 device_worker 里只做 io.shutdown()，
-    /// 等价于原版「先 pause 再关设备」，且不发任何 HID 写命令。
+    /// 退出不改变外部播放器的播放状态。
     pub fn shutdown(&mut self) {
         if self.shutdown_done {
             return;
@@ -600,7 +822,9 @@ impl HaloController {
             return Err("当前平台没有注册表自启".to_string());
         }
         self.settings.start_with_windows = enabled;
-        self.save_settings();
+        if !self.save_settings() {
+            return Err(format!("注册表已更新，但{}", self.status));
+        }
         if enabled {
             self.log_line(&format!(
                 "[info] 开机自启：已写入 HKCU Run（\"{exe}\" --autostart）"
@@ -612,18 +836,17 @@ impl HaloController {
     }
 
     /// 保存设置（失败只记录状态，不 panic）。
-    pub fn save_settings(&mut self) {
-        let settings = self.settings.clone();
-        match self.store.save(&settings) {
+    pub fn save_settings(&mut self) -> bool {
+        match self.store.save(&self.settings) {
             Ok(()) => {
-                if self.status.is_empty() {
-                    self.status = "设置已保存".to_string();
-                }
+                self.set_status("设置已保存");
+                true
             }
             Err(err) => {
                 let message = format!("保存设置失败：{err}");
                 self.status = message.clone();
                 self.ring.push(message);
+                false
             }
         }
     }
@@ -641,7 +864,10 @@ fn log_file_path(store: &SettingsStore) -> PathBuf {
 /// 从设置构造播放器线程的配置。
 pub fn player_config(settings: &AppSettings) -> PlayerConfig {
     PlayerConfig {
+        artwork_mode: settings.appearance.artwork_mode.clone(),
+        artwork_file: settings.appearance.custom_artwork_file.clone(),
         key: settings.lyrics.source.clone(),
+        veyrasub_url: settings.lyrics.veyrasub_url.clone(),
         lxmusic_port: settings.lyrics.lxmusic_port,
         layout: settings_layout(settings),
         color: settings_color(settings),
@@ -773,7 +999,13 @@ pub fn validate_scene_payload(scene: u8, payload: &[u8]) -> Result<(), String> {
 
 /// 读一份场景资源并校验长度；失败文案是直接给用户看的整句中文。
 pub fn read_scene_payload(path: &Path, scene: u8) -> Result<Vec<u8>, String> {
-    let payload = std::fs::read(path)
+    use std::io::Read;
+    let mut payload = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(SCENE_MAX_PAYLOAD_BYTES as u64 + 1)
+                .read_to_end(&mut payload)
+        })
         .map_err(|err| format!("读取场景资源失败（{}）：{err}", path.display()))?;
     validate_scene_payload(scene, &payload)?;
     Ok(payload)
@@ -782,6 +1014,42 @@ pub fn read_scene_payload(path: &Path, scene: u8) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hydrate_light_group_without_leaking_default_values() {
+        use halo_core::protocol::commands::{LightingEffectState, LightingState};
+        let state = LightingState {
+            array_index: 32,
+            current_effect: 4,
+            effects: vec![LightingEffectState {
+                effect: 4,
+                red: 2,
+                green: 3,
+                blue: 4,
+                brightness: 80,
+                speed: 6,
+            }],
+        };
+        let mut draft = UiDraft::default();
+        assert!(draft.load_effect(&state, 4));
+        assert!(!draft.load_effect(&state, 1));
+        assert_eq!(
+            (
+                draft.lighting_effect,
+                draft.brightness_index,
+                draft.lighting_speed
+            ),
+            (4, 8, 6)
+        );
+        assert_eq!(
+            (
+                draft.lighting_red,
+                draft.lighting_green,
+                draft.lighting_blue
+            ),
+            (2, 3, 4)
+        );
+    }
 
     #[test]
     fn manual_directory_is_deduplicated_and_order_kept() {

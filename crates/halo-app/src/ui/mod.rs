@@ -43,11 +43,24 @@ impl HaloApp {
         ctx.set_theme(egui::Theme::Dark);
         theme::install(ctx);
         #[cfg(windows)]
-        let tray = halo_win::tray::Tray::spawn(tray_icon.as_deref());
+        let (controller, tray) = match halo_win::tray::Tray::try_spawn(tray_icon.as_deref()) {
+            Ok(tray) => (controller, Some(tray)),
+            Err(err) => {
+                log::warn!("托盘不可用 · {err}");
+                let mut controller = controller;
+                controller.tray_error = Some(err);
+                (controller, None)
+            }
+        };
         #[cfg(windows)]
         if let Some(tray) = &tray {
             let wake_ctx = ctx.clone();
+            let shutdown = controller.system_shutdown_handler();
             tray.set_wake(move |event| {
+                if event == halo_win::tray::TrayEvent::SystemShutdown {
+                    shutdown();
+                    return;
+                }
                 // 隐藏到托盘后 eframe 不再重绘，普通事件会一直躺在 channel 里。
                 // 对“显示窗口 / 切换连接 / 退出”直接把窗口叫回可见，保证下一帧
                 // 一定能走到 poll_tray；其余事件至少请求一次重绘。
@@ -71,10 +84,17 @@ impl HaloApp {
         {
             let _ = tray_icon;
         }
+        #[cfg(windows)]
+        let tray_available = tray.is_some();
+        #[cfg(not(windows))]
+        let tray_available = false;
+        if !tray_available && start_minimized {
+            log::warn!("托盘不可用，保留主窗口");
+        }
         Self {
             controller,
             fonts_loaded: false,
-            hide_on_next_frame: start_minimized,
+            hide_on_next_frame: start_minimized && tray_available,
             quit_requested: false,
             hidden_to_tray: false,
             #[cfg(windows)]
@@ -144,12 +164,12 @@ impl HaloApp {
         };
         let snapshot = self.controller.device();
         let connected = snapshot.connected;
-        let label = if connected {
-            snapshot.detail_text.clone()
+        let label = if connected || snapshot.retrying {
+            snapshot.detail_text.as_str()
         } else {
-            "未连接".to_string()
+            "未连接"
         };
-        tray.update_state(&label, connected);
+        tray.update_state(label, connected, snapshot.retrying);
         let events: Vec<halo_win::tray::TrayEvent> =
             std::iter::from_fn(|| tray.try_recv()).collect();
         for event in events {
@@ -168,6 +188,7 @@ impl HaloApp {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                     }
                 }
+                halo_win::tray::TrayEvent::SystemShutdown => {}
                 halo_win::tray::TrayEvent::Quit => {
                     // 托盘退出：先断开设备（只发 Disconnect，不 toggle），再关窗口。
                     // 必须置位 quit_requested，否则下一帧的 close_requested 会被
@@ -189,7 +210,15 @@ impl HaloApp {
         if !ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
-        if should_hide_on_close(self.controller.close_to_tray(), self.quit_requested) {
+        #[cfg(windows)]
+        let available = self.tray.is_some();
+        #[cfg(not(windows))]
+        let available = false;
+        if should_hide_on_close(
+            self.controller.close_to_tray(),
+            self.quit_requested,
+            available,
+        ) {
             self.hidden_to_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -214,12 +243,16 @@ impl eframe::App for HaloApp {
             log::info!("启动最小化：已隐藏主窗口，托盘图标可唤回");
         }
         self.handle_close_request(ctx);
+        let device_changed = self.controller.poll_device();
         self.poll_tray(ctx);
+        if self.quit_requested {
+            return;
+        }
+        theme::set_font_scale(self.controller.settings().window.font_scale_percent);
         self.ensure_fonts(ctx);
         theme::paint_background(ctx);
 
         // 每帧取一次设备线程与播放器线程的快照（两者都不会阻塞 UI，见风险 R4）。
-        let device_changed = self.controller.poll_device();
         // 播放器 changed 不参与节拍决策：工作线程每 100 ms 无条件发布，
         // 帧间隔只要 ≥100 ms 它几乎恒为 true，拿它定节拍等于永远 10fps。
         let _player_changed = self.controller.poll_player();
@@ -305,8 +338,8 @@ fn repaint_interval(
 ///
 /// 托盘「退出」的 Close 与标题栏 X 的 Close 走同一个 close_requested；
 /// 只有显式的托盘退出能绕过 close_to_tray。
-fn should_hide_on_close(close_to_tray: bool, quit_requested: bool) -> bool {
-    close_to_tray && !quit_requested
+fn should_hide_on_close(close_to_tray: bool, quit_requested: bool, available: bool) -> bool {
+    available && close_to_tray && !quit_requested
 }
 
 /// 把自定义字体字节也装进显示族（halo-display），返回是否装上了。
@@ -358,10 +391,14 @@ mod tests {
 
     #[test]
     fn tray_quit_is_not_swallowed_by_close_to_tray() {
-        assert!(should_hide_on_close(true, false), "点 X 应隐藏到托盘");
-        assert!(!should_hide_on_close(true, true), "托盘退出必须真的退出");
+        assert!(!should_hide_on_close(true, false, false));
+        assert!(should_hide_on_close(true, false, true), "点 X 应隐藏到托盘");
         assert!(
-            !should_hide_on_close(false, false),
+            !should_hide_on_close(true, true, true),
+            "托盘退出必须真的退出"
+        );
+        assert!(
+            !should_hide_on_close(false, false, true),
             "未开启关闭到托盘时直接退出"
         );
     }

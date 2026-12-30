@@ -426,11 +426,20 @@ pub fn decode_limits() -> image::Limits {
     limits
 }
 
-/// 带像素/分配上限解码一份内存图片。
-fn decode_with_limits(bytes: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage> {
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+/// 封面与场景预览共用的有界解码器。
+pub(crate) fn decode_limited<R: std::io::BufRead + std::io::Seek>(
+    mut reader: image::ImageReader<R>,
+) -> Option<image::DynamicImage> {
     reader.limits(decode_limits());
     reader.decode().ok()
+}
+
+/// 带像素/分配上限解码一份内存图片。
+fn decode_with_limits(bytes: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage> {
+    decode_limited(image::ImageReader::with_format(
+        std::io::Cursor::new(bytes),
+        format,
+    ))
 }
 
 /// 解码 → 转正 → 缩放。Content-Type 优先，失败再用魔数兜底（CDN 常把类型写错）。
@@ -1125,15 +1134,23 @@ impl ArtworkLoader {
 
     /// 每个 tick 调一次：URL 变了才动作；命中缓存立即 Ready，否则开线程（立刻返回）。
     pub fn sync(&mut self, url: &str) {
-        self.start(url, None);
+        self.start(url, None, None);
     }
 
     /// 播放器直接给了封面字节（GSMTC 缩略图）：键变了才解码一次，仍然在后台线程做。
     pub fn sync_bytes(&mut self, key: &str, bytes: Arc<[u8]>) {
-        self.start(key, Some(bytes));
+        self.start(key, Some(bytes), None);
     }
 
-    fn start(&mut self, key: &str, bytes: Option<Arc<[u8]>>) {
+    pub fn sync_file(&mut self, path: &str) {
+        if path.is_empty() {
+            self.sync("");
+        } else {
+            self.start(&format!("local:{path}"), None, Some(path));
+        }
+    }
+
+    fn start(&mut self, key: &str, bytes: Option<Arc<[u8]>>, file: Option<&str>) {
         if self.url == key {
             return;
         }
@@ -1147,7 +1164,7 @@ impl ArtworkLoader {
             self.state = ArtworkState::Ready(cover);
             return;
         }
-        if bytes.is_none() {
+        if bytes.is_none() && file.is_none() {
             if let Err(message) = validate_url_for(key, FetchPolicy::Cover) {
                 self.state = ArtworkState::Failed(message);
                 return;
@@ -1156,13 +1173,15 @@ impl ArtworkLoader {
         self.state = ArtworkState::Loading;
         let generation = self.generation;
         let target = key.to_string();
+        let file = file.map(str::to_owned);
         let sender = self.sender.clone();
         let spawned = std::thread::Builder::new()
             .name("halo-artwork".to_string())
             .spawn(move || {
-                let result = match bytes {
-                    Some(bytes) => decode_cover(&bytes, ""),
-                    None => fetch_cover(&target),
+                let result = match (bytes, file) {
+                    (Some(bytes), _) => decode_cover(&bytes, ""),
+                    (_, Some(path)) => load_local_cover(&path),
+                    _ => fetch_cover(&target),
                 };
                 // 播放器线程退出后没人收，直接丢。
                 let _ = sender.send(FetchOutcome {
@@ -1803,6 +1822,32 @@ mod tests {
     // ---- 播放器直接给字节（GSMTC 缩略图）----
 
     #[test]
+    fn reject_overwide_images_before_thumbnailing() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(8193, 1)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        assert!(decode_cover(png.get_ref(), "image/png").is_err());
+    }
+
+    #[test]
+    fn local_cover_loads_and_off_clears_the_image() {
+        let path = std::env::temp_dir().join(format!("halo-cover-{}.png", std::process::id()));
+        image::RgbaImage::new(12, 12).save(&path).unwrap();
+        let mut loader = ArtworkLoader::new();
+        loader.sync_file(path.to_str().unwrap());
+        let start = std::time::Instant::now();
+        while matches!(loader.state(), ArtworkState::Loading) && start.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            loader.poll();
+        }
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(loader.state(), ArtworkState::Ready(_)));
+        loader.sync("");
+        assert!(matches!(loader.state(), ArtworkState::None));
+    }
+
+    #[test]
     fn bytes_feed_skips_the_network() {
         let source = image::RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255]));
         let mut bytes = Vec::new();
@@ -1827,4 +1872,17 @@ mod tests {
         loader.sync_bytes("从南到北|刘淼|再见", Arc::from(vec![0u8; 4]));
         assert!(matches!(loader.state(), ArtworkState::Ready(_)));
     }
+}
+
+fn load_local_cover(path: &str) -> Result<Arc<CoverImage>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|err| format!("无法打开图片 · {err}"))?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err("请选择普通图片文件".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("无法读取图片 · {err}"))?;
+    decode_cover(&bytes, "")
 }

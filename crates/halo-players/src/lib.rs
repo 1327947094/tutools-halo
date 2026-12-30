@@ -1,7 +1,7 @@
 //! 播放器适配器：demo / lxmusic / gsmtc（windows）/ kugou / kuwo / netease / soda / qqmusic。
 //!
 //! 契约 #1：pause() 的默认实现返回 false，禁止用 toggle 冒充 pause。
-//! 契约 #11：退出路径只调 pause()，绝不 play_pause()。
+//! 退出时只关闭适配器，保持外部播放器的播放状态。
 
 // 非 Windows 构建只编译适配器的占位分支，Windows 专属字段/方法在那边看似未用；
 // 这是预期的平台裁剪，不是死代码。
@@ -23,6 +23,7 @@ pub mod throttle;
 pub mod tracker;
 pub mod uia_dump;
 pub mod uia_qq;
+pub mod veyrasub;
 
 /// Windows 专属的只读探测封装；非 Windows 构建不编译。
 #[cfg(windows)]

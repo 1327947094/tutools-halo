@@ -23,6 +23,10 @@ impl Default for Deadline {
 }
 
 impl Deadline {
+    pub(crate) fn packet_ms(self) -> u32 {
+        self.per_packet_ms.clamp(1, u64::from(u32::MAX - 1)) as u32
+    }
+
     pub const SCENE: Deadline = Deadline {
         total_ms: 90_000,
         per_packet_ms: 5_000,

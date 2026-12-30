@@ -189,17 +189,9 @@ impl SceneRestoreStore {
     }
 
     pub fn save(&self, scene: &SavedScene) -> HaloResult<()> {
-        if let Some(parent) = self.root.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| HaloError::Config(format!("创建场景目录失败：{err}")))?;
-        }
         let text = serde_json::to_string_pretty(&scene.to_json())
             .map_err(|err| HaloError::Config(format!("序列化场景失败：{err}")))?;
-        let tmp = self.root.with_extension("json.tmp");
-        std::fs::write(&tmp, text)
-            .map_err(|err| HaloError::Config(format!("写入场景失败：{err}")))?;
-        std::fs::rename(&tmp, &self.root)
-            .map_err(|err| HaloError::Config(format!("替换场景文件失败：{err}")))?;
-        Ok(())
+        crate::config::write_atomic(&self.root, text.as_bytes())
+            .map_err(|err| HaloError::Config(format!("写入场景文件失败：{err}")))
     }
 }

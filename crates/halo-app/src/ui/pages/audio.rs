@@ -103,9 +103,12 @@ fn volume_card(
                 }),
             );
             ui.label(
-                egui::RichText::new("/ 16")
-                    .font(theme::number(13.0))
-                    .color(colors::MUTED),
+                egui::RichText::new(volume.map_or_else(
+                    || "/ 16".to_string(),
+                    |v| format!("/ 16  ·  {:.0}%", v as f32 * 6.25),
+                ))
+                .font(theme::number(13.0))
+                .color(colors::MUTED),
             );
         });
         body.add_space(theme::space::S);
@@ -124,7 +127,9 @@ fn volume_card(
         body.horizontal(|ui| {
             ui.add_enabled_ui(connected, |ui| {
                 for preset in [0i64, 4, 8, 12, 16] {
-                    let label = if Some(preset as u8) == volume {
+                    let label = if preset == 0 {
+                        "静音".to_string()
+                    } else if Some(preset as u8) == volume {
                         format!("· {preset}")
                     } else {
                         preset.to_string()
@@ -139,12 +144,12 @@ fn volume_card(
         body.add_space(theme::space::M);
         if volume == Some(0) && connected {
             body.label(
-                egui::RichText::new("静音（0）—— 夜间与设备测试期间保持此值")
+                egui::RichText::new("音响已静音")
                     .size(12.0)
                     .color(colors::SUCCESS),
             );
         } else {
-            widgets::muted(&mut body, "写入后立即生效；设备测试前请置 0 并保持。");
+            widgets::muted(&mut body, "调整音响音量不会改变系统音量。");
         }
     }
     body.min_rect().height()

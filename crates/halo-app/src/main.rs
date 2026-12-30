@@ -212,6 +212,28 @@ pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
     Ok(options)
 }
 
+fn startup_player(saved: &str, demo: bool) -> &'static str {
+    if demo {
+        return "demo";
+    }
+    match halo_players::registry::resolve_key(saved) {
+        "demo" => halo_players::DEFAULT_PLAYER_KEY,
+        key => key,
+    }
+}
+
+#[test]
+fn demo_requires_explicit_launch_or_manual_selection() {
+    assert_eq!(
+        halo_core::config::AppSettings::default().lyrics.source,
+        "windows"
+    );
+    assert_eq!(startup_player("demo", false), "windows");
+    assert_eq!(startup_player("unknown", false), "windows");
+    assert_eq!(startup_player("qqmusic", false), "qqmusic");
+    assert_eq!(startup_player("windows", true), "demo");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = match parse_cli(&args) {
@@ -306,8 +328,15 @@ fn main() {
     };
 
     let settings_store = halo_core::config::SettingsStore::new(&data_dir);
-    let settings = settings_store.load();
-    let app = controller::HaloController::new(settings, settings_store, ring, options.page);
+    let mut settings = settings_store.load();
+    settings.lyrics.source = startup_player(&settings.lyrics.source, options.demo).into();
+    let app = controller::HaloController::new(
+        settings,
+        settings_store,
+        ring,
+        options.page,
+        options.autostart,
+    );
     // F02：--autostart 或设置里的 minimize_on_start 任一为真 → 静默启动到托盘。
     let start_minimized = app.start_minimized(options.autostart);
 
@@ -317,7 +346,8 @@ fn main() {
             .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
             .with_decorations(false)
             .with_transparent(true)
-            .with_visible(!start_minimized),
+            // 首帧由 HaloApp 在确认托盘可用后再隐藏窗口。
+            .with_visible(true),
         ..Default::default()
     };
 
@@ -361,12 +391,15 @@ fn run_tray_self_test() -> i32 {
     println!("Tutools-Halo {} 托盘自检", halo_core::APP_VERSION);
     #[cfg(windows)]
     {
-        if halo_win::tray::self_test() {
-            println!("tray self-test ok");
-            0
-        } else {
-            println!("[失败] 托盘自检失败：Shell_NotifyIconW 没建出图标");
-            1
+        match halo_win::tray::check_tray_icon() {
+            Ok(()) => {
+                println!("tray self-test ok");
+                0
+            }
+            Err(err) => {
+                println!("[失败] 托盘自检失败 · {err}");
+                1
+            }
         }
     }
     #[cfg(not(windows))]
@@ -1334,6 +1367,7 @@ fn run_probe_step(step: usize) -> i32 {
         for round in 0..2 {
             for (index, page) in pages.iter().enumerate() {
                 device.send(device_worker::DeviceCommand::SendCustomText {
+                    epoch: device.snapshot().connection_epoch,
                     text: page.clone(),
                     layout: TextLayout::Center,
                     color: TextColor::White,
@@ -1458,6 +1492,7 @@ fn run_probe_text(text: &str) -> i32 {
     }
 
     device.send(device_worker::DeviceCommand::SendCustomText {
+        epoch: device.snapshot().connection_epoch,
         text: text.to_string(),
         layout: TextLayout::Center,
         color: TextColor::White,
@@ -1560,8 +1595,8 @@ fn run_fetch_scene(data_dir: &Path, file_name: &str) -> i32 {
 
     let cache = data_dir.join(TEMPOHUB_CACHE_DIR);
     match scene_fetch::ensure_resource(&cache, entry) {
-        Ok(path) => {
-            let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        Ok((path, bytes)) => {
+            let size = bytes.len();
             println!("[已缓存] {} · {size} 字节", path.display());
             0
         }

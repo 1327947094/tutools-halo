@@ -16,7 +16,7 @@ use halo_core::lyrics::timeline::MonotonicClock;
 use halo_core::playback::PlaybackStatus;
 use halo_core::protocol::constants::{TextColor, TextLayout};
 use halo_device::lyric_slot::{dispatch, LyricSlot};
-use halo_players::{create_player, PlayerAdapter, PlayerSnapshot};
+use halo_players::{registry::create_with_url, PlayerAdapter, PlayerSnapshot};
 use parking_lot::Mutex;
 
 use crate::artwork::{ArtworkLoader, ArtworkState};
@@ -35,7 +35,10 @@ pub const PAUSE_RESTORE_DELAY: Duration = Duration::from_secs(2);
 /// 创建播放器线程所需的全部设置（一次性传入，线程内不再读设置文件）。
 #[derive(Debug, Clone)]
 pub struct PlayerConfig {
+    pub artwork_mode: String,
+    pub artwork_file: String,
     pub key: String,
+    pub veyrasub_url: String,
     pub lxmusic_port: u16,
     pub layout: TextLayout,
     pub color: TextColor,
@@ -107,7 +110,8 @@ impl PlayerView {
 #[derive(Debug, Clone)]
 pub enum PlayerCommand {
     /// 换适配器（设置页 / 歌词页的来源下拉框）。
-    Select(String),
+    Select(String, String),
+    SetArtwork(String, String),
     SetLayout(TextLayout),
     /// 颜色通道保留（固件目前不认，见 controller::set_text_color）。
     #[allow(dead_code)]
@@ -128,23 +132,23 @@ pub enum PlayerCommand {
     Shutdown,
 }
 
-/// 最新一份快照的共享槽（latest-wins）。
-///
-/// 不能用无界 channel：隐藏到托盘后 GUI 的 update 停跑、没人 drain，
-/// 而工作线程每 100 ms 发一份，队列会以约 36k 条/小时无界增长。
-/// GUI 本来就只取最新一份，共享槽语义不变且内存恒定；命令的即时
-/// 回执也一样——它覆盖进槽里，GUI 下一帧取到的就是最新结果。
-type LatestView = Arc<Mutex<Option<PlayerView>>>;
+/// UI 暂停刷新时只保留最新一次采样，避免积压旧歌词和封面。
+#[derive(Default)]
+struct LatestView(Mutex<Option<(PlayerView, Instant)>>);
 
-/// 把一份快照发布进共享槽，覆盖上一份还没被取走的。
-fn publish_view(slot: &LatestView, view: PlayerView) {
-    *slot.lock() = Some(view);
+impl LatestView {
+    fn publish(&self, view: PlayerView) {
+        let sampled_at = Instant::now();
+        let previous = self.0.lock().replace((view, sampled_at));
+        // 最后一份封面或歌词可能较大，在锁外释放。
+        drop(previous);
+    }
 }
 
 /// GUI 侧句柄。
 pub struct PlayerClient {
     tx: Sender<PlayerCommand>,
-    latest: LatestView,
+    latest: Arc<LatestView>,
     view: PlayerView,
     view_at: Instant,
     join: Option<JoinHandle<()>>,
@@ -158,11 +162,11 @@ impl PlayerClient {
         device: Sender<DeviceCommand>,
     ) -> Self {
         let (cmd_tx, cmd_rx) = unbounded::<PlayerCommand>();
-        let latest: LatestView = Arc::new(Mutex::new(None));
-        let worker_latest = Arc::clone(&latest);
+        let latest = Arc::new(LatestView::default());
+        let output = latest.clone();
         let join = thread::Builder::new()
             .name("halo-player-worker".into())
-            .spawn(move || worker_loop(config, cmd_rx, worker_latest, slot, device))
+            .spawn(move || worker_loop(config, cmd_rx, output, slot, device))
             .ok();
         Self {
             tx: cmd_tx,
@@ -177,19 +181,14 @@ impl PlayerClient {
         let _ = self.tx.send(command);
     }
 
-    /// 取走共享槽里的最新快照；返回 true 表示有更新（需要重画）。
-    ///
-    /// 注意工作线程每 100 ms 无条件发布一份，所以只要帧间隔 ≥100 ms，
-    /// 这里几乎总是 true——它不能用来决定重绘节拍（见 ui::repaint_interval）。
+    /// 取回最新快照；返回 true 表示有更新（需要重画）。
     pub fn poll(&mut self) -> bool {
-        match self.latest.lock().take() {
-            Some(view) => {
-                self.view = view;
-                self.view_at = Instant::now();
-                true
-            }
-            None => false,
-        }
+        let Some((view, sampled_at)) = self.latest.0.lock().take() else {
+            return false;
+        };
+        self.view = view;
+        self.view_at = sampled_at;
+        true
     }
 
     pub fn view(&self) -> &PlayerView {
@@ -201,8 +200,8 @@ impl PlayerClient {
         self.view_at
     }
 
-    pub fn select(&self, key: &str) {
-        self.send(PlayerCommand::Select(key.to_string()));
+    pub fn select(&self, key: &str, url: &str) {
+        self.send(PlayerCommand::Select(key.to_string(), url.to_string()));
     }
 
     pub fn play_pause(&self) {
@@ -250,7 +249,7 @@ impl Drop for PlayerClient {
     fn drop(&mut self) {
         let _ = self.tx.send(PlayerCommand::Shutdown);
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            halo_core::shutdown::finish_worker(join, Duration::from_millis(200));
         }
     }
 }
@@ -258,7 +257,7 @@ impl Drop for PlayerClient {
 fn worker_loop(
     config: PlayerConfig,
     rx: Receiver<PlayerCommand>,
-    latest: LatestView,
+    latest: Arc<LatestView>,
     slot: Arc<LyricSlot>,
     device: Sender<DeviceCommand>,
 ) {
@@ -266,16 +265,10 @@ fn worker_loop(
     loop {
         match rx.recv_timeout(Duration::from_millis(PLAYER_TICK_MS)) {
             Ok(PlayerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-            Ok(command) => {
-                worker.apply(command);
-                // 命令生效后立刻采一次并覆盖进共享槽，UI 的下一次重画
-                // 就能看到结果；GUI 隐藏期间没人取也不会积压。
-                publish_view(&latest, worker.tick());
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                publish_view(&latest, worker.tick());
-            }
+            Ok(command) => worker.apply(command),
+            Err(RecvTimeoutError::Timeout) => {}
         }
+        latest.publish(worker.tick());
     }
     worker.shutdown();
 }
@@ -297,7 +290,7 @@ struct PlayerWorker {
 
 impl PlayerWorker {
     fn new(config: PlayerConfig, slot: Arc<LyricSlot>, device: Sender<DeviceCommand>) -> Self {
-        let adapter = create_player(&config.key, config.lxmusic_port);
+        let adapter = create_with_url(&config.key, config.lxmusic_port, &config.veyrasub_url);
         let pipeline = build_pipeline(&config);
         Self {
             config,
@@ -314,16 +307,30 @@ impl PlayerWorker {
 
     fn apply(&mut self, command: PlayerCommand) {
         match command {
-            PlayerCommand::Select(key) => {
-                if key == self.config.key {
+            PlayerCommand::Select(key, url) => {
+                if key == self.config.key && url == self.config.veyrasub_url {
                     return;
                 }
+                let switching_live = self.config.key == "veyrasub" || key == "veyrasub";
                 self.adapter.close();
                 self.config.key = key.clone();
-                self.adapter = create_player(&key, self.config.lxmusic_port);
+                self.adapter = create_with_url(&key, self.config.lxmusic_port, &url);
+                self.config.veyrasub_url = url;
+                self.document = Arc::default();
+                self.pause_restore_done = false;
+                self.pause_since = None;
                 // 换适配器：作废在途歌词并重新解析文档（等价原版 select_player 的清理）。
                 self.slot.invalidate();
+                if switching_live {
+                    let _ = self.device.send(DeviceCommand::LeaveLyricModeIfIdle);
+                    self.pause_restore_done = key == "veyrasub";
+                }
                 self.pipeline.reset_track_memory();
+            }
+            PlayerCommand::SetArtwork(mode, file) => {
+                self.config.artwork_mode = mode;
+                self.config.artwork_file = file;
+                self.artwork = ArtworkLoader::new();
             }
             PlayerCommand::SetLayout(layout) => {
                 self.config.layout = layout;
@@ -363,7 +370,9 @@ impl PlayerWorker {
                 self.adapter.previous();
             }
             PlayerCommand::Seek(position_ms) => {
-                self.adapter.seek(position_ms);
+                if !self.adapter.seek(position_ms) {
+                    return;
+                }
                 // 跳转后必须让时钟重新采信上报值：PlaybackClock 的分支 (c) 对前跳
                 // 是「继续外推」，不重置就会一直显示跳转前的位置。
                 self.pipeline.synchronizer().reset_playback();
@@ -374,19 +383,74 @@ impl PlayerWorker {
 
     fn tick(&mut self) -> PlayerView {
         let snapshot = self.adapter.poll();
+        if snapshot.player_id == "veyrasub" {
+            return self.live_subtitles(snapshot);
+        }
         // 封面只在这里收发结果：sync 仅在键变化时开线程，poll 用 try_recv。
         // GSMTC 会给封面字节；其它播放器只给 URL。
-        match &snapshot.track.artwork {
-            Some(bytes) => self
-                .artwork
-                .sync_bytes(&snapshot.track.key(), Arc::clone(bytes)),
-            None => self.artwork.sync(&snapshot.track.artwork_url),
+        match self.config.artwork_mode.as_str() {
+            "off" => self.artwork.sync(""),
+            "custom" => self.artwork.sync_file(&self.config.artwork_file),
+            _ => match &snapshot.track.artwork {
+                Some(bytes) => self
+                    .artwork
+                    .sync_bytes(&snapshot.track.key(), Arc::clone(bytes)),
+                None => self.artwork.sync(&snapshot.track.artwork_url),
+            },
         }
         self.artwork.poll();
         let input = to_input(&snapshot);
         let output = self.pipeline.update(&input);
         self.dispatch_lyric(&output, snapshot.status);
         self.build_view(&snapshot, &output)
+    }
+
+    // 实时快照以服务端当前行为准，空帧不能回退到本地 LRC 或等待暂停延时。
+    fn live_subtitles(&mut self, frame: PlayerSnapshot) -> PlayerView {
+        use halo_core::lyrics::pipeline::LineKey;
+        use halo_device::lyric_slot::LyricCommand;
+
+        let timeline = self.adapter.live_timeline();
+        let line_index = timeline.and_then(|t| t.current).map_or(-1, |i| i as i64);
+        if frame.lyric_line.is_empty() {
+            if !self.pause_restore_done {
+                self.slot.clear();
+                let _ = self.device.send(DeviceCommand::LeaveLyricModeIfIdle);
+                self.pause_restore_done = true;
+            }
+        } else {
+            self.pause_restore_done = false;
+            let text = frame.lyric_line.lines().collect::<Vec<_>>().join("  ");
+            let layout = self.config.layout;
+            self.slot.submit(LyricCommand {
+                key: LineKey {
+                    track_key: timeline
+                        .map(|t| &t.track_id)
+                        .filter(|id| !id.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| frame.track_key()),
+                    text: text.clone(),
+                    line_index,
+                    layout,
+                },
+                text,
+                layout,
+                duration_ms: timeline.and_then(|t| t.line_duration_ms),
+                color: self.config.color,
+            });
+        }
+        PlayerView {
+            player_label: player_label("veyrasub"),
+            status: frame.status,
+            playing: frame.playing(),
+            title: frame.track.title,
+            artist: frame.track.artist,
+            current_text: frame.lyric_line,
+            error: frame.error,
+            line_index,
+            document: timeline.map(|t| t.document.clone()).unwrap_or_default(),
+            ..Default::default()
+        }
     }
 
     /// 把流水线的决定落到设备侧。判断逻辑在 `halo_device::lyric_slot::dispatch`，
@@ -406,15 +470,15 @@ impl PlayerWorker {
         } else {
             // 暂停期间绝不提交歌词：否则流水线每 100 ms 又提交一行，
             // 设备刚恢复的时钟立刻被顶掉。
-            let has_lyric = self.slot.last_sent().is_some() || self.slot.has_desired();
             let since = *self.pause_since.get_or_insert_with(Instant::now);
             if !self.pause_restore_done {
+                let has_lyric = self.slot.has_pending_or_sent();
                 // 有歌词时留 2 s 缓冲（手滑按暂停不闪屏）；本来就没歌词
                 // （例如启动时播放器就是暂停态）则立刻显式交还时钟。
                 if pause_restore_due(has_lyric, since.elapsed()) {
                     self.slot.clear();
                     self.pause_restore_done = true;
-                    let _ = self.device.send(DeviceCommand::LeaveLyricMode);
+                    let _ = self.device.send(DeviceCommand::LeaveLyricModeIfIdle);
                     if has_lyric {
                         log::info!("暂停恢复：已让设备回到默认时钟");
                     }
@@ -423,7 +487,7 @@ impl PlayerWorker {
             return;
         }
         if dispatch(output, &self.slot, self.config.color) {
-            let _ = self.device.send(DeviceCommand::LeaveLyricMode);
+            let _ = self.device.send(DeviceCommand::LeaveLyricModeIfIdle);
         }
     }
 
@@ -467,9 +531,8 @@ impl PlayerWorker {
         }
     }
 
-    /// 退出：契约 #11 —— 只调 `pause()`，**绝不** `play_pause()`。
+    /// 退出只释放播放器连接，保持外部播放器当前的播放状态。
     fn shutdown(&mut self) {
-        self.adapter.pause();
         self.adapter.close();
     }
 }
@@ -499,6 +562,7 @@ fn to_input(snapshot: &PlayerSnapshot) -> PlaybackInput {
 /// 适配器 id → 界面上显示的名字（与原版 PLAYER_OPTIONS 文案一致）。
 pub fn player_label(id: &str) -> String {
     match id {
+        "veyrasub" => "VeyraSub 音乐".into(),
         "demo" => "内置演示".to_string(),
         "lxmusic" => "LX Music（洛雪音乐）".to_string(),
         "windows" => "Windows 媒体会话".to_string(),
@@ -512,20 +576,110 @@ mod tests {
 
     #[test]
     fn latest_view_slot_keeps_only_the_newest_snapshot() {
-        // 隐藏到托盘期间没人取：连发多份也只留最新一份，取走后为空。
-        let slot: LatestView = Arc::new(Mutex::new(None));
+        // 旧快照里持有的大文档在覆盖时立即释放，不随积压滞留。
+        let slot = LatestView::default();
+        let old = Arc::new(LrcDocument::default());
+        slot.publish(PlayerView {
+            document: old.clone(),
+            ..PlayerView::default()
+        });
         for title in ["旧", "中", "新"] {
-            publish_view(
-                &slot,
-                PlayerView {
-                    title: title.to_string(),
-                    ..PlayerView::default()
-                },
-            );
+            slot.publish(PlayerView {
+                title: title.to_string(),
+                ..PlayerView::default()
+            });
         }
-        let taken = slot.lock().take().expect("槽里应有最新一份");
+        assert_eq!(Arc::strong_count(&old), 1);
+        let (taken, _) = slot.0.lock().take().expect("槽里应有最新一份");
         assert_eq!(taken.title, "新");
-        assert!(slot.lock().take().is_none(), "取走后不应再有积压");
+        assert!(slot.0.lock().take().is_none(), "取走后不应再有积压");
+    }
+
+    #[test]
+    fn veyrasub_clears_device_immediately_and_can_repeat() {
+        let mut config = crate::controller::player_config(&Default::default());
+        config.key = "veyrasub".into();
+        let (tx, rx) = unbounded();
+        let mut worker = PlayerWorker::new(config, Default::default(), tx);
+        for _ in 0..2 {
+            worker.live_subtitles(PlayerSnapshot {
+                lyric_line: "甲\n乙".into(),
+                status: PlaybackStatus::Playing,
+                ..Default::default()
+            });
+            assert_eq!(worker.slot.desired().unwrap().text, "甲  乙");
+            assert!(worker.tick().current_text.is_empty());
+            assert!(!worker.slot.has_pending_or_sent());
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(DeviceCommand::LeaveLyricModeIfIdle)
+            ));
+        }
+    }
+
+    #[test]
+    fn exit_closes_adapter_without_controlling_playback() {
+        struct Playing(Sender<()>);
+        impl PlayerAdapter for Playing {
+            fn id(&self) -> &'static str {
+                "playing"
+            }
+            fn poll(&mut self) -> PlayerSnapshot {
+                unreachable!()
+            }
+            fn pause(&mut self) -> bool {
+                panic!("unexpected pause")
+            }
+            fn play_pause(&mut self) -> bool {
+                panic!("unexpected toggle")
+            }
+            fn next(&mut self) -> bool {
+                unreachable!()
+            }
+            fn previous(&mut self) -> bool {
+                unreachable!()
+            }
+            fn seek(&mut self, _: u64) -> bool {
+                unreachable!()
+            }
+            fn close(&mut self) {
+                self.0.send(()).unwrap();
+            }
+        }
+        let mut config = crate::controller::player_config(&Default::default());
+        config.key = "demo".into();
+        let mut worker = PlayerWorker::new(config, Default::default(), unbounded().0);
+        let (tx, rx) = unbounded();
+        worker.adapter = Box::new(Playing(tx));
+        worker.shutdown();
+        rx.try_recv().unwrap();
+    }
+
+    #[test]
+    fn stalled_ui_retains_only_the_latest_sample() {
+        let latest = Arc::new(LatestView::default());
+        let mut client = PlayerClient {
+            tx: unbounded().0,
+            latest: latest.clone(),
+            view: PlayerView::default(),
+            view_at: Instant::now(),
+            join: None,
+        };
+        let old = Arc::new(LrcDocument::default());
+        latest.publish(PlayerView {
+            document: old.clone(),
+            ..Default::default()
+        });
+        latest.publish(PlayerView {
+            position_ms: 1234,
+            ..Default::default()
+        });
+        assert_eq!(Arc::strong_count(&old), 1);
+        let before_poll = Instant::now();
+        assert!(client.poll());
+        assert_eq!(client.view.position_ms, 1234);
+        assert!(client.view_at <= before_poll);
+        assert!(!client.poll());
     }
 
     #[test]

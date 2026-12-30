@@ -157,6 +157,63 @@ fn numeric_settings_are_clamped_to_sane_ranges() {
 }
 
 #[test]
+fn malformed_settings_keep_each_original_backup() {
+    let dir = scratch_dir("halo-backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SettingsStore::new(&dir);
+    for raw in [b"[]".as_slice(), &[0xff, 0xfe]] {
+        std::fs::write(store.path(), raw).unwrap();
+        assert_eq!(store.load().version, SETTINGS_VERSION);
+    }
+    assert_eq!(
+        std::fs::read(dir.join("settings.broken.json")).unwrap(),
+        b"[]"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("settings.broken.1.json")).unwrap(),
+        [0xff, 0xfe]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_replace_cleans_only_its_own_temporary_file() {
+    let dir = scratch_dir("halo-failed-replace");
+    let store = SettingsStore::new(&dir);
+    std::fs::create_dir_all(store.path()).unwrap();
+    let other = dir.join("settings.json.tmp");
+    std::fs::write(&other, b"other writer").unwrap();
+    assert!(store.save(&AppSettings::default()).is_err());
+    assert_eq!(std::fs::read(other).unwrap(), b"other writer");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn concurrent_saves_publish_one_complete_document() {
+    let dir = scratch_dir("halo-parallel-save");
+    let store = SettingsStore::new(&dir);
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for id in 1..=4 {
+            let (store, barrier) = (&store, &barrier);
+            scope.spawn(move || {
+                let mut settings = AppSettings::default();
+                settings.device.pid = id;
+                settings.device.selection_id = id.to_string().repeat(4096);
+                barrier.wait();
+                store.save(&settings).unwrap();
+            });
+        }
+    });
+    let device = store.load().device;
+    assert!((1..=4).contains(&device.pid));
+    assert_eq!(device.selection_id, device.pid.to_string().repeat(4096));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn atomic_save_replaces_file() {
     let dir = scratch_dir("halo-save");
     let _ = std::fs::remove_dir_all(&dir);

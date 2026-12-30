@@ -1,16 +1,16 @@
 <#
 Capture every page at three client sizes with PrintWindow (no DPI virtualisation).
-Usage: powershell -ExecutionPolicy Bypass -File scripts/capture-pages.ps1 [-Exe target\release\halo.exe] [-OutDir docs\ui]
+Usage: powershell -ExecutionPolicy Bypass -File scripts/capture-pages.ps1 [-Exe D:\workspace\halo-target\release\halo.exe] [-OutDir docs\ui]
 Requires: Windows PowerShell 5.1, System.Drawing.
 #>
 # Configure via environment (PowerShell 5.1 -File silently fails on some switches):
 # HALO_CAPTURE_EXE / HALO_CAPTURE_OUTDIR / HALO_CAPTURE_DATADIR / HALO_CAPTURE_PAGES / HALO_CAPTURE_SIZES.
 $Exe = $env:HALO_CAPTURE_EXE
-if ([string]::IsNullOrWhiteSpace($Exe)) { $Exe = "target\release\halo.exe" }
+if ([string]::IsNullOrWhiteSpace($Exe)) { $Exe = "D:\workspace\halo-target\release\halo.exe" }
 $OutDir = $env:HALO_CAPTURE_OUTDIR
 if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = "docs\ui" }
 $DataDir = $env:HALO_CAPTURE_DATADIR
-if ([string]::IsNullOrWhiteSpace($DataDir)) { $DataDir = "target\ui-shots" }
+if ([string]::IsNullOrWhiteSpace($DataDir)) { $DataDir = "D:\workspace\halo-target\ui-shots" }
 $Pages = @("overview", "audio", "lyrics", "screen", "lighting", "settings", "logs")
 if (-not [string]::IsNullOrWhiteSpace($env:HALO_CAPTURE_PAGES)) {
     $Pages = $env:HALO_CAPTURE_PAGES.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }

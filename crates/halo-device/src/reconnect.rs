@@ -25,7 +25,8 @@ pub fn effective_interval(configured_seconds: f64) -> Duration {
     } else {
         MIN_RECONNECT_SECONDS
     };
-    Duration::from_secs_f64(seconds.max(MIN_RECONNECT_SECONDS))
+    Duration::try_from_secs_f64(seconds.max(MIN_RECONNECT_SECONDS))
+        .unwrap_or_else(|_| Duration::from_secs_f64(MIN_RECONNECT_SECONDS))
 }
 
 /// 可停止的重连调度器。
@@ -123,6 +124,7 @@ mod tests {
             effective_interval(f64::INFINITY),
             Duration::from_millis(500)
         );
+        assert_eq!(effective_interval(f64::MAX), Duration::from_millis(500));
     }
 
     #[test]

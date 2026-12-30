@@ -3,8 +3,10 @@
 //! 本轮按用户决定「允许新版重写格式」：不再实现 v1→v5 五级迁移链，
 //! 只保留版本号写入与未知键丢弃，读不懂的旧文件走默认值并备份。
 
-use std::io::Read;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -172,6 +174,8 @@ pub struct LyricsSettings {
     pub offset_ms: i64,
     pub show_progress: bool,
     pub lrc_directories: Vec<String>,
+    #[serde(default)]
+    pub veyrasub_url: String,
     pub lxmusic_port: u16,
     /// 概览页「同步控制」勾选框（原版 set_sync_enabled 的持久化位）。
     pub sync_enabled: bool,
@@ -180,10 +184,11 @@ pub struct LyricsSettings {
 impl Default for LyricsSettings {
     fn default() -> Self {
         Self {
-            source: "demo".to_string(),
+            source: "windows".to_string(),
             offset_ms: 0,
             show_progress: false,
             lrc_directories: default_lrc_directories(&ProcessEnv),
+            veyrasub_url: String::new(),
             lxmusic_port: 23330,
             sync_enabled: true,
         }
@@ -301,6 +306,7 @@ impl AppSettings {
         if let Some(lyrics) = object.get("lyrics").and_then(|v| v.as_object()) {
             let l = &mut settings.lyrics;
             l.source = as_str(lyrics.get("source")).unwrap_or_else(|| l.source.clone());
+            l.veyrasub_url = as_str(lyrics.get("veyrasub_url")).unwrap_or_default();
             // 与 controller.set_lyric_offset 的 ±10 s 夹取对齐。
             l.offset_ms = as_i64(lyrics.get("offset_ms"))
                 .unwrap_or(l.offset_ms)
@@ -417,16 +423,9 @@ impl SettingsStore {
             self.backup_broken();
             return AppSettings::default();
         }
-        let raw = match String::from_utf8(bytes) {
-            Ok(raw) => raw,
-            Err(err) => {
-                // 与旧 read_to_string 行为一致：非法 UTF-8 只回退默认值，不备份。
-                log::warn!(target: "halo::config", "读取设置失败：{err}");
-                return AppSettings::default();
-            }
-        };
-        match serde_json::from_str::<serde_json::Value>(&raw) {
-            Ok(value) => AppSettings::from_value(&value),
+        // 必须是 JSON 对象；非法 UTF-8、语法错误、数组等一律备份并回退默认值。
+        match serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes) {
+            Ok(object) => AppSettings::from_value(&serde_json::Value::Object(object)),
             Err(err) => {
                 log::warn!(target: "halo::config", "设置文件损坏，回退默认值：{err}");
                 self.backup_broken();
@@ -436,7 +435,14 @@ impl SettingsStore {
     }
 
     fn backup_broken(&self) {
-        let broken = self.path.with_file_name("settings.broken.json");
+        let mut broken = self.path.with_file_name("settings.broken.json");
+        let mut index = 1;
+        while broken.try_exists().unwrap_or(false) {
+            broken = self
+                .path
+                .with_file_name(format!("settings.broken.{index}.json"));
+            index += 1;
+        }
         if let Err(err) = std::fs::rename(&self.path, &broken) {
             log::warn!(target: "halo::config", "备份损坏设置失败：{err}");
         }
@@ -444,19 +450,35 @@ impl SettingsStore {
 
     /// 原子写入：先写临时文件再替换。
     pub fn save(&self, settings: &AppSettings) -> HaloResult<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| HaloError::Config(format!("创建设置目录失败：{err}")))?;
-        }
         let mut settings = settings.clone();
         settings.version = SETTINGS_VERSION;
         let text = serde_json::to_string_pretty(&settings)
             .map_err(|err| HaloError::Config(format!("序列化设置失败：{err}")))?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)
-            .map_err(|err| HaloError::Config(format!("写入临时设置失败：{err}")))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|err| HaloError::Config(format!("替换设置文件失败：{err}")))?;
-        Ok(())
+        write_atomic(&self.path, text.as_bytes())
+            .map_err(|err| HaloError::Config(format!("写入设置文件失败：{err}")))
     }
+}
+
+/// 同目录独占创建，避免并发保存或上次异常退出留下的临时文件互相覆盖。
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let (tmp, mut file) = loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("json.{}.{id}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }

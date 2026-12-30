@@ -108,11 +108,24 @@ impl PlayerSnapshot {
     }
 }
 
+#[derive(Default)]
+pub struct LiveTimeline {
+    pub track_id: String,
+    pub document: Arc<halo_core::lyrics::lrc::LrcDocument>,
+    pub current: Option<usize>,
+    pub line_duration_ms: Option<i64>,
+}
+
 /// 播放器适配器。
 pub trait PlayerAdapter: Send {
     fn id(&self) -> &'static str;
 
     fn poll(&mut self) -> PlayerSnapshot;
+
+    /// 实时来源提供的整曲时间轴及当前行，不依赖本地播放时钟。
+    fn live_timeline(&self) -> Option<&LiveTimeline> {
+        None
+    }
 
     fn play_pause(&mut self) -> bool;
 

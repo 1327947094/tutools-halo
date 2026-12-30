@@ -73,6 +73,15 @@ fn connect(
     (manager, shared)
 }
 
+#[test]
+#[ignore = "需要插着 Halo，仅查询校时能力，不修改时钟"]
+fn hardware_clock_capability_readonly() {
+    let device = require_device();
+    let (manager, _backend) = connect(&device);
+    let format = manager.query_clock_format().expect("查询 D8 失败");
+    println!("PID={:04X} clock={format:?}", device.product_id);
+}
+
 /// 验收 1：连续 20 轮 open/close，句柄数不得增长。
 #[test]
 #[ignore = "需要插着 PixelBar Pro 才能跑"]

@@ -24,6 +24,7 @@ image = { workspace = true }
 # F07 封面抓取走 WinHTTP，避免引入 rustls/ring（本机离线且 ring 的 C 构建被环境拦）。
 windows = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_System_SystemInformation",
     "Win32_Networking_WinHttp",
     # F08 手选 LRC：comdlg32 的 GetOpenFileNameW。windows 0.58 把通用文件对话框
     # 放在 Win32::UI::Controls::Dialogs（不是 Win32::UI::Shell），因此只需要这一个
